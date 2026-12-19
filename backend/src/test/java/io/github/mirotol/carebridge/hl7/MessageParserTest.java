@@ -16,7 +16,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
 
-class AdmissionParserTest {
+class MessageParserTest {
 
     private static final String MSH = "MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|MSG00001|P|2.5.1";
     private static final String EVN = "EVN||20261219083000";
@@ -26,7 +26,7 @@ class AdmissionParserTest {
 
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 
-    private final AdmissionParser parser = new AdmissionParser(new Hl7Properties(Map.of(
+    private final MessageParser parser = new MessageParser(new Hl7Properties(Map.of(
             "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK,
                     Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
                     Map.of("HOSP_A", "https://a.example/visit")))));
@@ -38,7 +38,7 @@ class AdmissionParserTest {
         assertThat(parsed.issues()).isEmpty();
         assertThat(parsed.source()).isEqualTo("hospital-a");
         assertThat(parsed.controlId()).isEqualTo("MSG00001");
-        assertThat(parsed.admission()).isEqualTo(new Admission(
+        assertThat(parsed.content()).isEqualTo(new Admission(
                 new AssignedIdentifier("https://a.example/mrn", "12345"),
                 new FieldValue.Present<>(new PersonName("Example", "Ada", "M", null, null)),
                 new FieldValue.Present<>("19700517"),
@@ -52,8 +52,8 @@ class AdmissionParserTest {
 
     @Test
     void tellsDeletedFieldsFromAbsentOnes() {
-        Admission deleted = parse(MESSAGE.replace("Example^Ada^M^^^^L||19700517|F", "\"\"||\"\"|\"\"")).admission();
-        Admission absent = parse(MESSAGE.replace("Example^Ada^M^^^^L||19700517|F", "||||")).admission();
+        Admission deleted = admission(MESSAGE.replace("Example^Ada^M^^^^L||19700517|F", "\"\"||\"\"|\"\""));
+        Admission absent = admission(MESSAGE.replace("Example^Ada^M^^^^L||19700517|F", "||||"));
 
         assertThat(deleted.name()).isEqualTo(new FieldValue.Deleted<>());
         assertThat(deleted.birthDate()).isEqualTo(new FieldValue.Deleted<>());
@@ -65,7 +65,7 @@ class AdmissionParserTest {
 
     @Test
     void prefersTheLegalName() {
-        Admission admission = parse(MESSAGE.replace("Example^Ada^M^^^^L", "Before^Ada^^^^^M~Example^Ada^^^^^L")).admission();
+        Admission admission = admission(MESSAGE.replace("Example^Ada^M^^^^L", "Before^Ada^^^^^M~Example^Ada^^^^^L"));
 
         assertThat(admission.name())
                 .isEqualTo(new FieldValue.Present<>(new PersonName("Example", "Ada", null, null, null)));
@@ -92,7 +92,7 @@ class AdmissionParserTest {
         ParsedMessage parsed = parse(message);
 
         assertThat(parsed.issues()).isEmpty();
-        assertThat(parsed.admission().medicalRecordNumber().value()).isEqualTo("12345");
+        assertThat(((Admission) parsed.content()).medicalRecordNumber().value()).isEqualTo("12345");
     }
 
     static Stream<Arguments> problems() {
@@ -102,6 +102,7 @@ class AdmissionParserTest {
                 Arguments.of("line feeds", MESSAGE.replace("\r", "\r\n"), Code.UNREADABLE, "MSH"),
                 Arguments.of("an unknown sender", MESSAGE.replace("ADT1", "ADT9"), Code.UNKNOWN_SOURCE, "MSH-3"),
                 Arguments.of("another event", MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("a lab result", MESSAGE.replace("ADT^A01^ADT_A01", "ORU^R01^ORU_R01"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("a conflicting structure", MESSAGE.replace("^ADT_A01", "^ADT_A05"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("another version", MESSAGE.replace("2.5.1", "2.3"), Code.UNSUPPORTED, "MSH-12"),
                 Arguments.of("an unsupported character set", MESSAGE.replace("2.5.1", "2.5.1||||||8859/15"), Code.UNSUPPORTED, "MSH-18"),
@@ -128,7 +129,7 @@ class AdmissionParserTest {
     void rejects(String description, String message, Code code, String location) {
         ParsedMessage parsed = parse(message);
 
-        assertThat(parsed.admission()).isNull();
+        assertThat(parsed.content()).isNull();
         assertThat(parsed.issues()).singleElement().satisfies(issue -> {
             assertThat(issue.code()).isEqualTo(code);
             assertThat(issue.location()).isEqualTo(location);
@@ -169,6 +170,10 @@ class AdmissionParserTest {
 
         assertThat(parse(message, StandardCharsets.ISO_8859_1).issues()).singleElement()
                 .extracting(MessageIssue::location).isEqualTo("MSH-18");
+    }
+
+    private Admission admission(String message) {
+        return (Admission) parse(message).content();
     }
 
     private ParsedMessage parse(String message) {

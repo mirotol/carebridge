@@ -3,7 +3,7 @@ package io.github.mirotol.carebridge.hl7;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
-/** Makes a message readable for a person, also if {@link AdmissionParser} has to refuse it. */
+/** Makes a message readable for a person, also if {@link MessageParser} has to refuse it. */
 public final class MessageText {
 
     private MessageText() {

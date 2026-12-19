@@ -3,6 +3,7 @@ package io.github.mirotol.carebridge.ingestion;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.slf4j.Logger;
@@ -14,8 +15,10 @@ import org.springframework.transaction.TransactionException;
 import io.github.mirotol.carebridge.fhir.AdmissionWriter;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.InvalidResourceException;
-import io.github.mirotol.carebridge.hl7.AdmissionParser;
+import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.MessageParser;
+import io.github.mirotol.carebridge.hl7.MessageType;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
@@ -37,14 +40,15 @@ class MessageProcessor {
     private static final Logger log = LoggerFactory.getLogger(MessageProcessor.class);
 
     private final MessageStore messages;
-    private final AdmissionParser parser;
-    private final AdmissionWriter writer;
+    private final MessageParser parser;
+    private final AdmissionWriter admissionWriter;
     private final RetryProperties retry;
 
-    MessageProcessor(MessageStore messages, AdmissionParser parser, AdmissionWriter writer, RetryProperties retry) {
+    MessageProcessor(
+            MessageStore messages, MessageParser parser, AdmissionWriter admissionWriter, RetryProperties retry) {
         this.messages = messages;
         this.parser = parser;
-        this.writer = writer;
+        this.admissionWriter = admissionWriter;
         this.retry = retry;
     }
 
@@ -76,20 +80,29 @@ class MessageProcessor {
 
     private InboundMessage readAndWrite(Claim claim) {
         ParsedMessage parsed = parser.parse(claim.payload());
-        if (parsed.admission() == null) {
-            return messages.recordReading(claim, parsed.source(), parsed.controlId(), null, parsed.issues());
-        }
-        MappedAdmission mapped = AdmissionMapper.map(parsed.admission());
-        AssignedIdentifier patient = mapped.changes().medicalRecordNumber();
-        InboundMessage read = messages.recordReading(claim, parsed.source(), parsed.controlId(),
-                patient.system() + "|" + patient.value(), mapped.issues());
-        boolean usable = read.status() == MessageStatus.RECEIVED || read.status() == MessageStatus.RETRY_PENDING;
-        return usable ? write(claim, mapped.changes(), read.issues()) : read;
+        return switch (parsed.content()) {
+            case null -> messages.recordReading(claim, parsed.source(), parsed.controlId(), null, parsed.issues());
+            case Admission admission -> {
+                MappedAdmission mapped = AdmissionMapper.map(admission);
+                AdmissionChanges changes = mapped.changes();
+                yield recordAndWrite(claim, parsed, changes.medicalRecordNumber(), mapped.issues(),
+                        () -> admissionWriter.write(changes));
+            }
+        };
     }
 
-    private InboundMessage write(Claim claim, AdmissionChanges changes, List<MessageIssue> warnings) {
+    /** @param writer returns the reasons why the message must not be written, or an empty list once it has been */
+    private InboundMessage recordAndWrite(Claim claim, ParsedMessage parsed, AssignedIdentifier patient,
+            List<MessageIssue> issues, Supplier<List<MessageIssue>> writer) {
+        InboundMessage read = messages.recordReading(claim, parsed.source(), parsed.controlId(),
+                patient.system() + "|" + patient.value(), issues);
+        boolean usable = read.status() == MessageStatus.RECEIVED || read.status() == MessageStatus.RETRY_PENDING;
+        return usable ? write(claim, writer, read.issues()) : read;
+    }
+
+    private InboundMessage write(Claim claim, Supplier<List<MessageIssue>> writer, List<MessageIssue> warnings) {
         try {
-            List<MessageIssue> doubts = writer.write(changes);
+            List<MessageIssue> doubts = writer.get();
             return doubts.isEmpty()
                     ? messages.recordSuccess(claim, warnings)
                     : messages.recordRejection(claim, join(warnings, doubts));
@@ -112,7 +125,7 @@ class MessageProcessor {
                 claim.messageId(), claim.attempt(), wait.toSeconds(), reason);
         return messages.recordRetry(claim, wait, reason, join(warnings, List.of(MessageIssue.error(
                 MessageIssue.Code.NOT_WRITTEN, null,
-                "The admission could not be written to the FHIR server yet. CareBridge will try again"))));
+                nameOf(claim) + " could not be written to the FHIR server yet. CareBridge will try again"))));
     }
 
     private InboundMessage giveUp(Claim claim, List<MessageIssue> warnings, boolean temporary, String reason) {
@@ -120,7 +133,18 @@ class MessageProcessor {
                 claim.messageId(), claim.attempt(), reason);
         return messages.recordFailure(claim, temporary, reason, join(warnings, List.of(MessageIssue.error(
                 MessageIssue.Code.NOT_WRITTEN, null,
-                "The admission could not be written to the FHIR server"))));
+                nameOf(claim) + " could not be written to the FHIR server"))));
+    }
+
+    /**
+     * What to call the message in a text for the operator. Looks at the header only, because this is also
+     * needed when reading the rest is what went wrong.
+     */
+    private static String nameOf(Claim claim) {
+        return switch (MessageType.of(claim.payload()).orElse(null)) {
+            case null -> "The message";
+            case ADMISSION -> "The admission";
+        };
     }
 
     private static List<MessageIssue> join(List<MessageIssue> warnings, List<MessageIssue> errors) {

@@ -19,5 +19,5 @@ public record Admission(
         String patientClass,
         FieldValue<String> admissionType,
         FieldValue<String> admittedAt,
-        ZoneId timeZone) {
+        ZoneId timeZone) implements MessageContent {
 }
