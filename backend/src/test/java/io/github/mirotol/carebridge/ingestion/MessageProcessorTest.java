@@ -1,0 +1,211 @@
+package io.github.mirotol.carebridge.ingestion;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
+
+import io.github.mirotol.carebridge.fhir.AdmissionWriter;
+import io.github.mirotol.carebridge.fhir.FhirServerException;
+import io.github.mirotol.carebridge.fhir.InvalidResourceException;
+import io.github.mirotol.carebridge.hl7.Admission;
+import io.github.mirotol.carebridge.hl7.AdmissionParser;
+import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
+import io.github.mirotol.carebridge.hl7.FieldValue.Present;
+import io.github.mirotol.carebridge.hl7.ParsedMessage;
+import io.github.mirotol.carebridge.messaging.Claim;
+import io.github.mirotol.carebridge.messaging.ClaimLostException;
+import io.github.mirotol.carebridge.messaging.InboundMessage;
+import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
+import io.github.mirotol.carebridge.messaging.MessageStatus;
+import io.github.mirotol.carebridge.messaging.MessageStore;
+
+class MessageProcessorTest {
+
+    private static final UUID ID = UUID.randomUUID();
+    private static final byte[] PAYLOAD = {1};
+    private static final Claim FIRST = new Claim(ID, 1, PAYLOAD);
+    private static final Claim LAST = new Claim(ID, 5, PAYLOAD);
+    private static final RetryProperties RETRY = new RetryProperties(
+            Duration.ofSeconds(1), Duration.ofMinutes(5), Duration.ofSeconds(10), Duration.ofMinutes(15),
+            LAST.attempt());
+    private static final MessageIssue WARNING = MessageIssue.warning(Code.UNKNOWN_CODE, "PV1-4", "unknown type");
+
+    private final MessageStore messages = mock();
+    private final AdmissionParser parser = mock();
+    private final AdmissionWriter writer = mock();
+    private final MessageProcessor processor = new MessageProcessor(messages, parser, writer, RETRY);
+
+    @BeforeEach
+    void parsesAnAdmissionWithOneWarning() {
+        var admission = new Admission(
+                new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
+                new AssignedIdentifier("https://a.example/visit", "2"), "I", new Present<>("X"), new Absent<>(),
+                ZoneId.of("America/New_York"));
+        when(parser.parse(PAYLOAD)).thenReturn(new ParsedMessage("hospital-a", "MSG1", admission, List.of()));
+    }
+
+    @Test
+    void writesNothingIfTheMessageIsFinishedAfterReading() {
+        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.DUPLICATE));
+
+        assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.DUPLICATE);
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void writesAMessageThatIsWaitingForARetry() {
+        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.RETRY_PENDING));
+        when(writer.write(any())).thenReturn(List.of());
+
+        processor.process(new Claim(ID, 2, PAYLOAD));
+
+        verify(messages).recordSuccess(new Claim(ID, 2, PAYLOAD), List.of());
+    }
+
+    @Test
+    void keepsWarningsWhenItSucceeds() {
+        isReadable();
+        when(writer.write(any())).thenReturn(List.of());
+
+        processor.process(FIRST);
+
+        verify(messages).recordSuccess(FIRST, List.of(WARNING));
+    }
+
+    @Test
+    void rejectsWhatTheWriterDoubts() {
+        isReadable();
+        var doubt = MessageIssue.error(Code.AMBIGUOUS_PATIENT, "PID-7", "another birth date");
+        when(writer.write(any())).thenReturn(List.of(doubt));
+
+        processor.process(FIRST);
+
+        verify(messages).recordRejection(FIRST, List.of(WARNING, doubt));
+    }
+
+    @Test
+    void triesAgainLaterAfterATemporaryFailure() {
+        isReadable();
+        failsWith(true);
+
+        processor.process(FIRST);
+
+        ArgumentCaptor<Duration> wait = ArgumentCaptor.captor();
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordRetry(eq(FIRST), wait.capture(), eq("the reason"), issues.capture());
+        assertThat(wait.getValue()).isBetween(Duration.ofSeconds(8), Duration.ofSeconds(12));
+        assertThat(issues.getValue()).extracting(MessageIssue::code)
+                .containsExactly(Code.UNKNOWN_CODE, Code.NOT_WRITTEN);
+    }
+
+    @Test
+    void givesUpAfterTheLastAttempt() {
+        isReadable();
+        failsWith(true);
+
+        processor.process(LAST);
+
+        verify(messages).recordFailure(eq(LAST), eq(true), eq("the reason"), any());
+    }
+
+    @Test
+    void givesUpAtOnceAfterAPermanentFailure() {
+        isReadable();
+        failsWith(false);
+
+        processor.process(FIRST);
+
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordFailure(eq(FIRST), eq(false), eq("the reason"), issues.capture());
+        assertThat(issues.getValue()).extracting(MessageIssue::code)
+                .containsExactly(Code.UNKNOWN_CODE, Code.NOT_WRITTEN);
+    }
+
+    @Test
+    void givesUpAtOnceOnAnInvalidResource() {
+        isReadable();
+        InvalidResourceException problem = mock();
+        when(problem.getMessage()).thenReturn("not valid at Encounter.class");
+        when(writer.write(any())).thenThrow(problem);
+
+        processor.process(FIRST);
+
+        verify(messages).recordFailure(eq(FIRST), eq(false), eq("not valid at Encounter.class"), any());
+    }
+
+    @Test
+    void givesUpOnAMistakeInCareBridgeWithoutQuotingIt() {
+        when(parser.parse(any())).thenThrow(new IllegalStateException("Example^Ada"));
+
+        processor.process(FIRST);
+
+        verify(messages).recordFailure(
+                eq(FIRST), eq(false), eq("Unexpected IllegalStateException in CareBridge"), any());
+    }
+
+    @Test
+    void givesUpOnAMessageWhoseAttemptsNeverEnd() {
+        processor.process(new Claim(ID, LAST.attempt() + 1, PAYLOAD));
+
+        verify(messages).recordFailure(any(), eq(false), eq("The last attempt was cut short"), any());
+        verifyNoInteractions(parser, writer);
+    }
+
+    @Test
+    void leavesTheMessageDueWhenTheDatabaseFails() {
+        isReadable();
+        when(writer.write(any())).thenReturn(List.of());
+        var problem = new DataAccessResourceFailureException("no connection");
+        when(messages.recordSuccess(any(), any())).thenThrow(problem);
+
+        assertThatException().isThrownBy(() -> processor.process(FIRST)).isSameAs(problem);
+        verify(messages, never()).recordFailure(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    void returnsTheResultOfTheAttemptThatReplacedThisOne() {
+        isReadable();
+        when(writer.write(any())).thenReturn(List.of());
+        when(messages.recordSuccess(any(), any())).thenThrow(mock(ClaimLostException.class));
+        InboundMessage current = message(MessageStatus.SUCCEEDED);
+        when(messages.find(ID)).thenReturn(Optional.of(current));
+
+        assertThat(processor.process(FIRST)).isSameAs(current);
+    }
+
+    private void failsWith(boolean temporary) {
+        FhirServerException problem = mock();
+        when(problem.isTemporary()).thenReturn(temporary);
+        when(problem.getMessage()).thenReturn("the reason");
+        when(writer.write(any())).thenThrow(problem);
+    }
+
+    private void isReadable() {
+        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.RECEIVED, WARNING));
+    }
+
+    private static InboundMessage message(MessageStatus status, MessageIssue... issues) {
+        return new InboundMessage(ID, status, Instant.EPOCH, null, null, null, List.of(issues));
+    }
+}

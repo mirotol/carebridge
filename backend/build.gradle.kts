@@ -34,6 +34,7 @@ testing {
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-structures-r4:$hapiFhirVersion")
                 implementation("org.testcontainers:testcontainers-postgresql")
+                implementation("org.testcontainers:testcontainers-toxiproxy")
                 implementation("org.yaml:snakeyaml")
             }
             targets.all {

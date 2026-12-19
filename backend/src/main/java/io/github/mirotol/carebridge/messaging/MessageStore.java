@@ -2,6 +2,7 @@ package io.github.mirotol.carebridge.messaging;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -41,73 +42,115 @@ public class MessageStore {
     }
 
     /**
-     * Saves the payload byte for byte and starts the first attempt to process it. Once this returns,
-     * the message survives a crash.
+     * Saves the payload byte for byte and claims it for the first attempt to process it. Once this
+     * returns, the message survives a crash.
      */
-    public InboundMessage save(byte[] payload) {
+    public Claim save(byte[] payload, Duration lease) {
         return transaction.execute(status -> {
-            InboundMessage message = jdbc
-                    .sql("insert into inbound_message (payload) values (:payload) returning " + COLUMNS)
+            UUID id = jdbc.sql("""
+                            insert into inbound_message (payload, due_at)
+                            values (:payload, now() + :lease * interval '1 millisecond')
+                            returning id
+                            """)
                     .param("payload", payload)
-                    .query(this::toMessage)
+                    .param("lease", lease.toMillis())
+                    .query(UUID.class)
                     .single();
-            jdbc.sql("insert into processing_attempt (message_id, number) values (:id, 1)")
-                    .param("id", message.id())
-                    .update();
-            return message;
+            return startAttempt(new Claim(id, 1, payload));
         });
+    }
+
+    /**
+     * Claims the message that has been due for the longest time, if there is one. Several callers may do
+     * this at once: each of them gets another message.
+     */
+    public Optional<Claim> claimDue(Duration lease) {
+        return transaction.execute(status -> jdbc.sql("""
+                        select id, attempt, payload
+                        from inbound_message
+                        where due_at <= now()
+                        order by due_at
+                        limit 1
+                        for update skip locked
+                        """)
+                .query((row, rowNumber) -> new Claim(
+                        row.getObject("id", UUID.class), row.getInt("attempt") + 1, row.getBytes("payload")))
+                .optional()
+                .map(claim -> {
+                    jdbc.sql("""
+                                    update inbound_message
+                                    set attempt = :attempt, due_at = now() + :lease * interval '1 millisecond'
+                                    where id = :id
+                                    """)
+                            .param("attempt", claim.attempt())
+                            .param("lease", lease.toMillis())
+                            .param("id", claim.messageId())
+                            .update();
+                    return startAttempt(claim);
+                }));
     }
 
     /**
      * Records what reading the message showed. The message becomes REJECTED if any issue is
      * an error. If its source has already used the control ID, it becomes DUPLICATE when the content
-     * is the same, and REJECTED when it is not.
+     * is the same, and REJECTED when it is not. Otherwise, it still has to be processed.
+     *
+     * @throws ClaimLostException if a newer attempt has replaced this one, as for every result
      */
-    public InboundMessage recordReading(UUID id, String source, String controlId, List<MessageIssue> issues) {
+    public InboundMessage recordReading(Claim claim, String source, String controlId, List<MessageIssue> issues) {
         boolean rejected = issues.stream().anyMatch(MessageIssue::isError);
         try {
             return transaction.execute(status -> {
                 if (rejected) {
-                    finishAttempt(id, Outcome.REJECTED, null);
+                    finishAttempt(claim, Outcome.REJECTED, null);
                 }
-                return jdbc.sql("""
+                return change(claim, """
                                 update inbound_message
-                                set status = :status, source = :source, control_id = :controlId,
-                                    issues = cast(:issues as jsonb)
-                                where id = :id
-                                returning\s""" + COLUMNS)
-                        .param("status", (rejected ? MessageStatus.REJECTED : MessageStatus.RECEIVED).name())
+                                set status = case when :rejected then 'REJECTED' else status end,
+                                    due_at = case when :rejected then null else due_at end,
+                                    source = :source, control_id = :controlId, issues = cast(:issues as jsonb)
+                                """)
+                        .param("rejected", rejected)
                         .param("source", source)
                         .param("controlId", controlId)
                         .param("issues", json.writeValueAsString(issues))
-                        .param("id", id)
                         .query(this::toMessage)
-                        .single();
+                        .optional()
+                        .orElseThrow(() -> new ClaimLostException(claim));
             });
         } catch (DuplicateKeyException e) {
             // PostgreSQL refuses further statements in a failed transaction, so this needs its own.
-            return transaction.execute(status -> recordRepeat(id, source, controlId, issues));
+            return transaction.execute(status -> recordRepeat(claim, source, controlId, issues));
         }
     }
 
     /** Records that the message has been written to the FHIR server. */
-    public InboundMessage recordSuccess(UUID id, List<MessageIssue> issues) {
-        return finish(id, MessageStatus.SUCCEEDED, issues, Outcome.SUCCEEDED, null);
+    public InboundMessage recordSuccess(Claim claim, List<MessageIssue> issues) {
+        return finish(claim, MessageStatus.SUCCEEDED, null, issues, Outcome.SUCCEEDED, null);
     }
 
     /** Records that the message turned out to be unusable after it had been read. */
-    public InboundMessage recordRejection(UUID id, List<MessageIssue> issues) {
-        return finish(id, MessageStatus.REJECTED, issues, Outcome.REJECTED, null);
+    public InboundMessage recordRejection(Claim claim, List<MessageIssue> issues) {
+        return finish(claim, MessageStatus.REJECTED, null, issues, Outcome.REJECTED, null);
     }
 
     /**
-     * Records a failure that is not the fault of the message.
+     * Records a failure that may pass, and makes the message due again after a while.
      *
-     * @param temporary whether the same attempt may succeed later, without anybody changing anything
+     * @param reason for the person who investigates. It must never contain patient data.
+     */
+    public InboundMessage recordRetry(Claim claim, Duration wait, String reason, List<MessageIssue> issues) {
+        return finish(claim, MessageStatus.RETRY_PENDING, wait, issues, Outcome.TEMPORARY_FAILURE, reason);
+    }
+
+    /**
+     * Records a failure after which nobody tries again.
+     *
+     * @param temporary whether it could have passed, if we had gone on trying
      * @param reason    for the person who investigates. It must never contain patient data.
      */
-    public InboundMessage recordFailure(UUID id, boolean temporary, String reason, List<MessageIssue> issues) {
-        return finish(id, MessageStatus.FAILED, issues,
+    public InboundMessage recordFailure(Claim claim, boolean temporary, String reason, List<MessageIssue> issues) {
+        return finish(claim, MessageStatus.FAILED, null, issues,
                 temporary ? Outcome.TEMPORARY_FAILURE : Outcome.PERMANENT_FAILURE, reason);
     }
 
@@ -124,37 +167,51 @@ public class MessageStore {
                 .list();
     }
 
-    private InboundMessage finish(
-            UUID id, MessageStatus status, List<MessageIssue> issues, Outcome outcome, String reason) {
+    private Claim startAttempt(Claim claim) {
+        jdbc.sql("insert into processing_attempt (message_id, number) values (:id, :attempt)")
+                .param("id", claim.messageId())
+                .param("attempt", claim.attempt())
+                .update();
+        return claim;
+    }
+
+    /** @param wait how long until the message is due again, or null if it is finished */
+    private InboundMessage finish(Claim claim, MessageStatus status, Duration wait, List<MessageIssue> issues,
+            Outcome outcome, String reason) {
         return transaction.execute(transactionStatus -> {
-            finishAttempt(id, outcome, reason);
-            return update(id, status, issues);
+            finishAttempt(claim, outcome, reason);
+            return change(claim, """
+                            update inbound_message
+                            set status = :status, issues = cast(:issues as jsonb),
+                                due_at = now() + cast(:wait as bigint) * interval '1 millisecond'
+                            """)
+                    .param("status", status.name())
+                    .param("issues", json.writeValueAsString(issues))
+                    .param("wait", wait == null ? null : wait.toMillis())
+                    .query(this::toMessage)
+                    .optional()
+                    .orElseThrow(() -> new ClaimLostException(claim));
         });
     }
 
-    private void finishAttempt(UUID id, Outcome outcome, String reason) {
+    private void finishAttempt(Claim claim, Outcome outcome, String reason) {
         jdbc.sql("""
                         update processing_attempt
                         set finished_at = now(), outcome = :outcome, reason = :reason
-                        where message_id = :id and finished_at is null
+                        where message_id = :id and number = :attempt
                         """)
                 .param("outcome", outcome.name())
                 .param("reason", reason)
-                .param("id", id)
+                .param("id", claim.messageId())
+                .param("attempt", claim.attempt())
                 .update();
     }
 
-    private InboundMessage update(UUID id, MessageStatus status, List<MessageIssue> issues) {
-        return jdbc.sql("""
-                        update inbound_message
-                        set status = :status, issues = cast(:issues as jsonb)
-                        where id = :id
-                        returning\s""" + COLUMNS)
-                .param("status", status.name())
-                .param("issues", json.writeValueAsString(issues))
-                .param("id", id)
-                .query(this::toMessage)
-                .single();
+    /** Completes an update so that it changes nothing if a newer attempt has replaced this one. */
+    private JdbcClient.StatementSpec change(Claim claim, String update) {
+        return jdbc.sql(update + " where id = :id and attempt = :attempt returning " + COLUMNS)
+                .param("id", claim.messageId())
+                .param("attempt", claim.attempt());
     }
 
     public Optional<InboundMessage> find(UUID id) {
@@ -164,7 +221,7 @@ public class MessageStore {
                 .optional();
     }
 
-    private InboundMessage recordRepeat(UUID id, String source, String controlId, List<MessageIssue> issues) {
+    private InboundMessage recordRepeat(Claim claim, String source, String controlId, List<MessageIssue> issues) {
         Original original = jdbc.sql("""
                         select original.id, original.payload = repeat.payload as same_content
                         from inbound_message original, inbound_message repeat
@@ -175,28 +232,27 @@ public class MessageStore {
                         """)
                 .param("source", source)
                 .param("controlId", controlId)
-                .param("id", id)
+                .param("id", claim.messageId())
                 .query((row, rowNumber) ->
                         new Original(row.getObject("id", UUID.class), row.getBoolean("same_content")))
                 .single();
-        finishAttempt(id, original.sameContent() ? Outcome.DUPLICATE : Outcome.REJECTED, null);
+        finishAttempt(claim, original.sameContent() ? Outcome.DUPLICATE : Outcome.REJECTED, null);
         // What is wrong with a duplicate is already recorded with the original.
         List<MessageIssue> repeatIssues = original.sameContent() ? List.of()
                 : Stream.concat(issues.stream(), Stream.of(REUSED_CONTROL_ID)).toList();
-        return jdbc.sql("""
+        return change(claim, """
                         update inbound_message
-                        set status = :status, source = :source, control_id = :controlId,
+                        set status = :status, due_at = null, source = :source, control_id = :controlId,
                             duplicate_of = :original, issues = cast(:issues as jsonb)
-                        where id = :id
-                        returning\s""" + COLUMNS)
+                        """)
                 .param("status", (original.sameContent() ? MessageStatus.DUPLICATE : MessageStatus.REJECTED).name())
                 .param("source", source)
                 .param("controlId", controlId)
                 .param("original", original.id())
                 .param("issues", json.writeValueAsString(repeatIssues))
-                .param("id", id)
                 .query(this::toMessage)
-                .single();
+                .optional()
+                .orElseThrow(() -> new ClaimLostException(claim));
     }
 
     private static ProcessingAttempt toAttempt(ResultSet row, int rowNumber) throws SQLException {

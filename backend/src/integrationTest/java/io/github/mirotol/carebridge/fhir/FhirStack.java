@@ -24,6 +24,7 @@ public final class FhirStack implements AutoCloseable {
                 .withDatabaseName("hapi");
         server = new GenericContainer<>(ComposeFile.image("fhir-server"))
                 .withNetwork(network)
+                .withNetworkAliases("fhir-server")
                 .dependsOn(database)
                 .withEnv("SPRING_DATASOURCE_URL", "jdbc:postgresql://fhir-db:5432/hapi")
                 .withEnv("SPRING_DATASOURCE_USERNAME", database.getUsername())
@@ -37,6 +38,11 @@ public final class FhirStack implements AutoCloseable {
 
     public void start() {
         server.start();
+    }
+
+    /** For containers that have to reach the server, which they find at fhir-server:8080. */
+    public Network network() {
+        return network;
     }
 
     public String baseUrl() {
