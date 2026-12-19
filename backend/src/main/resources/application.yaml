@@ -23,3 +23,15 @@ carebridge:
     base-url: ${FHIR_BASE_URL:http://127.0.0.1:8090/fhir}
     connect-timeout: 2s
     read-timeout: 10s
+  hl7:
+    # Each system that may send messages. The example domains stand for URIs agreed with that hospital.
+    sources:
+      hospital-a:
+        sending-application: ADT1
+        sending-facility: HOSP_A
+        # Keys are the assigning authorities as written in the messages. The brackets keep them exact:
+        # without them, Spring drops characters such as spaces and slashes.
+        mrn-systems:
+          "[HOSP_A]": https://hospital-a.example/mrn
+        visit-number-systems:
+          "[HOSP_A]": https://hospital-a.example/visit

@@ -1,0 +1,151 @@
+package io.github.mirotol.carebridge.hl7;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
+
+class AdmissionParserTest {
+
+    private static final String MSH = "MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|MSG00001|P|2.5.1";
+    private static final String EVN = "EVN||20261219083000";
+    private static final String PID = "PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F";
+    private static final String PV1 = "PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN";
+    private static final String MESSAGE = String.join("\r", MSH, EVN, PID, PV1) + "\r";
+
+    private final AdmissionParser parser = new AdmissionParser(new Hl7Properties(Map.of(
+            "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A",
+                    Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
+                    Map.of("HOSP_A", "https://a.example/visit")))));
+
+    @Test
+    void readsAnAdmission() {
+        ParsedMessage parsed = parse(MESSAGE);
+
+        assertThat(parsed.issues()).isEmpty();
+        assertThat(parsed.source()).isEqualTo("hospital-a");
+        assertThat(parsed.controlId()).isEqualTo("MSG00001");
+        assertThat(parsed.admission()).isEqualTo(new Admission(
+                new AssignedIdentifier("https://a.example/mrn", "12345"),
+                new AssignedIdentifier("https://a.example/visit", "V9001"),
+                "I"));
+    }
+
+    static Stream<Arguments> acceptableVariations() {
+        return Stream.of(
+                Arguments.of("no EVN segment", MESSAGE.replace(EVN + "\r", "")),
+                Arguments.of("no structure in MSH-9", MESSAGE.replace("^ADT_A01", "")),
+                Arguments.of("an extra local segment", MESSAGE + "ZPI|1|local\r"),
+                Arguments.of("a bad date in a field we do not read", MESSAGE.replace("EVN||20261219083000", "EVN||soon")),
+                Arguments.of("other kinds of identifier",
+                        MESSAGE.replace("12345^^^HOSP_A^MR", "999-00-0000^^^USSSA^SS~12345^^^HOSP_A^MR")),
+                Arguments.of("a record number from an authority we do not know",
+                        MESSAGE.replace("12345^^^HOSP_A^MR", "777^^^ELSEWHERE^MR~12345^^^HOSP_A^MR")),
+                Arguments.of("the same record number twice",
+                        MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^HOSP_A^MR~12345^^^HOSP_A^MR")),
+                Arguments.of("other separators", MESSAGE.replace('|', '#').replace('^', '*')));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("acceptableVariations")
+    void accepts(String description, String message) {
+        ParsedMessage parsed = parse(message);
+
+        assertThat(parsed.issues()).isEmpty();
+        assertThat(parsed.admission().medicalRecordNumber().value()).isEqualTo("12345");
+    }
+
+    static Stream<Arguments> problems() {
+        return Stream.of(
+                Arguments.of("not HL7", "hello", Code.UNREADABLE, "MSH"),
+                Arguments.of("only a segment name", "MSH|", Code.UNREADABLE, "MSH"),
+                Arguments.of("line feeds", MESSAGE.replace("\r", "\r\n"), Code.UNREADABLE, "MSH"),
+                Arguments.of("an unknown sender", MESSAGE.replace("ADT1", "ADT9"), Code.UNKNOWN_SOURCE, "MSH-3"),
+                Arguments.of("another event", MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("a conflicting structure", MESSAGE.replace("^ADT_A01", "^ADT_A05"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("another version", MESSAGE.replace("2.5.1", "2.3"), Code.UNSUPPORTED, "MSH-12"),
+                Arguments.of("an unsupported character set", MESSAGE.replace("2.5.1", "2.5.1||||||8859/15"), Code.UNSUPPORTED, "MSH-18"),
+                Arguments.of("no control ID", MESSAGE.replace("MSG00001", ""), Code.MISSING_VALUE, "MSH-10"),
+                Arguments.of("an oversized control ID", MESSAGE.replace("MSG00001", "9".repeat(200)), Code.INVALID_VALUE, "MSH-10"),
+                Arguments.of("a control character in the control ID", MESSAGE.replace("MSG00001", "A\0B"), Code.INVALID_VALUE, "MSH-10"),
+                Arguments.of("no patient", MESSAGE.replace(PID + "\r", ""), Code.MISSING_VALUE, "PID"),
+                Arguments.of("no visit", MESSAGE.replace(PV1 + "\r", ""), Code.MISSING_VALUE, "PV1"),
+                Arguments.of("no identifiers", MESSAGE.replace("12345^^^HOSP_A^MR", ""), Code.MISSING_VALUE, "PID-3"),
+                Arguments.of("an identifier of unstated type", MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^HOSP_A"), Code.MISSING_VALUE, "PID-3"),
+                Arguments.of("a deleted record number", MESSAGE.replace("12345^^^HOSP_A^MR", "\"\"^^^HOSP_A^MR"), Code.MISSING_VALUE, "PID-3"),
+                Arguments.of("a record number without an authority", MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^^MR"), Code.UNKNOWN_AUTHORITY, "PID-3"),
+                Arguments.of("a record number from a stranger", MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^ELSEWHERE^MR"), Code.UNKNOWN_AUTHORITY, "PID-3"),
+                Arguments.of("two record numbers", MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^HOSP_A^MR~67890^^^HOSP_A^MR"), Code.AMBIGUOUS_PATIENT, "PID-3"),
+                Arguments.of("one number from two known authorities", MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^HOSP_A^MR~12345^^^CLINIC^MR"), Code.AMBIGUOUS_PATIENT, "PID-3"),
+                Arguments.of("no visit number", MESSAGE.replace("V9001", ""), Code.MISSING_VALUE, "PV1-19"),
+                Arguments.of("one separator too few before the visit number", MESSAGE.replace("||||||||||||||||V9001", "|||||||||||||||V9001"), Code.MISSING_VALUE, "PV1-19"),
+                Arguments.of("a visit number from a stranger", MESSAGE.replace("V9001^^^HOSP_A", "V9001^^^ELSEWHERE"), Code.UNKNOWN_AUTHORITY, "PV1-19"),
+                Arguments.of("no patient class", MESSAGE.replace("PV1|1|I|", "PV1|1||"), Code.MISSING_VALUE, "PV1-2"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("problems")
+    void rejects(String description, String message, Code code, String location) {
+        ParsedMessage parsed = parse(message);
+
+        assertThat(parsed.admission()).isNull();
+        assertThat(parsed.issues()).singleElement().satisfies(issue -> {
+            assertThat(issue.code()).isEqualTo(code);
+            assertThat(issue.location()).isEqualTo(location);
+        });
+    }
+
+    @Test
+    void reportsEveryProblemAtOnce() {
+        ParsedMessage parsed = parse(MESSAGE
+                .replace("MSG00001", "")
+                .replace("12345^^^HOSP_A^MR", "")
+                .replace("PV1|1|I|", "PV1|1||")
+                .replace("V9001", ""));
+
+        assertThat(parsed.issues()).extracting(MessageIssue::location)
+                .containsExactlyInAnyOrder("MSH-10", "PID-3", "PV1-2", "PV1-19");
+    }
+
+    /** A rejected message still has to be traceable to its sender. */
+    @Test
+    void keepsTheSourceAndControlIdOfARejectedMessage() {
+        ParsedMessage parsed = parse(MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08"));
+
+        assertThat(parsed.source()).isEqualTo("hospital-a");
+        assertThat(parsed.controlId()).isEqualTo("MSG00001");
+    }
+
+    @Test
+    void decodesTheCharacterSetNamedInTheHeader() {
+        String message = MESSAGE.replace("2.5.1", "2.5.1||||||8859/1").replace("Example", "M\u00fcller");
+
+        assertThat(parse(message, StandardCharsets.ISO_8859_1).issues()).isEmpty();
+    }
+
+    @Test
+    void rejectsBytesThatDoNotMatchTheCharacterSet() {
+        String message = MESSAGE.replace("Example", "M\u00fcller");
+
+        assertThat(parse(message, StandardCharsets.ISO_8859_1).issues()).singleElement()
+                .extracting(MessageIssue::location).isEqualTo("MSH-18");
+    }
+
+    private ParsedMessage parse(String message) {
+        return parse(message, StandardCharsets.UTF_8);
+    }
+
+    private ParsedMessage parse(String message, Charset characterSet) {
+        return parser.parse(message.getBytes(characterSet));
+    }
+}

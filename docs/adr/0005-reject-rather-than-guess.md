@@ -1,0 +1,35 @@
+# 5. Reject a message rather than guess
+
+Accepted, December 2026
+
+## Context
+
+The HL7 library is lenient. It accepts an admission with no patient segment, and if a separator is missing it reads
+the wrong field without complaint. In clinical data a wrong guess can put one person's information in another
+person's record, which is harder to find and repair than a message that was refused.
+
+## Decision
+
+CareBridge processes a message only if all of this is certain:
+
+- The sending application and facility are a configured source.
+- The type is ADT^A01 in HL7 version 2.5.1, and the bytes are valid in the character set that the message names.
+- There is exactly one medical record number from an assigning authority configured for that source. Numbers from
+  other authorities are ignored.
+- The visit number has a configured authority, and the patient class is present.
+
+Otherwise the message is stored as `REJECTED`, with every problem listed rather than only the first. Each problem
+names a field and never quotes its value.
+
+A control ID counts once for each source. A repeat is stored as `DUPLICATE` and points to the first message. A
+database constraint decides which message is first, so simultaneous deliveries cannot both win. A corrected message
+needs a new control ID.
+
+The library's own validation is off. It would refuse a message over a field we never read, and its error texts quote
+patient data.
+
+## Consequences
+
+- Every new hospital needs its authorities configured before its messages are accepted.
+- Some messages that a person could interpret are refused. The sender has to correct them.
+- A repeat with different content is reported like any other repeat for now. M3 will tell the two apart.

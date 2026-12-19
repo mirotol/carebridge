@@ -23,6 +23,13 @@ class ArchitectureTest {
     }
 
     @Test
+    void onlyTheHl7PackageUsesTheHl7Library() {
+        noClasses().that().resideOutsideOfPackage("..carebridge.hl7..")
+                .should().dependOnClassesThat().resideInAPackage("ca.uhn.hl7v2..")
+                .check(PRODUCTION_CODE);
+    }
+
+    @Test
     void nothingDependsOnTheEntryPoints() {
         classes().that().resideInAnyPackage("..carebridge.ingestion..", "..carebridge.api..")
                 .should().onlyHaveDependentClassesThat()
@@ -31,9 +38,10 @@ class ArchitectureTest {
     }
 
     @Test
-    void theMessageStoreKnowsNothingAboutFhir() {
+    void theMessageStoreKnowsNothingAboutHl7OrFhir() {
         noClasses().that().resideInAPackage("..carebridge.messaging..")
-                .should().dependOnClassesThat().resideInAnyPackage("..carebridge.fhir..", "org.hl7.fhir..", "ca.uhn..")
+                .should().dependOnClassesThat()
+                .resideInAnyPackage("..carebridge.hl7..", "..carebridge.fhir..", "org.hl7.fhir..", "ca.uhn..")
                 .check(PRODUCTION_CODE);
     }
 }

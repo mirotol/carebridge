@@ -1,8 +1,26 @@
 package io.github.mirotol.carebridge.messaging;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
-/** What we know about a message. Leaves out the payload, which contains patient data. */
-public record InboundMessage(UUID id, MessageStatus status, Instant receivedAt) {
+/**
+ * What we know about a message. Leaves out the payload, which contains patient data.
+ *
+ * @param source      the configured source system, or null if it is not known
+ * @param controlId   the sender's own ID for the message (MSH-10), or null if it is not usable
+ * @param duplicateOf the earlier message with the same source and control ID, or null
+ */
+public record InboundMessage(
+        UUID id,
+        MessageStatus status,
+        Instant receivedAt,
+        String source,
+        String controlId,
+        UUID duplicateOf,
+        List<MessageIssue> issues) {
+
+    public InboundMessage {
+        issues = List.copyOf(issues);
+    }
 }
