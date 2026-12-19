@@ -92,7 +92,7 @@ val buildFrontend by tasks.registering(Exec::class) {
     val output = layout.buildDirectory.dir("frontend/static")
     workingDir(frontend)
     commandLine("npm", "run", "build", "--", "--emptyOutDir", "--outDir", output.get().asFile.path)
-    inputs.files(fileTree(frontend) { exclude("node_modules", "dist") }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(fileTree(frontend) { exclude("node_modules", "dist", "e2e", "test-results", "playwright-report") }).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.dir(output)
 }
 
