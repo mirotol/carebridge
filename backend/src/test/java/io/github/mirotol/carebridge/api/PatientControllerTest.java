@@ -4,6 +4,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -46,9 +47,21 @@ class PatientControllerTest {
 
         http.perform(get("/api/patients").param("identifier", MRN.toString()))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.patients[0].resourceId").value("abc"))
                 .andExpect(jsonPath("$.patients[0].medicalRecordNumbers[0].system").value(MRN.system()))
                 .andExpect(jsonPath("$.hasMore").value(true));
+    }
+
+    @Test
+    void findsPatientsByFamilyName() throws Exception {
+        when(patients.findByFamilyName("example")).thenReturn(new PatientMatches(List.of(ADA), false));
+
+        http.perform(get("/api/patients").param("family", "example"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.patients[0].resourceId").value("abc"))
+                .andExpect(jsonPath("$.hasMore").value(false));
     }
 
     /** The operator UI depends on these names, and on times that nobody has converted. */
@@ -64,6 +77,7 @@ class PatientControllerTest {
 
         http.perform(get("/api/patients/abc"))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json("""
                         {
                           "patient": {

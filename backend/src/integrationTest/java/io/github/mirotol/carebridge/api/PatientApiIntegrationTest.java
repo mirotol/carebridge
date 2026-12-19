@@ -257,12 +257,14 @@ class PatientApiIntegrationTest {
     private PatientDetails find(String id) {
         return http.get().uri("/api/patients/{id}", id).exchange()
                 .expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
                 .expectBody(PatientDetails.class).returnResult().getResponseBody();
     }
 
     private PatientMatches search(String parameter, String value) {
         return http.get().uri(uri -> uri.path("/api/patients").queryParam(parameter, "{value}").build(value)).exchange()
                 .expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
                 .expectBody(PatientMatches.class).returnResult().getResponseBody();
     }
 }

@@ -156,11 +156,14 @@ or an empty list. A code without a `display` has none on the server, and CareBri
 | `GET /api/messages` | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
-| `GET /api/messages/{id}/payload` | Show the original message as text. It contains patient data, so it is never cached. `�` marks bytes that do not fit the message's character set |
+| `GET /api/messages/{id}/payload` | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
 | `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because a newer message for the same patient has been used |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
 | `GET /api/patients/{id}` | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
+
+Answers with patient data (the original message and everything about patients) carry `Cache-Control: no-store`, so that
+no browser or proxy keeps a copy.
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:
 

@@ -128,6 +128,7 @@ class MessageControllerTest {
 
         http.perform(get("/api/messages/{id}/patients", ID))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].resourceId").value("a"))
                 .andExpect(jsonPath("$[1].resourceId").value("b"));

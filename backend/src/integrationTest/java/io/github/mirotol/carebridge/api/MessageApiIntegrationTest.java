@@ -287,6 +287,7 @@ class MessageApiIntegrationTest {
     private List<PatientSummary> patients(UUID id) {
         return List.of(http.get().uri("/api/messages/{id}/patients", id).exchange()
                 .expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
                 .expectBody(PatientSummary[].class).returnResult().getResponseBody());
     }
 
