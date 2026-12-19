@@ -6,7 +6,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | Milestone | Done when | Status |
 |---|---|---|
 | **M1 FHIR foundation** | One command starts and seeds the stack; a Java client searches patients | Done |
-| **M2 Admissions** | An ADT^A01 message sent over HTTP is stored, mapped, validated and written in one transaction; bad input is rejected with a useful explanation | Next |
+| **M2 Admissions** | An ADT^A01 message sent over HTTP is stored, mapped, validated and written in one transaction; bad input is rejected with a useful explanation | In progress |
 | **M3 Reliability** | Tests prove recovery from duplicates, outages and a timeout after a write | Planned |
 | **M4 Operator UI** | Message list and detail, controlled retry, patient view | Planned |
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections | Planned |

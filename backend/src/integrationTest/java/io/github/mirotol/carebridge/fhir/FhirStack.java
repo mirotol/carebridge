@@ -1,25 +1,16 @@
 package io.github.mirotol.carebridge.fhir;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Map;
 
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.yaml.snakeyaml.Yaml;
 
-/**
- * A disposable FHIR server on PostgreSQL. Image versions come from infra/compose.yaml, so the tests
- * cannot drift from the stack that developers run.
- */
+import io.github.mirotol.carebridge.ComposeFile;
+
+/** A disposable FHIR server on PostgreSQL. */
 final class FhirStack implements AutoCloseable {
-
-    static final Path REPO_ROOT = Path.of(System.getProperty("carebridge.repo-root"));
 
     private final Network network = Network.newNetwork();
     private final PostgreSQLContainer database;
@@ -27,11 +18,11 @@ final class FhirStack implements AutoCloseable {
 
     @SuppressWarnings("resource") // closed in close()
     FhirStack() {
-        database = new PostgreSQLContainer(composeImage("fhir-db"))
+        database = new PostgreSQLContainer(ComposeFile.image("fhir-db"))
                 .withNetwork(network)
                 .withNetworkAliases("fhir-db")
                 .withDatabaseName("hapi");
-        server = new GenericContainer<>(composeImage("fhir-server"))
+        server = new GenericContainer<>(ComposeFile.image("fhir-server"))
                 .withNetwork(network)
                 .dependsOn(database)
                 .withEnv("SPRING_DATASOURCE_URL", "jdbc:postgresql://fhir-db:5432/hapi")
@@ -57,14 +48,5 @@ final class FhirStack implements AutoCloseable {
         server.stop();
         database.stop();
         network.close();
-    }
-
-    private static String composeImage(String service) {
-        try (var compose = Files.newInputStream(REPO_ROOT.resolve("infra/compose.yaml"))) {
-            Map<String, Map<String, Map<String, Object>>> root = new Yaml().load(compose);
-            return (String) root.get("services").get(service).get("image");
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 }

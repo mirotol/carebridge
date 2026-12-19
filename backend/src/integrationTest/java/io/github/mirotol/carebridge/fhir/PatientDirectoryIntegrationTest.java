@@ -19,14 +19,16 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import ca.uhn.fhir.rest.api.SummaryEnum;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
+import io.github.mirotol.carebridge.ComposeFile;
 
 /** Runs the real client against a real FHIR server that holds the committed synthetic patients. */
-@SpringBootTest
+@SpringBootTest(classes = {FhirClientConfiguration.class, PatientDirectory.class}, webEnvironment = WebEnvironment.NONE)
 class PatientDirectoryIntegrationTest {
 
     private static final FhirStack STACK = new FhirStack();
@@ -121,7 +123,7 @@ class PatientDirectoryIntegrationTest {
     }
 
     private static List<Path> fixtures() throws IOException {
-        try (var paths = Files.list(FhirStack.REPO_ROOT.resolve("fixtures/synthea"))) {
+        try (var paths = Files.list(ComposeFile.REPO_ROOT.resolve("fixtures/synthea"))) {
             return paths.filter(path -> path.toString().endsWith(".json")).sorted().toList();
         }
     }

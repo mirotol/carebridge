@@ -14,14 +14,16 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-The FHIR foundation is complete. HL7 v2 admission messages are next.
+The FHIR foundation is complete. HL7 v2 admissions are in progress: messages are accepted and stored, but not yet
+processed.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | HL7 v2 admissions and lab results |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | Turning admissions and lab results into FHIR |
 | Reproducible synthetic dataset | Message history, retries, duplicate handling |
-| Java client that finds patients by name or identifier | Operator UI, MLLP transport, authentication |
-| Tests against a real FHIR server in containers | |
+| Patient search by name or identifier | Operator UI, MLLP transport, authentication |
+| HL7 v2 messages accepted over HTTP and stored unchanged | |
+| Tests against a real FHIR server and databases in containers | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
 
@@ -39,10 +41,10 @@ flowchart LR
     fhir["HAPI FHIR R4 server"]
     fhirdb[("PostgreSQL")]
 
-    source -. "HL7 v2" .-> ingest
+    source -- "HL7 v2 over HTTP" --> ingest
     ui -.-> app
     ingest -.-> client
-    ingest -.-> appdb
+    ingest --> appdb
     client -- "FHIR REST" --> fhir
     fhir --> fhirdb
 ```
@@ -54,28 +56,46 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Run the FHIR server separately and let it own clinical data](docs/adr/0001-separate-fhir-server.md)
 - [Version baseline](docs/adr/0002-version-baseline.md)
 - [Reproducible seed data](docs/adr/0003-reproducible-seed-data.md)
+- [Store every message before processing it](docs/adr/0004-store-messages-before-processing.md)
 
 ## Run it
 
 You need Docker with Compose, Java 21, `curl` and `bash`. The Gradle wrapper downloads Gradle.
 
-Start the FHIR server and load the synthetic patients:
+Start the FHIR server and databases, and load the synthetic patients:
 
 ```bash
 ./scripts/start.sh
 ```
 
-Search from Java:
+Start CareBridge, and leave it running:
 
 ```bash
 cd backend
-./gradlew bootJar
-java -jar build/libs/carebridge-backend-0.1.0-SNAPSHOT.jar --family=koss
-java -jar build/libs/carebridge-backend-0.1.0-SNAPSHOT.jar \
-  "--identifier=http://hospital.smarthealthit.org|73ce888a-1c46-3680-1655-5a982efc222d"
+./gradlew bootRun
 ```
 
-Or ask the FHIR server directly: <http://127.0.0.1:8090/fhir/Patient?family=koss>
+In another terminal, from the repository root, send an admission message:
+
+```bash
+curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H 'Content-Type: application/hl7-v2' \
+  --data-binary @fixtures/hl7/adt-a01-admission.hl7
+```
+
+Search for a patient, by name or by identifier:
+
+```bash
+curl 'http://127.0.0.1:8080/api/patients?family=koss'
+curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
+  'identifier=http://hospital.smarthealthit.org|73ce888a-1c46-3680-1655-5a982efc222d'
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/messages/hl7` | Accept an HL7 v2 message. `202` means stored, not processed |
+| `GET /api/messages/{id}` | Show a message's status |
+| `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:
 
@@ -83,7 +103,7 @@ Stop the stack from the repository root. Add `--volumes` to delete its data as w
 docker compose -f infra/compose.yaml down
 ```
 
-`FHIR_PORT` changes the host port for the scripts. The Java client reads `FHIR_BASE_URL`.
+`FHIR_PORT` and `APP_DB_PORT` change the host ports. CareBridge reads `FHIR_BASE_URL` and `APP_DB_URL`.
 
 ## Test it
 
@@ -92,7 +112,7 @@ From `backend/`:
 | Command | Runs | Needs Docker |
 |---|---|---|
 | `./gradlew test` | Unit and architecture tests | No |
-| `./gradlew integrationTest` | The client against a real FHIR server and PostgreSQL | Yes |
+| `./gradlew integrationTest` | The application against a real FHIR server and PostgreSQL | Yes |
 | `./gradlew check` | Both | Yes |
 
 The integration tests start their own containers, so the local stack does not need to be running.
@@ -109,8 +129,9 @@ docs/       roadmap and decision records
 
 ## Security limits
 
-The local FHIR server has no authentication, so it listens on the loopback interface only. The default database
-password is for local use; set `FHIR_DB_PASSWORD` to change it. Do not expose this stack to a network.
+Nothing here has authentication yet, so every service listens on the loopback interface only. The default database
+passwords are for local use; set `FHIR_DB_PASSWORD` and `APP_DB_PASSWORD` to change them. Do not
+expose this stack to a network.
 
 ## License
 
