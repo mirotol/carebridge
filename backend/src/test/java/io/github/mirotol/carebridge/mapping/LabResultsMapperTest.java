@@ -211,6 +211,17 @@ class LabResultsMapperTest {
         assertError(mapOrder(OBR.replace("24326-1^Electrolytes^LN", "EL"), SODIUM), "OBR[1]-4");
     }
 
+    /** The validator would refuse both, and then the message would look like a fault of CareBridge. */
+    @Test
+    void refusesACodeThatFhirDoesNotAllow() {
+        assertError(mapOrder(OBR, SODIUM.replace("2951-2^", "2951\t-2^")), "OBX[1]-3");
+        assertError(mapOrder(OBR.replace("24326-1^", "24326  1^"), SODIUM), "OBR[1]-4");
+
+        MappedLabResults unitAsTest = mapOrder(OBR, SODIUM.replace("2951-2^Sodium^LN", "2951-2^Sodium^UCUM"));
+        assertThat(firstObservation(unitAsTest).getCode().hasCoding()).isFalse();
+        assertWarning(unitAsTest, "OBX[1]-3");
+    }
+
     @Test
     void leavesOutAnUnknownFlagWithAWarning() {
         MappedLabResults mapped = mapOrder(OBR, SODIUM.replace("|N|||F", "|H~??|||F"));

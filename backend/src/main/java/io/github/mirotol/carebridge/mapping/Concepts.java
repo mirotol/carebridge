@@ -1,14 +1,17 @@
 package io.github.mirotol.carebridge.mapping;
 
+import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.INVALID_VALUE;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.UNKNOWN_CODE;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.hl7.fhir.r4.model.CodeableConcept;
 import org.hl7.fhir.r4.model.Coding;
 
+import io.github.mirotol.carebridge.hl7.CodeSystems;
 import io.github.mirotol.carebridge.hl7.CodedText;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
@@ -20,6 +23,13 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
  */
 final class Concepts {
 
+    /**
+     * Single spaces may only be between other characters.
+     *
+     * @see <a href="https://hl7.org/fhir/R4/datatypes.html#code">code</a>
+     */
+    private static final Pattern VALID_CODE = Pattern.compile("\\S+( \\S+)*");
+
     private Concepts() {
     }
 
@@ -28,7 +38,13 @@ final class Concepts {
         var concept = new CodeableConcept();
         boolean unknown = false;
         for (CodedText.Code code : coded.codes()) {
-            if (code.code() != null && code.system() != null) {
+            if (code.code() != null && !VALID_CODE.matcher(code.code()).matches()) {
+                issues.add(MessageIssue.error(INVALID_VALUE, location,
+                        "A code contains a tab or several spaces in a row, which FHIR does not allow"));
+                return null;
+            }
+            // UCUM is for units. A test or a value is never one.
+            if (code.code() != null && code.system() != null && !code.system().equals(CodeSystems.UCUM)) {
                 concept.addCoding(new Coding(code.system(), code.code(), code.text()));
             } else {
                 unknown |= code.code() != null;

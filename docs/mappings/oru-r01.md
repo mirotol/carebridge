@@ -120,11 +120,12 @@ known:
 | Name in the message | `Coding.system` |
 |---|---|
 | `LN` | `http://loinc.org` |
-| `UCUM` | `http://unitsofmeasure.org` |
+| `UCUM` | `http://unitsofmeasure.org`, for units only |
 | A name that is configured for the source, such as `L` | The configured URI, such as `https://hospital-a.example/lab1/code` |
 | Any other | None. The code is left out with a warning and only the text stays. Rejected if there is no text either |
 
-CareBridge does not check whether a LOINC code exists.
+CareBridge does not check whether a LOINC code exists. A code with a tab or several spaces in a row is rejected, because
+[FHIR does not allow it](https://hl7.org/fhir/R4/datatypes.html#code).
 
 **OBR-25, status of the report** ([map for table
 0123](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70123-queries-to-diagnostic-report-status.html))
