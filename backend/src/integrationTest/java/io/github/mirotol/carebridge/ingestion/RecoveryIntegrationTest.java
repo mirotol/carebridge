@@ -76,6 +76,8 @@ class RecoveryIntegrationTest {
     }
 
     private static final Duration LEASE = Duration.ofMinutes(5);
+    /** What MessageProcessor says that an admission writes. */
+    private static final List<String> ADMISSION = List.of("admission");
     private static final int PROXY_PORT = 8666;
     private static final FhirStack FHIR = new FhirStack();
     private static final ToxiproxyContainer TOXIPROXY =
@@ -194,7 +196,7 @@ class RecoveryIntegrationTest {
         assertThatExceptionOfType(ClaimLostException.class)
                 .isThrownBy(() -> messages.recordFailure(slow, false, "too late", List.of()));
         assertThatExceptionOfType(ClaimLostException.class)
-                .isThrownBy(() -> messages.recordReading(slow, "hospital-a", "SLOW", "patient", List.of()));
+                .isThrownBy(() -> messages.recordReading(slow, "hospital-a", "SLOW", "patient", ADMISSION, List.of()));
 
         assertThat(messages.find(slow.messageId())).contains(written);
         assertThat(messages.findAttempts(slow.messageId()).getFirst().outcome()).isNull();
@@ -259,7 +261,8 @@ class RecoveryIntegrationTest {
         InboundMessage older = receiveDuringOutage(admission("BUSY", "BUSY-1", "Maiden"));
         giveUp(older.id());
         Claim newer = messages.save(admission("BUSY", "BUSY-2", "Married"), LEASE);
-        messages.recordReading(newer, "hospital-a", "BUSY-2", "https://hospital-a.example/mrn|BUSY", List.of());
+        messages.recordReading(
+                newer, "hospital-a", "BUSY-2", "https://hospital-a.example/mrn|BUSY", ADMISSION, List.of());
 
         assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older.id()));
 
@@ -298,6 +301,20 @@ class RecoveryIntegrationTest {
         assertThat(overtaken.issues()).extracting(MessageIssue::code).containsExactly(MessageIssue.Code.SUPERSEDED);
         assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older));
         assertThat(familyNameOf("UNREAD")).isEqualTo("Married");
+    }
+
+    /** Lab results are not accepted yet, so this one is only recorded, the way it will be. */
+    @Test
+    void restartsAFailedResultAfterTheAdmissionThatWasMissing() {
+        Claim result = messages.save(new byte[] {1}, LEASE);
+        messages.recordReading(result, "hospital-a-lab", "ORPHAN-1", "https://hospital-a.example/mrn|ORPHAN",
+                List.of("order https://hospital-a.example/lab1/order|ORPHAN"), List.of());
+        messages.recordFailure(result, false, "The patient is not on the FHIR server", List.of());
+
+        // It does not have to wait for the result.
+        assertThat(intake.receive(admission("ORPHAN")).status()).isEqualTo(MessageStatus.SUCCEEDED);
+
+        assertThat(messages.claimForRestart(result.messageId(), LEASE)).isPresent();
     }
 
     /** Lets a write reach the server, but nothing come back. */

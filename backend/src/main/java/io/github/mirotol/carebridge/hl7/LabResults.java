@@ -7,8 +7,8 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
  * What CareBridge needs from an ORU^R01 message. Codes and times are as sent: giving them meaning is the
- * job of the mapping package. Not a {@link MessageContent} yet, because such messages are not accepted
- * before CareBridge can also write them.
+ * job of the mapping package. {@link MessageParser} does not accept such messages yet, because the rules
+ * for corrections are still missing.
  *
  * @param birthDate   only to check that the record number leads to the right patient
  * @param visitNumber PV1-19, or null if the message has none that we can use
@@ -21,7 +21,7 @@ public record LabResults(
         AssignedIdentifier visitNumber,
         List<LabOrder> orders,
         ZoneId timeZone,
-        List<MessageIssue> warnings) {
+        List<MessageIssue> warnings) implements MessageContent {
 
     public LabResults {
         orders = List.copyOf(orders);

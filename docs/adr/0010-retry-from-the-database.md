@@ -15,7 +15,7 @@ RabbitMQ would be one more system to run, and a message could end up in the brok
 other way round. PostgreSQL's `FOR UPDATE SKIP LOCKED` lets several workers share
 [a queue-like table](https://www.postgresql.org/docs/16/sql-select.html).
 
-**Claim a message for a limited time.** Each attempt holds a lease of five minutes. If it has not finished by then, the
+**Claim a message for a limited time.** Each attempt holds a lease of 15 minutes. If it has not finished by then, the
 message is due again, so a crash needs no cleaning up. The row itself is locked only for a moment, not while the FHIR
 server is called.
 
@@ -41,8 +41,13 @@ do not all return at once. After 100 attempts the message is `FAILED`, and a per
 
 ## Consequences
 
-- The lease must be longer than the slowest attempt. If the timeouts for the FHIR server grow, so must the lease.
-- After a crash, a message can wait for up to five minutes.
+- The lease must be longer than the slowest attempt, or an old attempt could still write after a newer message. An
+  admission takes three requests, and a message with 1,000 lab results nine. With five tries after conflicts and 12
+  seconds for each request, that is nine minutes. If the timeouts for the FHIR server grow, so must the lease.
+- A message with more than about 2,000 results could take longer than its lease, but only if nearly every request takes
+  as long as it may.
+- After a crash, a message can wait for up to 15 minutes, and so can the later messages for that patient. It was five
+  minutes before lab results came.
 - One worker handles one message at a time. A large backlog clears slowly, and more workers could share it.
 - Wrong credentials (401, 403) count as permanent. When authentication is added (M7), an expired login would fail every
   message, so this has to be reconsidered.

@@ -1,7 +1,6 @@
 package io.github.mirotol.carebridge.fhir;
 
 import static io.github.mirotol.carebridge.fhir.ResourceWriter.identifiedBy;
-import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS_PATIENT;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS_VISIT;
 
 import java.util.List;
@@ -82,25 +81,19 @@ public class AdmissionWriter {
     private static List<MessageIssue> doubts(
             AdmissionChanges changes, List<Patient> patients, List<Encounter> encounters) {
         if (patients.size() > 1) {
-            return List.of(MessageIssue.error(AMBIGUOUS_PATIENT, "PID-3",
-                    "More than one patient has this medical record number"));
+            return List.of(PatientChecks.SEVERAL_PATIENTS);
         }
         if (encounters.size() > 1) {
             return List.of(MessageIssue.error(AMBIGUOUS_VISIT, "PV1-19", "More than one visit has this visit number"));
         }
         if (!patients.isEmpty() && changes.contradictsBirthDateOf(patients.getFirst())) {
-            return List.of(MessageIssue.error(AMBIGUOUS_PATIENT, "PID-7",
-                    "The patient with this medical record number has another birth date"));
+            return List.of(PatientChecks.OTHER_BIRTH_DATE);
         }
-        if (!encounters.isEmpty() && (patients.isEmpty() || !isVisitOf(patients.getFirst(), encounters.getFirst()))) {
-            return List.of(MessageIssue.error(AMBIGUOUS_VISIT, "PV1-19",
-                    "The visit with this visit number belongs to another patient"));
+        if (!encounters.isEmpty() && (patients.isEmpty()
+                || !PatientChecks.isAbout(patients.getFirst(), encounters.getFirst().getSubject()))) {
+            return List.of(PatientChecks.VISIT_OF_OTHER_PATIENT);
         }
         return List.of();
-    }
-
-    private static boolean isVisitOf(Patient patient, Encounter encounter) {
-        return patient.getIdElement().getIdPart().equals(encounter.getSubject().getReferenceElement().getIdPart());
     }
 
     /**
