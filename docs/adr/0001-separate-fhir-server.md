@@ -19,5 +19,6 @@ Only the `fhir` package may use the HAPI client. An ArchUnit test enforces this.
 - The integration matches real work, where the FHIR server belongs to an EHR or a vendor. Changing servers should
   mean changing one package.
 - One database transaction cannot cover both a FHIR write and our own status update. A write can succeed while its
-  response is lost, so retries must be safe to repeat. M3 deals with this.
+  response is lost, so retries must be safe to repeat. [ADR 10](0010-retry-from-the-database.md)
+  deals with this.
 - Developers run one more container, which uses about 1 GB of memory.

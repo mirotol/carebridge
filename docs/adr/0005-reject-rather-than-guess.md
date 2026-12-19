@@ -32,4 +32,5 @@ patient data.
 
 - Every new hospital needs its authorities configured before its messages are accepted.
 - Some messages that a person could interpret are refused. The sender has to correct them.
-- A repeat with different content is reported like any other repeat for now. M3 will tell the two apart.
+- A repeat with different content was at first reported like any other repeat.
+  [ADR 9](0009-answer-a-repeat-with-the-first-outcome.md) tells the two apart.
