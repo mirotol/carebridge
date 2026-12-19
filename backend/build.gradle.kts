@@ -76,6 +76,32 @@ dependencies {
     "integrationTestImplementation"("org.springframework.boot:spring-boot-testcontainers")
 }
 
+// The operator UI needs Node, so only the tasks that run or package the application depend on it.
+val frontend = layout.projectDirectory.dir("../frontend")
+
+val installFrontend by tasks.registering(Exec::class) {
+    workingDir(frontend)
+    commandLine("npm", "ci", "--no-audit", "--no-fund")
+    inputs.files(frontend.file("package.json"), frontend.file("package-lock.json"))
+    // npm writes this file last.
+    outputs.file(frontend.file("node_modules/.package-lock.json"))
+}
+
+val buildFrontend by tasks.registering(Exec::class) {
+    dependsOn(installFrontend)
+    val output = layout.buildDirectory.dir("frontend/static")
+    workingDir(frontend)
+    commandLine("npm", "run", "build", "--", "--emptyOutDir", "--outDir", output.get().asFile.path)
+    inputs.files(fileTree(frontend) { exclude("node_modules", "dist") }).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(output)
+}
+
+// Spring Boot serves what it finds in "static" on the classpath.
+val frontendClasspath = files(layout.buildDirectory.dir("frontend")) { builtBy(buildFrontend) }
+
+tasks.bootRun { classpath(frontendClasspath) }
+tasks.bootJar { classpath(frontendClasspath) }
+
 tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all,-processing,-classfile", "-Werror"))
 }
