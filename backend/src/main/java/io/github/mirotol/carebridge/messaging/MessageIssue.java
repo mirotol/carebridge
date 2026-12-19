@@ -30,6 +30,7 @@ public record MessageIssue(Severity severity, Code code, String location, String
         AMBIGUOUS_VISIT,
         AMBIGUOUS_TIME,
         REUSED_CONTROL_ID,
+        SUPERSEDED,
         NOT_WRITTEN
     }
 

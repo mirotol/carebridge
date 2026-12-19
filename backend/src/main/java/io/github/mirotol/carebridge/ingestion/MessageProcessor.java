@@ -15,6 +15,7 @@ import io.github.mirotol.carebridge.fhir.AdmissionWriter;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.InvalidResourceException;
 import io.github.mirotol.carebridge.hl7.AdmissionParser;
+import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
@@ -53,7 +54,7 @@ class MessageProcessor {
      */
     InboundMessage process(Claim claim) {
         try {
-            if (claim.attempt() > retry.maxAttempts()) {
+            if (claim.attemptSinceRestart() > retry.maxAttempts()) {
                 // Only happens if attempts end without a result, for example because the message itself
                 // makes CareBridge crash.
                 return giveUp(claim, List.of(), false, "The last attempt was cut short");
@@ -76,10 +77,12 @@ class MessageProcessor {
     private InboundMessage readAndWrite(Claim claim) {
         ParsedMessage parsed = parser.parse(claim.payload());
         if (parsed.admission() == null) {
-            return messages.recordReading(claim, parsed.source(), parsed.controlId(), parsed.issues());
+            return messages.recordReading(claim, parsed.source(), parsed.controlId(), null, parsed.issues());
         }
         MappedAdmission mapped = AdmissionMapper.map(parsed.admission());
-        InboundMessage read = messages.recordReading(claim, parsed.source(), parsed.controlId(), mapped.issues());
+        AssignedIdentifier patient = mapped.changes().medicalRecordNumber();
+        InboundMessage read = messages.recordReading(claim, parsed.source(), parsed.controlId(),
+                patient.system() + "|" + patient.value(), mapped.issues());
         boolean usable = read.status() == MessageStatus.RECEIVED || read.status() == MessageStatus.RETRY_PENDING;
         return usable ? write(claim, mapped.changes(), read.issues()) : read;
     }
@@ -91,7 +94,7 @@ class MessageProcessor {
                     ? messages.recordSuccess(claim, warnings)
                     : messages.recordRejection(claim, join(warnings, doubts));
         } catch (FhirServerException e) {
-            return e.isTemporary() && claim.attempt() < retry.maxAttempts()
+            return e.isTemporary() && claim.attemptSinceRestart() < retry.maxAttempts()
                     ? tryAgainLater(claim, warnings, e.getMessage())
                     : giveUp(claim, warnings, e.isTemporary(), e.getMessage());
         } catch (InvalidResourceException e) {
@@ -102,8 +105,9 @@ class MessageProcessor {
 
     private InboundMessage tryAgainLater(Claim claim, List<MessageIssue> warnings, String reason) {
         // Up to a fifth shorter or longer, so that messages that failed together do not all return together.
-        Duration wait = Duration.ofMillis((long)
-                (retry.waitAfter(claim.attempt()).toMillis() * ThreadLocalRandom.current().nextDouble(0.8, 1.2)));
+        double variation = ThreadLocalRandom.current().nextDouble(0.8, 1.2);
+        Duration wait = Duration.ofMillis(
+                (long) (retry.waitAfter(claim.attemptSinceRestart()).toMillis() * variation));
         log.warn("Message {} was not written in attempt {}, next one in {} s: {}",
                 claim.messageId(), claim.attempt(), wait.toSeconds(), reason);
         return messages.recordRetry(claim, wait, reason, join(warnings, List.of(MessageIssue.error(

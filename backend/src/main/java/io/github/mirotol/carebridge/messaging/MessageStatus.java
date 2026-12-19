@@ -5,6 +5,9 @@ public enum MessageStatus {
     /** Saved, but the first attempt to process it has not finished yet. */
     RECEIVED,
 
+    /** Read, but an earlier message for the same patient has to be finished first. */
+    WAITING,
+
     /** Written to the FHIR server. */
     SUCCEEDED,
 

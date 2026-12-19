@@ -44,8 +44,8 @@ class MessageProcessorTest {
 
     private static final UUID ID = UUID.randomUUID();
     private static final byte[] PAYLOAD = {1};
-    private static final Claim FIRST = new Claim(ID, 1, PAYLOAD);
-    private static final Claim LAST = new Claim(ID, 5, PAYLOAD);
+    private static final Claim FIRST = new Claim(ID, 1, 0, PAYLOAD);
+    private static final Claim LAST = new Claim(ID, 5, 0, PAYLOAD);
     private static final RetryProperties RETRY = new RetryProperties(
             Duration.ofSeconds(1), Duration.ofMinutes(5), Duration.ofSeconds(10), Duration.ofMinutes(15),
             LAST.attempt());
@@ -67,20 +67,31 @@ class MessageProcessorTest {
 
     @Test
     void writesNothingIfTheMessageIsFinishedAfterReading() {
-        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.DUPLICATE));
+        when(messages.recordReading(any(), any(), any(), any(), any())).thenReturn(message(MessageStatus.DUPLICATE));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.DUPLICATE);
         verifyNoInteractions(writer);
     }
 
     @Test
+    void writesNothingWhileAnEarlierMessageForThePatientIsUnfinished() {
+        when(messages.recordReading(
+                eq(FIRST), eq("hospital-a"), eq("MSG1"), eq("https://a.example/mrn|1"), any()))
+                .thenReturn(message(MessageStatus.WAITING));
+
+        assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.WAITING);
+        verifyNoInteractions(writer);
+    }
+
+    @Test
     void writesAMessageThatIsWaitingForARetry() {
-        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.RETRY_PENDING));
+        when(messages.recordReading(any(), any(), any(), any(), any()))
+                .thenReturn(message(MessageStatus.RETRY_PENDING));
         when(writer.write(any())).thenReturn(List.of());
 
-        processor.process(new Claim(ID, 2, PAYLOAD));
+        processor.process(new Claim(ID, 2, 0, PAYLOAD));
 
-        verify(messages).recordSuccess(new Claim(ID, 2, PAYLOAD), List.of());
+        verify(messages).recordSuccess(new Claim(ID, 2, 0, PAYLOAD), List.of());
     }
 
     @Test
@@ -130,6 +141,19 @@ class MessageProcessorTest {
     }
 
     @Test
+    void hasAllItsAttemptsAgainAfterARestart() {
+        isReadable();
+        failsWith(true);
+        var restarted = new Claim(ID, LAST.attempt() + 1, LAST.attempt(), PAYLOAD);
+
+        processor.process(restarted);
+
+        ArgumentCaptor<Duration> wait = ArgumentCaptor.captor();
+        verify(messages).recordRetry(eq(restarted), wait.capture(), any(), any());
+        assertThat(wait.getValue()).isBetween(Duration.ofSeconds(8), Duration.ofSeconds(12));
+    }
+
+    @Test
     void givesUpAtOnceAfterAPermanentFailure() {
         isReadable();
         failsWith(false);
@@ -166,7 +190,7 @@ class MessageProcessorTest {
 
     @Test
     void givesUpOnAMessageWhoseAttemptsNeverEnd() {
-        processor.process(new Claim(ID, LAST.attempt() + 1, PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, PAYLOAD));
 
         verify(messages).recordFailure(any(), eq(false), eq("The last attempt was cut short"), any());
         verifyNoInteractions(parser, writer);
@@ -202,7 +226,8 @@ class MessageProcessorTest {
     }
 
     private void isReadable() {
-        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.RECEIVED, WARNING));
+        when(messages.recordReading(any(), any(), any(), any(), any()))
+                .thenReturn(message(MessageStatus.RECEIVED, WARNING));
     }
 
     private static InboundMessage message(MessageStatus status, MessageIssue... issues) {

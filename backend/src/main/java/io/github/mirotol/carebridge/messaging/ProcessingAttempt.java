@@ -17,6 +17,8 @@ public record ProcessingAttempt(int number, Instant startedAt, Instant finishedA
         SUCCEEDED,
         REJECTED,
         DUPLICATE,
+        /** An earlier message for the same patient has to be finished first. */
+        POSTPONED,
         /** The same attempt may succeed later, without anybody changing anything. */
         TEMPORARY_FAILURE,
         /** Trying again is pointless until a person has fixed something. */
