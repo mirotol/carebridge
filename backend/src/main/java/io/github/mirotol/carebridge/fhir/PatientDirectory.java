@@ -7,7 +7,6 @@ import org.hl7.fhir.r4.model.Patient;
 import org.springframework.stereotype.Service;
 
 import ca.uhn.fhir.rest.client.api.IGenericClient;
-import ca.uhn.fhir.rest.client.exceptions.FhirClientConnectionException;
 import ca.uhn.fhir.rest.gclient.ICriterion;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 
@@ -49,10 +48,8 @@ public class PatientDirectory {
                     .map(Patient.class::cast)
                     .map(PatientSummaryMapper::toSummary)
                     .toList();
-        } catch (FhirClientConnectionException e) {
-            throw new FhirServerException("Could not reach the FHIR server at " + client.getServerBase(), e);
         } catch (BaseServerResponseException e) {
-            throw new FhirServerException("The FHIR server answered with HTTP " + e.getStatusCode(), e);
+            throw FhirServerException.from(e, client);
         }
     }
 }

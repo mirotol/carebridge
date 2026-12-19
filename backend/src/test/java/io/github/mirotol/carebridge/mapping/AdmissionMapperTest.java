@@ -12,6 +12,8 @@ import org.hl7.fhir.r4.model.HumanName.NameUse;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
@@ -79,6 +81,27 @@ class AdmissionMapperTest {
         Patient patient = patientAfter(admission(ADA, new Absent<>(), new Absent<>()), existingPatient());
 
         assertThat(patient.getName()).extracting(HumanName::getFamily).containsExactlyInAnyOrder("Example", "Maiden");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "19600101, false",
+            "1960,     false",
+            "196001,   false",
+            "19600102, true",
+            "1961,     true"})
+    void noticesABirthDateThatCannotBeTheSame(String sent, boolean contradicts) {
+        var changes = map(admission(new Absent<>(), text(sent), new Absent<>())).changes();
+
+        assertThat(changes.contradictsBirthDateOf(existingPatient())).isEqualTo(contradicts);
+        assertThat(changes.contradictsBirthDateOf(new Patient())).isFalse();
+    }
+
+    @Test
+    void keepsTheMorePreciseBirthDate() {
+        Patient patient = patientAfter(admission(new Absent<>(), text("1960"), new Absent<>()), existingPatient());
+
+        assertThat(patient.getBirthDateElement().getValueAsString()).isEqualTo("1960-01-01");
     }
 
     @Test

@@ -64,6 +64,9 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
     implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")
     implementation("ca.uhn.hapi.fhir:hapi-fhir-structures-r4:$hapiFhirVersion")
+    implementation("ca.uhn.hapi.fhir:hapi-fhir-validation:$hapiFhirVersion")
+    runtimeOnly("ca.uhn.hapi.fhir:hapi-fhir-validation-resources-r4:$hapiFhirVersion")
+    runtimeOnly("ca.uhn.hapi.fhir:hapi-fhir-caching-caffeine:$hapiFhirVersion")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     "integrationTestImplementation"(springBom)

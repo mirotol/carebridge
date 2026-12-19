@@ -60,6 +60,20 @@ public class MessageStore {
         }
     }
 
+    /** Records how processing ended, with everything there is to say about the message. */
+    public InboundMessage recordOutcome(UUID id, MessageStatus status, List<MessageIssue> issues) {
+        return jdbc.sql("""
+                        update inbound_message
+                        set status = :status, issues = cast(:issues as jsonb)
+                        where id = :id
+                        returning\s""" + COLUMNS)
+                .param("status", status.name())
+                .param("issues", json.writeValueAsString(issues))
+                .param("id", id)
+                .query(this::toMessage)
+                .single();
+    }
+
     public Optional<InboundMessage> find(UUID id) {
         return jdbc.sql("select " + COLUMNS + " from inbound_message where id = :id")
                 .param("id", id)
