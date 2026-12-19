@@ -1,16 +1,18 @@
 package io.github.mirotol.carebridge.messaging;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 /**
  * Something wrong with a message.
  *
- * @param location    the HL7 field or segment, such as "PID-3"
+ * @param location    the HL7 field or segment, such as "PID-3", or null if the problem is not in the message
  * @param description written for the person who has to fix it. It must never contain a value from the
  *                    message, because issues appear in API responses and may be copied into tickets.
  */
 public record MessageIssue(Severity severity, Code code, String location, String description) {
 
     public enum Severity {
-        /** The message cannot be used. */
+        /** The message was not used. */
         ERROR,
         /** The message was used, but somebody should know about this. */
         WARNING
@@ -25,7 +27,9 @@ public record MessageIssue(Severity severity, Code code, String location, String
         UNKNOWN_AUTHORITY,
         UNKNOWN_CODE,
         AMBIGUOUS_PATIENT,
-        AMBIGUOUS_TIME
+        AMBIGUOUS_VISIT,
+        AMBIGUOUS_TIME,
+        NOT_WRITTEN
     }
 
     public static MessageIssue error(Code code, String location, String description) {
@@ -36,6 +40,8 @@ public record MessageIssue(Severity severity, Code code, String location, String
         return new MessageIssue(Severity.WARNING, code, location, description);
     }
 
+    /** Left out of JSON, where the severity already says it. */
+    @JsonIgnore
     public boolean isError() {
         return severity == Severity.ERROR;
     }

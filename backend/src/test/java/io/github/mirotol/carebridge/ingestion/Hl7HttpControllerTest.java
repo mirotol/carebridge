@@ -21,6 +21,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import io.github.mirotol.carebridge.messaging.InboundMessage;
+import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 
 @WebMvcTest(Hl7HttpController.class)
@@ -42,6 +43,18 @@ class Hl7HttpControllerTest {
                 .andExpect(status().is(expectedStatus))
                 .andExpect(header().string("Location", "/api/messages/" + id))
                 .andExpect(jsonPath("$.status").value(outcome.name()));
+    }
+
+    @Test
+    void describesEachIssueOnce() throws Exception {
+        var issue = MessageIssue.error(MessageIssue.Code.MISSING_VALUE, "PID-3", "There is no medical record number");
+        when(intake.receive(any())).thenReturn(new InboundMessage(
+                UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, null, null, null, List.of(issue)));
+
+        http.perform(post("/api/messages/hl7").contentType("application/hl7-v2").content("MSH"))
+                .andExpect(jsonPath("$.issues[0].severity").value("ERROR"))
+                .andExpect(jsonPath("$.issues[0].location").value("PID-3"))
+                .andExpect(jsonPath("$.issues[0].error").doesNotExist());
     }
 
     @Test

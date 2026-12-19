@@ -10,14 +10,14 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import io.github.mirotol.carebridge.ComposeFile;
 
 /** A disposable FHIR server on PostgreSQL. */
-final class FhirStack implements AutoCloseable {
+public final class FhirStack implements AutoCloseable {
 
     private final Network network = Network.newNetwork();
     private final PostgreSQLContainer database;
     private final GenericContainer<?> server;
 
     @SuppressWarnings("resource") // closed in close()
-    FhirStack() {
+    public FhirStack() {
         database = new PostgreSQLContainer(ComposeFile.image("fhir-db"))
                 .withNetwork(network)
                 .withNetworkAliases("fhir-db")
@@ -35,11 +35,11 @@ final class FhirStack implements AutoCloseable {
                         .withStartupTimeout(Duration.ofMinutes(3)));
     }
 
-    void start() {
+    public void start() {
         server.start();
     }
 
-    String baseUrl() {
+    public String baseUrl() {
         return "http://%s:%d/fhir".formatted(server.getHost(), server.getMappedPort(8080));
     }
 

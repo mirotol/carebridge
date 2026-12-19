@@ -13,6 +13,8 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -24,15 +26,18 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import io.github.mirotol.carebridge.ComposeFile;
+import io.github.mirotol.carebridge.fhir.FhirStack;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 
-/** Sends messages over HTTP to the running application, which stores them in a real PostgreSQL. */
+/** Sends messages over HTTP to the running application, with a real database and a real FHIR server. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
 class MessageIntakeIntegrationTest {
@@ -45,6 +50,23 @@ class MessageIntakeIntegrationTest {
         PostgreSQLContainer appDatabase() {
             return new PostgreSQLContainer(ComposeFile.image("app-db"));
         }
+    }
+
+    private static final FhirStack FHIR = new FhirStack();
+
+    @DynamicPropertySource
+    static void fhirServer(DynamicPropertyRegistry registry) {
+        registry.add("carebridge.fhir.base-url", FHIR::baseUrl);
+    }
+
+    @BeforeAll
+    static void startFhirServer() {
+        FHIR.start();
+    }
+
+    @AfterAll
+    static void stopFhirServer() {
+        FHIR.close();
     }
 
     @Autowired
@@ -60,9 +82,9 @@ class MessageIntakeIntegrationTest {
     void savesAMessageAndLetsTheSenderLookItUp() {
         byte[] admission = admission("LOOKUP-1");
 
-        InboundMessage accepted = send(admission, HttpStatus.ACCEPTED);
+        InboundMessage accepted = send(admission, HttpStatus.CREATED);
 
-        assertThat(accepted.status()).isEqualTo(MessageStatus.RECEIVED);
+        assertThat(accepted.status()).isEqualTo(MessageStatus.SUCCEEDED);
         assertThat(accepted.source()).isEqualTo("hospital-a");
         assertThat(accepted.controlId()).isEqualTo("LOOKUP-1");
         assertThat(lookUp(accepted.id())).isEqualTo(accepted);
@@ -92,7 +114,7 @@ class MessageIntakeIntegrationTest {
 
     @Test
     void pointsARepeatedControlIdToTheFirstMessage() {
-        InboundMessage first = send(admission("REPEAT-1"), HttpStatus.ACCEPTED);
+        InboundMessage first = send(admission("REPEAT-1"), HttpStatus.CREATED);
 
         InboundMessage second = send(admission("REPEAT-1"), HttpStatus.CONFLICT);
         InboundMessage third = send(admission("REPEAT-1"), HttpStatus.CONFLICT);
@@ -114,7 +136,7 @@ class MessageIntakeIntegrationTest {
             }
         }
 
-        assertThat(results).filteredOn(message -> message.status() == MessageStatus.RECEIVED).hasSize(1);
+        assertThat(results).filteredOn(message -> message.status() == MessageStatus.SUCCEEDED).hasSize(1);
         assertThat(results).filteredOn(message -> message.status() == MessageStatus.DUPLICATE).hasSize(23);
     }
 

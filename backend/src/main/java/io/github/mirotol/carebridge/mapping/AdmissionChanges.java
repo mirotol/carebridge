@@ -31,6 +31,18 @@ public record AdmissionChanges(
 
     private static final String IDENTIFIER_TYPE = "http://terminology.hl7.org/CodeSystem/v2-0203";
 
+    /**
+     * Whether somebody found by medical record number has a birth date that this patient cannot have.
+     * Partial dates agree if one is the start of the other: 1970 does not contradict 1970-05-17.
+     */
+    public boolean contradictsBirthDateOf(Patient existing) {
+        String known = existing.getBirthDateElement().getValueAsString();
+        return known != null
+                && birthDate instanceof FieldValue.Present<String>(var date)
+                && !known.startsWith(date)
+                && !date.startsWith(known);
+    }
+
     public void applyTo(Patient patient) {
         if (patient.getIdentifier().stream().noneMatch(existing -> isSame(existing, medicalRecordNumber))) {
             patient.addIdentifier(identifier(medicalRecordNumber, "MR", "Medical record number"));
@@ -45,7 +57,13 @@ public record AdmissionChanges(
         switch (birthDate) {
             case FieldValue.Absent<String>() -> { }
             case FieldValue.Deleted<String>() -> patient.setBirthDateElement(null);
-            case FieldValue.Present<String>(var date) -> patient.setBirthDateElement(new DateType(date));
+            case FieldValue.Present<String>(var date) -> {
+                String known = patient.getBirthDateElement().getValueAsString();
+                // 1970 must not replace 1970-05-17.
+                if (known == null || !known.startsWith(date)) {
+                    patient.setBirthDateElement(new DateType(date));
+                }
+            }
         }
         switch (gender) {
             case FieldValue.Absent<AdministrativeGender>() -> { }
