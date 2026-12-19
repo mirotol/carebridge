@@ -3,7 +3,7 @@
 [![CI](https://github.com/mirotol/carebridge/actions/workflows/ci.yaml/badge.svg)](https://github.com/mirotol/carebridge/actions/workflows/ci.yaml)
 
 A healthcare integration hub that receives HL7 v2 messages from simulated hospital systems and turns them into
-FHIR R4 resources. An operator UI that shows what happened to each message is planned.
+FHIR R4 resources. An operator UI shows what happened to each message.
 
 The focus is on what makes clinical integration hard: matching patients safely, never creating duplicates on a
 retry, and making failures easy to diagnose.
@@ -21,7 +21,7 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 | Works today | Planned |
 |---|---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results |
-| Reproducible synthetic dataset | Operator UI |
+| Reproducible synthetic dataset | Retry button and patient screens in the operator UI |
 | Patient search by name or identifier; a patient's visits | MLLP transport, authentication |
 | HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
 | Rejections that name the faulty fields; repeated messages detected | |
@@ -29,6 +29,7 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
 | Messages for one patient written in order; manual retry that cannot undo newer data | |
+| Operator UI: message list with filters, and for each message its problems, attempts and original text | |
 | Tests against a real FHIR server and databases in containers | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -48,14 +49,12 @@ flowchart LR
     fhirdb[("PostgreSQL")]
 
     source -- "HL7 v2 over HTTP" --> ingest
-    ui -.-> app
+    ui -- "JSON" --> app
     ingest --> client
     ingest --> appdb
     client -- "FHIR REST" --> fhir
     fhir --> fhirdb
 ```
-
-Solid lines exist today; dotted lines are planned.
 
 Decisions and their tradeoffs are recorded as they are made:
 
@@ -73,7 +72,8 @@ Decisions and their tradeoffs are recorded as they are made:
 
 ## Run it
 
-You need Docker with Compose, Java 21, `curl` and `bash`. The Gradle wrapper downloads Gradle.
+You need Docker with Compose, Java 21, Node 24.15 or a later 24 release, `curl` and `bash`. The Gradle wrapper
+downloads Gradle.
 
 Start the FHIR server and databases, and load the synthetic patients:
 
@@ -81,12 +81,14 @@ Start the FHIR server and databases, and load the synthetic patients:
 ./scripts/start.sh
 ```
 
-Start CareBridge, and leave it running:
+Start CareBridge, and leave it running. This also builds the operator UI:
 
 ```bash
 cd backend
 ./gradlew bootRun
 ```
+
+Open the operator UI at <http://127.0.0.1:8080>. It has nothing to show yet.
 
 In another terminal, from the repository root, send an admission message:
 
@@ -97,7 +99,8 @@ curl -i http://127.0.0.1:8080/api/messages/hl7 \
 ```
 
 The answer is `201`, and the patient and the visit are now on the FHIR server. Send it again and you get the
-same answer, but nothing is written twice. Send `adt-a01-missing-mrn.hl7` to see a rejection:
+same answer, but nothing is written twice. Both copies appear in the operator UI within a few seconds. Send
+`adt-a01-missing-mrn.hl7` to see a rejection:
 
 ```json
 {
@@ -175,7 +178,7 @@ docker compose -f infra/compose.yaml down
 
 ## Test it
 
-From `backend/`:
+The application, from `backend/`:
 
 | Command | Runs | Needs Docker |
 |---|---|---|
@@ -183,12 +186,23 @@ From `backend/`:
 | `./gradlew integrationTest` | The application against a real FHIR server and PostgreSQL | Yes |
 | `./gradlew check` | Both | Yes |
 
-The integration tests start their own containers, so the local stack does not need to be running.
+The integration tests start their own containers, so the local stack does not need to be running. None of these
+commands needs Node.
+
+The operator UI, from `frontend/`, after `npm ci`:
+
+| Command | Does |
+|---|---|
+| `npm test` | Component tests, with a stand-in for the API |
+| `npm run lint` | Looks for mistakes with Oxlint |
+| `npm run typecheck` | Checks the types |
+| `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
 ## Layout
 
 ```text
 backend/    Java application
+frontend/   operator UI (React, TypeScript)
 infra/      Docker Compose stack
 fixtures/   synthetic data
 scripts/    start, seed, regenerate fixtures
