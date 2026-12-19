@@ -21,7 +21,7 @@ class MessageIntakeTest {
 
     private static final byte[] PAYLOAD = {1};
     private static final Duration LEASE = Duration.ofMinutes(5);
-    private static final Claim CLAIM = new Claim(UUID.randomUUID(), 1, PAYLOAD);
+    private static final Claim CLAIM = new Claim(UUID.randomUUID(), 1, 0, PAYLOAD);
 
     private final MessageStore messages = mock();
     private final MessageProcessor processor = mock();

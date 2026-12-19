@@ -34,7 +34,9 @@ class Hl7HttpControllerTest {
     private MessageIntake intake;
 
     @ParameterizedTest
-    @CsvSource({"RECEIVED, 202", "SUCCEEDED, 201", "REJECTED, 422", "RETRY_PENDING, 202", "FAILED, 500"})
+    @CsvSource({
+            "RECEIVED, 202", "WAITING, 202", "SUCCEEDED, 201",
+            "REJECTED, 422", "RETRY_PENDING, 202", "FAILED, 500"})
     void answersAccordingToTheOutcome(MessageStatus outcome, int expectedStatus) throws Exception {
         UUID id = UUID.randomUUID();
         when(intake.receive(any())).thenReturn(message(id, outcome));

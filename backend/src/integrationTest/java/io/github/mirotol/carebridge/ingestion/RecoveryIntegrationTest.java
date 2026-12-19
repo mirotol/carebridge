@@ -50,10 +50,12 @@ import io.github.mirotol.carebridge.fhir.FhirStack;
 import io.github.mirotol.carebridge.messaging.Claim;
 import io.github.mirotol.carebridge.messaging.ClaimLostException;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
+import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
+import io.github.mirotol.carebridge.messaging.RestartRefusedException;
 
 /**
  * Breaks the connection between CareBridge and a real FHIR server, and checks that every admission
@@ -192,7 +194,7 @@ class RecoveryIntegrationTest {
         assertThatExceptionOfType(ClaimLostException.class)
                 .isThrownBy(() -> messages.recordFailure(slow, false, "too late", List.of()));
         assertThatExceptionOfType(ClaimLostException.class)
-                .isThrownBy(() -> messages.recordReading(slow, "hospital-a", "SLOW", List.of()));
+                .isThrownBy(() -> messages.recordReading(slow, "hospital-a", "SLOW", "patient", List.of()));
 
         assertThat(messages.find(slow.messageId())).contains(written);
         assertThat(messages.findAttempts(slow.messageId()).getFirst().outcome()).isNull();
@@ -216,6 +218,88 @@ class RecoveryIntegrationTest {
         assertThat(claimed).containsExactlyInAnyOrderElementsOf(due);
     }
 
+    @Test
+    void keepsTheNewestNameWhenAnOlderMessageIsRetried() throws IOException {
+        InboundMessage older = receiveDuringOutage(admission("ORDER", "ORDER-1", "Maiden"));
+        InboundMessage newer = intake.receive(admission("ORDER", "ORDER-2", "Married"));
+        assertThat(newer.status()).isEqualTo(MessageStatus.WAITING);
+        // Nobody else has to wait.
+        assertThat(intake.receive(admission("BYSTANDER")).status()).isEqualTo(MessageStatus.SUCCEEDED);
+        worker.processDueMessages();
+        assertThat(messages.findAttempts(newer.id())).as("no pointless attempts").hasSize(1);
+
+        retryUntilWritten(older.id());
+        worker.processDueMessages();
+
+        assertThat(messages.find(newer.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(messages.findAttempts(newer.id())).extracting(ProcessingAttempt::outcome)
+                .containsExactly(Outcome.POSTPONED, Outcome.SUCCEEDED);
+        assertThat(familyNameOf("ORDER")).isEqualTo("Married");
+        assertThat(find(Encounter.class, "https://hospital-a.example/visit|V-ORDER-1")).hasSize(1);
+        assertThat(find(Encounter.class, "https://hospital-a.example/visit|V-ORDER-2")).hasSize(1);
+    }
+
+    @Test
+    void stopsWaitingWhenTheOlderMessageIsGivenUpAndNeverUndoesTheNewerOne() throws IOException {
+        InboundMessage older = receiveDuringOutage(admission("GIVEUP", "GIVEUP-1", "Maiden"));
+        InboundMessage newer = intake.receive(admission("GIVEUP", "GIVEUP-2", "Married"));
+        assertThat(newer.status()).isEqualTo(MessageStatus.WAITING);
+
+        giveUp(older.id());
+        retryUntilWritten(newer.id());
+
+        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older.id()))
+                .withMessageStartingWith("A newer message");
+        assertThat(messages.find(older.id()).orElseThrow().status()).isEqualTo(MessageStatus.FAILED);
+        assertThat(familyNameOf("GIVEUP")).isEqualTo("Married");
+    }
+
+    @Test
+    void refusesToRestartWhileANewerMessageIsBeingWritten() throws IOException {
+        InboundMessage older = receiveDuringOutage(admission("BUSY", "BUSY-1", "Maiden"));
+        giveUp(older.id());
+        Claim newer = messages.save(admission("BUSY", "BUSY-2", "Married"), LEASE);
+        messages.recordReading(newer, "hospital-a", "BUSY-2", "https://hospital-a.example/mrn|BUSY", List.of());
+
+        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older.id()));
+
+        // The newer one has failed in the meantime, so there is nothing left to undo.
+        messages.recordFailure(newer, false, "test", List.of());
+        assertThat(intake.retry(older.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+    }
+
+    @Test
+    void restartsAMessageThatWasGivenUp() throws IOException {
+        InboundMessage failed = receiveDuringOutage(admission("RESTART"));
+        giveUp(failed.id());
+        int attempts = messages.findAttempts(failed.id()).size();
+
+        assertThat(intake.retry(failed.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+
+        assertThat(messages.findAttempts(failed.id())).hasSize(attempts + 1);
+        assertWrittenOnce("RESTART");
+        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(failed.id()))
+                .withMessageStartingWith("Only a message");
+        assertThat(intake.retry(UUID.randomUUID())).isEmpty();
+    }
+
+    @Test
+    void neverUsesAMessageThatWasOvertakenBeforeItWasRead() {
+        // The attempt died before it knew the patient, so the newer message could not wait for it.
+        UUID older = messages.save(admission("UNREAD", "UNREAD-1", "Maiden"), LEASE).messageId();
+        assertThat(intake.receive(admission("UNREAD", "UNREAD-2", "Married")).status())
+                .isEqualTo(MessageStatus.SUCCEEDED);
+
+        makeDue(older);
+        worker.processDueMessages();
+
+        InboundMessage overtaken = messages.find(older).orElseThrow();
+        assertThat(overtaken.status()).isEqualTo(MessageStatus.FAILED);
+        assertThat(overtaken.issues()).extracting(MessageIssue::code).containsExactly(MessageIssue.Code.SUPERSEDED);
+        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older));
+        assertThat(familyNameOf("UNREAD")).isEqualTo("Married");
+    }
+
     /** Lets a write reach the server, but nothing come back. */
     private static final class LoseResponseToNextWrite implements IClientInterceptor {
 
@@ -234,6 +318,35 @@ class RecoveryIntegrationTest {
         public void interceptResponse(IHttpResponse response) {
             // Nothing to do.
         }
+    }
+
+    private InboundMessage receiveDuringOutage(byte[] admission) throws IOException {
+        connection.disable();
+        try {
+            InboundMessage message = intake.receive(admission);
+            assertThat(message.status()).isEqualTo(MessageStatus.RETRY_PENDING);
+            return message;
+        } finally {
+            connection.enable();
+        }
+    }
+
+    /** Skips to the last attempt, and lets that one fail as well. */
+    private void giveUp(UUID id) throws IOException {
+        jdbc.sql("update inbound_message set attempt = 99, due_at = now() where id = :id").param("id", id).update();
+        connection.disable();
+        try {
+            worker.processDueMessages();
+        } finally {
+            connection.enable();
+        }
+        assertThat(messages.find(id).orElseThrow().status()).isEqualTo(MessageStatus.FAILED);
+    }
+
+    private static String familyNameOf(String recordNumber) {
+        List<Patient> patients = find(Patient.class, "https://hospital-a.example/mrn|" + recordNumber);
+        assertThat(patients).hasSize(1);
+        return patients.getFirst().getNameFirstRep().getFamily();
     }
 
     /** More than one attempt may be needed, because connections from before the fault can still be broken. */
@@ -274,10 +387,15 @@ class RecoveryIntegrationTest {
 
     /** The example admission with its own control ID, patient and visit. */
     private static byte[] admission(String name) {
+        return admission(name, name, "Example");
+    }
+
+    private static byte[] admission(String recordNumber, String name, String familyName) {
         try {
             return Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/adt-a01-admission.hl7"))
                     .replace("MSG00001", name)
-                    .replace("12345^^^", name + "^^^")
+                    .replace("12345^^^", recordNumber + "^^^")
+                    .replace("Example^Ada", familyName + "^Ada")
                     .replace("V9001^^^", "V-" + name + "^^^")
                     .getBytes(StandardCharsets.US_ASCII);
         } catch (IOException e) {

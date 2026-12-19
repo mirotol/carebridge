@@ -1,5 +1,8 @@
 package io.github.mirotol.carebridge.ingestion;
 
+import java.util.Optional;
+import java.util.UUID;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -7,6 +10,7 @@ import org.springframework.stereotype.Service;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.RestartRefusedException;
 
 /** What happens to a message once a transport has delivered it. */
 @Service
@@ -38,5 +42,15 @@ class MessageIntake {
         }
         log.info("Message {} repeats message {}", message.id(), message.duplicateOf());
         return messages.find(message.duplicateOf()).orElseThrow();
+    }
+
+    /**
+     * Restarts a message that CareBridge has given up on, and makes the first attempt at once. Returns
+     * nothing if there is no such message.
+     *
+     * @throws RestartRefusedException if it has not failed, or if it could undo a newer message
+     */
+    Optional<InboundMessage> retry(UUID id) {
+        return messages.claimForRestart(id, retry.lease()).map(processor::process);
     }
 }

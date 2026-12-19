@@ -49,7 +49,7 @@ class Hl7HttpController {
     private static HttpStatus httpStatus(InboundMessage message) {
         return switch (message.status()) {
             // Stored, and from here on our responsibility. The sender need not send it again.
-            case RECEIVED, RETRY_PENDING -> HttpStatus.ACCEPTED;
+            case RECEIVED, WAITING, RETRY_PENDING -> HttpStatus.ACCEPTED;
             case SUCCEEDED -> HttpStatus.CREATED;
             case REJECTED -> message.duplicateOf() == null ? HttpStatus.UNPROCESSABLE_CONTENT : HttpStatus.CONFLICT;
             case FAILED -> HttpStatus.INTERNAL_SERVER_ERROR;
