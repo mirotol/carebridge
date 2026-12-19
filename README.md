@@ -14,15 +14,16 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-The FHIR foundation is complete. HL7 v2 admissions are in progress: messages are accepted and stored, but not yet
-processed.
+The FHIR foundation is complete. HL7 v2 admissions are in progress: messages are stored, parsed and
+checked, but not yet turned into FHIR.
 
 | Works today | Planned |
 |---|---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command | Turning admissions and lab results into FHIR |
-| Reproducible synthetic dataset | Message history, retries, duplicate handling |
+| Reproducible synthetic dataset | Message history and retries |
 | Patient search by name or identifier | Operator UI, MLLP transport, authentication |
-| HL7 v2 messages accepted over HTTP and stored unchanged | |
+| HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
+| Rejections that name every faulty field; repeated messages detected | |
 | Tests against a real FHIR server and databases in containers | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -57,6 +58,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Version baseline](docs/adr/0002-version-baseline.md)
 - [Reproducible seed data](docs/adr/0003-reproducible-seed-data.md)
 - [Store every message before processing it](docs/adr/0004-store-messages-before-processing.md)
+- [Reject a message rather than guess](docs/adr/0005-reject-rather-than-guess.md)
 
 ## Run it
 
@@ -83,6 +85,23 @@ curl -i http://127.0.0.1:8080/api/messages/hl7 \
   --data-binary @fixtures/hl7/adt-a01-admission.hl7
 ```
 
+Send it again and the answer is `409`, pointing to the first one. Send `adt-a01-missing-mrn.hl7` to see a rejection:
+
+```json
+{
+  "status": "REJECTED",
+  "source": "hospital-a",
+  "controlId": "MSG00002",
+  "issues": [
+    {
+      "code": "MISSING_VALUE",
+      "location": "PID-3",
+      "description": "There is no medical record number (an identifier of type MR)"
+    }
+  ]
+}
+```
+
 Search for a patient, by name or by identifier:
 
 ```bash
@@ -93,8 +112,8 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/messages/hl7` | Accept an HL7 v2 message. `202` means stored, not processed |
-| `GET /api/messages/{id}` | Show a message's status |
+| `POST /api/messages/hl7` | Send an HL7 v2 message. `202`: stored and readable. `422`: rejected. `409`: control ID already used |
+| `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:

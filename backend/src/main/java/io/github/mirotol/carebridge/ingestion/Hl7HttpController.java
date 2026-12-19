@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import io.github.mirotol.carebridge.messaging.InboundMessage;
-import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.MessageStatus;
 
 /** Accepts HL7 v2 messages over HTTP. */
 @RestController
@@ -20,15 +20,15 @@ class Hl7HttpController {
     /** Far above a normal admission message, and low enough that a sender cannot exhaust memory. */
     static final int MAX_MESSAGE_BYTES = 256 * 1024;
 
-    private final MessageStore messages;
+    private final MessageIntake intake;
 
-    Hl7HttpController(MessageStore messages) {
-        this.messages = messages;
+    Hl7HttpController(MessageIntake intake) {
+        this.intake = intake;
     }
 
     /**
-     * Saves the message and answers 202: we have it, but nothing has been processed. Reads the raw
-     * stream so that the body is stored unchanged and never held in memory beyond the limit.
+     * Answers with the message record whatever the outcome, because the message is stored either way.
+     * Reads the raw stream so that the body is kept unchanged and never exceeds the limit in memory.
      */
     @PostMapping(path = "/api/messages/hl7", consumes = "application/hl7-v2")
     ResponseEntity<InboundMessage> receive(InputStream body) throws IOException {
@@ -40,9 +40,19 @@ class Hl7HttpController {
             throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE,
                     "The message is larger than " + MAX_MESSAGE_BYTES + " bytes");
         }
-        InboundMessage saved = messages.save(payload);
-        return ResponseEntity.accepted()
-                .location(URI.create("/api/messages/" + saved.id()))
-                .body(saved);
+        InboundMessage message = intake.receive(payload);
+        return ResponseEntity.status(httpStatus(message.status()))
+                .location(URI.create("/api/messages/" + message.id()))
+                .body(message);
+    }
+
+    private static HttpStatus httpStatus(MessageStatus status) {
+        return switch (status) {
+            case RECEIVED -> HttpStatus.ACCEPTED;
+            case SUCCEEDED -> HttpStatus.CREATED;
+            case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
+            case DUPLICATE -> HttpStatus.CONFLICT;
+            case FAILED -> HttpStatus.SERVICE_UNAVAILABLE;
+        };
     }
 }

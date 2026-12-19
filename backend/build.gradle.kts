@@ -9,6 +9,7 @@ group = "io.github.mirotol"
 version = "0.1.0-SNAPSHOT"
 
 val hapiFhirVersion = "9.0.1"
+val hapiHl7v2Version = "2.6.0"
 val archUnitVersion = "1.5.1"
 
 java {
@@ -57,6 +58,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("ca.uhn.hapi:hapi-base:$hapiHl7v2Version")
+    implementation("ca.uhn.hapi:hapi-structures-v251:$hapiHl7v2Version")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
     implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")

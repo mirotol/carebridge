@@ -12,5 +12,8 @@ public enum MessageStatus {
     REJECTED,
 
     /** Something outside the message went wrong, so trying again may help. */
-    FAILED
+    FAILED,
+
+    /** The same source has already used this control ID. The earlier message is the one that counts. */
+    DUPLICATE
 }
