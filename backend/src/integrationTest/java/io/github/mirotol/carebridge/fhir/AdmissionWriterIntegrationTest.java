@@ -51,7 +51,7 @@ class AdmissionWriterIntegrationTest {
     static void start() {
         STACK.start();
         client = CONTEXT.newRestfulGenericClient(STACK.baseUrl());
-        writer = new AdmissionWriter(client, new ResourceValidator(CONTEXT));
+        writer = writerUsing(client);
     }
 
     @AfterAll
@@ -216,8 +216,7 @@ class AdmissionWriterIntegrationTest {
 
     @Test
     void reportsAServerThatCannotBeReached() {
-        var nobody = new AdmissionWriter(
-                CONTEXT.newRestfulGenericClient("http://127.0.0.1:1/fhir"), new ResourceValidator(CONTEXT));
+        var nobody = writerUsing(CONTEXT.newRestfulGenericClient("http://127.0.0.1:1/fhir"));
 
         assertThatExceptionOfType(FhirServerException.class)
                 .isThrownBy(() -> nobody.write(admission("secret-1", "v", "Example", "19700517")))
@@ -241,7 +240,11 @@ class AdmissionWriterIntegrationTest {
                 // Nothing to do.
             }
         });
-        return new AdmissionWriter(slowClient, new ResourceValidator(CONTEXT));
+        return writerUsing(slowClient);
+    }
+
+    private static AdmissionWriter writerUsing(IGenericClient client) {
+        return new AdmissionWriter(new ResourceWriter(client, new ResourceValidator(CONTEXT)));
     }
 
     private static AdmissionChanges admission(String recordNumber, String visitNumber, String family, String birthDate) {
