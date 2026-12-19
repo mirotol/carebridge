@@ -131,6 +131,19 @@ class MessageIntakeIntegrationTest {
         assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
     }
 
+    /** Every field can be read here, but one has a value that means nothing in FHIR. */
+    @Test
+    void rejectsAMessageThatCannotBeMapped() {
+        byte[] noSuchClass = changed(admission("REJECT-2"), "PV1|1|I|", "PV1|1|?|");
+
+        InboundMessage rejected = send(noSuchClass, HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(rejected.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(rejected.issues()).singleElement()
+                .extracting(MessageIssue::location).isEqualTo("PV1-2");
+        assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
+    }
+
     @Test
     void keepsBytesThatCannotBeDecoded() {
         byte[] garbage = {(byte) 0xff, 0, (byte) 0xfe, '\n'};

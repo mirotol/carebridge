@@ -30,6 +30,7 @@ import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.InvalidResourceException;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.MessageParser;
@@ -61,11 +62,22 @@ class MessageProcessorTest {
 
     @BeforeEach
     void parsesAnAdmissionWithOneWarning() {
-        var admission = new Admission(
-                new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                new AssignedIdentifier("https://a.example/visit", "2"), "I", new Present<>("X"), new Absent<>(),
-                ZoneId.of("America/New_York"));
-        when(parser.parse(PAYLOAD)).thenReturn(new ParsedMessage("hospital-a", "MSG1", admission, List.of()));
+        parses(admission("I", new Absent<>()));
+    }
+
+    @Test
+    void rejectsWhatCannotBeMappedAndNamesEveryFaultyField() {
+        parses(admission("no such class", new Present<>("20260230")));
+        when(messages.recordReading(any(), any(), any(), any(), any())).thenReturn(message(MessageStatus.REJECTED));
+
+        assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.REJECTED);
+
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordReading(eq(FIRST), eq("hospital-a"), eq("MSG1"), any(), issues.capture());
+        assertThat(issues.getValue()).filteredOn(MessageIssue::isError).extracting(MessageIssue::location)
+                .containsExactly("PV1-2", "PV1-44");
+        verify(messages, never()).recordFailure(any(), anyBoolean(), any(), any());
+        verifyNoInteractions(writer);
     }
 
     @Test
@@ -249,6 +261,17 @@ class MessageProcessorTest {
         when(messages.find(ID)).thenReturn(Optional.of(current));
 
         assertThat(processor.process(FIRST)).isSameAs(current);
+    }
+
+    private void parses(Admission admission) {
+        when(parser.parse(PAYLOAD)).thenReturn(new ParsedMessage("hospital-a", "MSG1", admission, List.of()));
+    }
+
+    private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
+        return new Admission(
+                new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
+                new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
+                ZoneId.of("America/New_York"));
     }
 
     private void failsWith(boolean temporary) {
