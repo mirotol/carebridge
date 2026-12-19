@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/mirotol/carebridge/actions/workflows/ci.yaml/badge.svg)](https://github.com/mirotol/carebridge/actions/workflows/ci.yaml)
 
-A healthcare integration hub that will receive HL7 v2 messages from simulated hospital systems, turn them into
-FHIR R4 resources, and show operators what happened to each message.
+A healthcare integration hub that receives HL7 v2 messages from simulated hospital systems and turns them into
+FHIR R4 resources. An operator UI that shows what happened to each message is planned.
 
 The focus is on what makes clinical integration hard: matching patients safely, never creating duplicates on a
 retry, and making failures easy to diagnose.
@@ -14,8 +14,8 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-The FHIR foundation is complete. HL7 v2 admissions work from end to end: a message is stored,
-checked, mapped to FHIR and written to the FHIR server. The public mapping table is next.
+HL7 v2 admissions work from end to end: a message is stored, checked, mapped to FHIR and written to the FHIR server.
+The [mapping table](docs/mappings/adt-a01.md) shows how each field is translated. Retries after a failure are next.
 
 | Works today | Planned |
 |---|---|
@@ -61,6 +61,9 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Reproducible seed data](docs/adr/0003-reproducible-seed-data.md)
 - [Store every message before processing it](docs/adr/0004-store-messages-before-processing.md)
 - [Reject a message rather than guess](docs/adr/0005-reject-rather-than-guess.md)
+- [Change only what the message states](docs/adr/0006-change-only-what-the-message-states.md)
+- [Configure a time zone for each source](docs/adr/0007-time-zone-per-source.md)
+- [Write admissions in one guarded transaction](docs/adr/0008-write-admissions-safely.md)
 
 ## Run it
 

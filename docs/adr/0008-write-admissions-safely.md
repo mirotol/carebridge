@@ -1,0 +1,41 @@
+# 8. Write admissions in one guarded transaction
+
+Accepted, December 2026
+
+## Context
+
+Writing an admission means finding the patient, merging the changes, and saving the patient and the visit. Several
+things can go wrong in between: the record number may belong to somebody else, another system may change the patient
+after we read it, or the connection may fail when we cannot tell whether the write arrived.
+
+## Decision
+
+**Match on identifiers, and reject if in doubt.** The patient is found by medical record number and the visit by visit
+number. The message is rejected if the birth date contradicts the known one, if several patients share the record
+number, or if the visit belongs to another patient. CareBridge does not match on name and birth date, because two
+people can share both.
+
+**Write both resources in one transaction.** The server never holds a visit without its patient.
+
+**Let the server refuse outdated writes.** Updates carry `If-Match` with the version that was read. New resources carry
+`If-None-Exist` with the identifier and, for a patient, the birth date. After a conflict CareBridge starts again from
+the new version, for at most five attempts.
+
+**Validate before sending.** The server accepts some resources that break the rules of FHIR, such as an `Encounter`
+without a class, so CareBridge checks them against base FHIR R4 itself.
+
+**Answer after writing.** The sender learns the final outcome in the same request, instead of the `202 Accepted` that
+[ADR 4](0004-store-messages-before-processing.md) describes. The message is still stored first.
+
+## Consequences
+
+- Writing the same admission again changes nothing, so M3 can retry after a timeout without first finding out what
+  happened.
+- If somebody creates a patient with the same record number but another birth date between our search and our write,
+  two patients end up sharing that number. The next message for it is rejected for review. This was chosen over the
+  alternative, in which the visit would have gone to the wrong person.
+- Searches ask the server for fresh results. HAPI may otherwise repeat an earlier answer and miss a patient who was
+  created moments ago.
+- The sender waits for the FHIR server. If it is slow or down, the message is kept as `FAILED` and the answer is `503`.
+  Nothing retries it before M3, and sending it again with the same control ID gives `409`.
+- A late admission message can reopen a visit that has ended. M6 covers updates that arrive out of order.
