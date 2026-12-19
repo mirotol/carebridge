@@ -1,0 +1,19 @@
+# Private working notes: study material, drafts, planning
+/notes/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Build output and caches
+.gradle/
+build/
+out/
+/.cache/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.iml
+.DS_Store

@@ -1,0 +1,46 @@
+# Local development stack: a FHIR R4 server and the PostgreSQL database behind it.
+# Synthetic data only. Nothing here is hardened for a shared or public host.
+name: carebridge
+
+services:
+  fhir-db:
+    image: postgres:16.16-alpine
+    environment:
+      POSTGRES_DB: hapi
+      POSTGRES_USER: hapi
+      POSTGRES_PASSWORD: ${FHIR_DB_PASSWORD:-local-dev-only}
+    volumes:
+      - fhir-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP, so the init-time server (socket only) is not reported as ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hapi -d hapi"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  fhir-server:
+    image: hapiproject/hapi:v9.0.0-1
+    depends_on:
+      fhir-db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://fhir-db:5432/hapi
+      SPRING_DATASOURCE_USERNAME: hapi
+      SPRING_DATASOURCE_PASSWORD: ${FHIR_DB_PASSWORD:-local-dev-only}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      HIBERNATE_DIALECT: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+      HAPI_FHIR_FHIR_VERSION: R4
+      # The image enables an MCP (AI tool) endpoint by default. We do not use it.
+      SPRING_AI_MCP_SERVER_ENABLED: "false"
+    ports:
+      # Loopback only: this server has no authentication. Port 8080 is left for CareBridge.
+      - "127.0.0.1:${FHIR_PORT:-8090}:8080"
+    healthcheck:
+      test: ["CMD", "java", "-cp", "/app", "HealthCheck"]
+      interval: 5s
+      timeout: 10s
+      start_period: 90s
+      retries: 5
+
+volumes:
+  fhir-db-data:
