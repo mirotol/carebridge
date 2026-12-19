@@ -38,14 +38,24 @@ public class MessageParser {
 
     private final Hl7Properties properties;
 
-    /**
-     * The library's validation is off for two reasons. It rejects a whole message for a bad value in a
-     * field we never read, and its error texts quote the value, which is patient data.
-     */
-    private final HapiContext hapi = new DefaultHapiContext(ValidationContextFactory.noValidation());
+    private final HapiContext hapi = newLibraryContext();
 
     MessageParser(Hl7Properties properties) {
         this.properties = properties;
+    }
+
+    /**
+     * The library's validation is off for two reasons. It rejects a whole message for a bad value in a
+     * field we never read, and its error texts quote the value, which is patient data.
+     *
+     * <p>For the same reasons it must not refuse a message over the type of an observation value (OBX-2).
+     * A value of a missing or unknown type is read as text, and {@link ObservationReader} reports it.
+     */
+    static HapiContext newLibraryContext() {
+        var context = new DefaultHapiContext(ValidationContextFactory.noValidation());
+        context.getParserConfiguration().setDefaultObx2Type(ObservationReader.MISSING_TYPE);
+        context.getParserConfiguration().setInvalidObx2Type("ST");
+        return context;
     }
 
     public ParsedMessage parse(byte[] payload) {

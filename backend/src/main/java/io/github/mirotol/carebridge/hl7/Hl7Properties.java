@@ -16,13 +16,34 @@ record Hl7Properties(Map<String, Source> sources) {
      * @param mrnSystems         the identifier system for each authority that assigns record numbers
      * @param visitNumberSystems the same for visit numbers. Kept apart because one authority usually
      *                           assigns both, and visit 12345 is not patient 12345.
+     * @param fillerOrderSystems the same for the numbers that a laboratory gives its orders
+     * @param resultSystems      the system for the identifiers that CareBridge makes for single results,
+     *                           for each authority that assigns order numbers. HL7 v2.5.1 has no field for
+     *                           an identifier of its own.
+     * @param codeSystems        the code system for each name that this source uses for its own codes
      */
     record Source(
             String sendingApplication,
             String sendingFacility,
             ZoneId timeZone,
             Map<String, String> mrnSystems,
-            Map<String, String> visitNumberSystems) {
+            Map<String, String> visitNumberSystems,
+            Map<String, String> fillerOrderSystems,
+            Map<String, String> resultSystems,
+            Map<String, String> codeSystems) {
+
+        /** A source that never sends lab results needs no settings for them, and the other way round. */
+        Source {
+            mrnSystems = orEmpty(mrnSystems);
+            visitNumberSystems = orEmpty(visitNumberSystems);
+            fillerOrderSystems = orEmpty(fillerOrderSystems);
+            resultSystems = orEmpty(resultSystems);
+            codeSystems = orEmpty(codeSystems);
+        }
+
+        private static Map<String, String> orEmpty(Map<String, String> systems) {
+            return systems == null ? Map.of() : systems;
+        }
     }
 
     Optional<Map.Entry<String, Source>> findSource(String application, String facility) {

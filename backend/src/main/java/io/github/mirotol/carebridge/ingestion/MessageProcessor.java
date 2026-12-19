@@ -20,7 +20,6 @@ import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.MessageType;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
-import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
 import io.github.mirotol.carebridge.mapping.MappedAdmission;
 import io.github.mirotol.carebridge.messaging.Claim;
@@ -84,9 +83,10 @@ class MessageProcessor {
             case null -> messages.recordReading(claim, parsed.source(), parsed.controlId(), null, parsed.issues());
             case Admission admission -> {
                 MappedAdmission mapped = AdmissionMapper.map(admission);
-                AdmissionChanges changes = mapped.changes();
-                yield recordAndWrite(claim, parsed, changes.medicalRecordNumber(), mapped.issues(),
-                        () -> admissionWriter.write(changes));
+                // There are no changes if the mapping found an error. The message is then recorded as rejected
+                // and the writer never runs.
+                yield recordAndWrite(claim, parsed, admission.medicalRecordNumber(), mapped.issues(),
+                        () -> admissionWriter.write(mapped.changes()));
             }
         };
     }

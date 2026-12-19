@@ -79,6 +79,12 @@ final class Hl7Time {
         }
     }
 
+    /** Whether the text has seconds. {@link #toDateTime} adds zeros if not, because FHIR needs them in every time. */
+    static boolean isPreciseToTheSecond(String text) {
+        Matcher parts = FORMAT.matcher(text);
+        return parts.matches() && parts.group("second") != null;
+    }
+
     private static Matcher match(String text) throws InvalidTimeException {
         Matcher parts = FORMAT.matcher(text);
         if (!parts.matches()) {

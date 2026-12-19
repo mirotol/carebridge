@@ -1,0 +1,316 @@
+# ORU^R01 (lab results) to FHIR R4
+
+How an HL7 v2.5.1 message with lab results becomes FHIR `DiagnosticReport` and `Observation` resources.
+
+> **CareBridge does not accept these messages yet.** The translation exists and is tested, but nothing writes its
+> result to the FHIR server. A lab result that is sent now is rejected at MSH-9.
+
+The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/): the segment maps for
+[OBR](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-obr-to-diagnosticreport.html) and
+[OBX](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-obx-to-observation.html), and the maps for single code
+tables that are linked below. Differences are listed [below](#differences-from-the-official-guide).
+
+A message is about one patient. Each order (OBR) becomes one `DiagnosticReport`, and each result (OBX) one
+`Observation` that the report refers to. If one result cannot be used, the whole message is rejected: a report that
+silently lacks a result could mislead a doctor. Problems are reported all at once. `OBX[3]-5` means field 5 of the
+third OBX segment, counted through the whole message.
+
+## Fields
+
+| HL7 v2 | Meaning | FHIR | If missing | If not usable |
+|---|---|---|---|---|
+| PID-3 | Medical record number | finds the `Patient` | Rejected | Rejected |
+| PID-7 | Birth date | only checks that it is the same patient | Not checked | Rejected |
+| PV1-19 | Visit number | finds the `Encounter` | No link | Warning, no link |
+| OBR-3 or ORC-3 | Filler order number | `DiagnosticReport.identifier` | Rejected | Rejected |
+| OBR-4 | What was ordered | `DiagnosticReport.code` | Rejected | [See codes](#codes) |
+| OBR-7, OBR-8 | Start and end of the observation | `DiagnosticReport.effective[x]` | Kept | Rejected |
+| OBR-22 | Time of the report | `DiagnosticReport.issued` | Kept | Rejected; warning if it has no seconds |
+| OBR-24 | Service section | `DiagnosticReport.category` | Kept, or `LAB` | Warning, as if missing |
+| OBR-25 | Status of the order's results | `DiagnosticReport.status` | Rejected | Rejected |
+| OBX-2, OBX-5 | Value and its type | `Observation.value[x]` | [See values](#values) | Rejected |
+| OBX-3 | The test | `Observation.code` | Rejected | [See codes](#codes) |
+| OBX-4 | Sub-ID | part of `Observation.identifier` | Same as `1` | Rejected |
+| OBX-6 | Unit | `Quantity.unit`, `system` and `code` | No unit | [See units](#units) |
+| OBX-7 | Reference range | `Observation.referenceRange.text` | [See values](#values) | Rejected |
+| OBX-8 | Abnormal flags | `Observation.interpretation` | [See values](#values) | Warning, left out |
+| OBX-11 | Status of the result | `Observation.status` | Rejected | Rejected |
+| OBX-14 | Time of the observation | `Observation.effective[x]` | Time of the order | Rejected |
+
+"Kept" means that an existing value stays as it was, and that a new resource is created without one. An
+[empty field and `""`](adt-a01.md#empty-fields) have the same meaning as in an admission.
+
+The patient and the visit are never changed. A laboratory reports results and does not decide who a patient is, so a
+name or an address in PID is ignored.
+
+### What is ignored
+
+| HL7 v2 | Note |
+|---|---|
+| NTE (comments) | With a warning, because a comment can change how a result should be read |
+| SPM (specimen) | No warning |
+| Doctors (PV1, ORC, OBR) | No warning |
+| OBX-17 (method), OBX-23 to OBX-25 (performing laboratory) | No warning |
+| Everything else that is not in the table above | No warning |
+
+The original message is stored unchanged, so nothing is lost.
+
+## Identifiers
+
+| HL7 v2 | FHIR |
+|---|---|
+| `L26-1001^LAB1` in OBR-3 | `https://hospital-a.example/lab1/order` and `L26-1001`, type `FILL` |
+| `2951-2^Sodium^LN` in OBX-3 of that order | `https://hospital-a.example/lab1/result` and `L26-1001/LN/2951-2/1` |
+
+**Orders.** The number is taken from OBR-3 or ORC-3. If both are there, they must agree. The assigning authority must
+be configured, and a number may occur only once in a message.
+
+**Results.** HL7 v2.5.1 has no field with an identifier for a single result, but a correction has to find the result
+that it corrects. So CareBridge makes one from:
+
+1. the filler order number,
+2. the name of the code system and the first code in OBX-3,
+3. the sub-ID in OBX-4. An empty one counts as `1`, as the
+   [standard](https://www.hl7.eu/HL7v2x/v251/std251/ch07.html) says.
+
+The parts are joined with `/`, and special characters within a part are percent-encoded, so that two different results
+never get the same identifier. The text of OBX-3 is not used, because a laboratory may change it. If OBX-3 has text
+but no code, the message is rejected. An identifier can have 200 characters, because the FHIR server compares no more.
+
+## Values
+
+| OBX-2 | Example for OBX-5 | `Observation.value[x]` |
+|---|---|---|
+| `NM` | `5.10` | `Quantity` with `5.10`. Every digit is kept, because `5.10` is more precise than `5.1` |
+| `SN` | `>^100` | `Quantity` with the comparator `>`. Also `<`, `<=` and `>=` |
+| `SN` | `^1^:^160` or `^1^/^160` | `Ratio` |
+| `SN` | `^10^-^20` | `Range` |
+| `SN` | `^2^+` or `<>^5` | `string` with `2+` or `<>5`, because FHIR cannot express these as numbers |
+| `ST`, `TX`, `FT` | `clear` | `string` |
+| `CE`, `CWE` | `NEG^Negative^L` | `CodeableConcept` |
+
+- Any other type, and any other combination in `SN`, is rejected. So is more than one value, except for text.
+- **Text** may have several lines: repeated values, or several OBX with the same test and sub-ID. Only the first OBX
+  has to have a status and the other fields. If a later one has them too, they must be the same. Any other test that
+  occurs twice in an order with the same sub-ID is rejected.
+- In text, `\.br\` and `\.sp\` start a new line. Other formatting commands are kept as they are, with a warning.
+- A separator that the sender forgot to escape, as in `10^9`, is rejected. The rest would otherwise be lost.
+- The value, the abnormal flags and the reference range belong together. If a message brings a new value or flag, it
+  replaces all three, so that an old flag never stands next to a new value. If it brings neither, all three stay, and a
+  reference range alone is not used. `""` in OBX-5 clears only the value.
+- With the status `F`, `C`, `P`, `R` or `S` there must be a value or a known abnormal flag. With `I`, `X`, `D` and `W`
+  there may be none.
+
+### Units
+
+| OBX-6 | `Quantity` |
+|---|---|
+| `mmol/L^^UCUM` | `unit`, `system` `http://unitsofmeasure.org` and `code` |
+| `MMOL/L^^UCUM` | `unit` only and a warning, because this is not valid [UCUM](https://ucum.org/ucum) |
+| `mmol/L` | `unit` only, because HL7 v2.5.1 then means another list of units (ISO+) |
+
+A text or a code with a unit is rejected, because FHIR has no place for the unit there, and without it `5 mg/dL` would
+become `5`. So is a ratio with a unit, because nobody can tell which of its numbers the unit belongs to.
+
+## Codes
+
+OBR-4, OBX-3 and coded values can each have a code and an alternate code. A code is used only if its code system is
+known:
+
+| Name in the message | `Coding.system` |
+|---|---|
+| `LN` | `http://loinc.org` |
+| `UCUM` | `http://unitsofmeasure.org`, for units only |
+| A name that is configured for the source, such as `L` | The configured URI, such as `https://hospital-a.example/lab1/code` |
+| Any other | None. The code is left out with a warning and only the text stays. Rejected if there is no text either |
+
+CareBridge does not check whether a LOINC code exists. A code with a tab or several spaces in a row is rejected, because
+[FHIR does not allow it](https://hl7.org/fhir/R4/datatypes.html#code).
+
+**OBR-25, status of the report** ([map for table
+0123](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70123-queries-to-diagnostic-report-status.html))
+
+| HL7 v2 | `DiagnosticReport.status` |
+|---|---|
+| `O` Order received, `I` Specimen received, `S` Procedure scheduled | `registered` |
+| `A` Some results available | `partial` (our choice) |
+| `R` Results stored, not verified | `partial` |
+| `P` Preliminary | `preliminary` |
+| `F` Final | `final` |
+| `C` Corrected | `corrected` |
+| `X` Order cancelled | `cancelled` |
+| `Y`, `Z` | Rejected. They are only for answers to a query |
+
+**OBX-11, status of a result**
+([map for table 0085](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70085-to-observation-status.html))
+
+| HL7 v2 | `Observation.status` |
+|---|---|
+| `F` Final | `final` |
+| `P` Preliminary | `preliminary` |
+| `R` Not verified, `S` Partial | `preliminary` (our choice) |
+| `I` Specimen in the laboratory, results pending | `registered` (our choice) |
+| `C` Corrected | `corrected` |
+| `D` Deleted, `W` Wrong, for example the wrong patient | `entered-in-error` |
+| `X` Cannot be obtained | `cancelled` |
+| `N`, `O`, `U` | Rejected, because no FHIR status fits |
+
+"Our choice" means that the official map has nothing for the code, but the definition of the FHIR status
+([report](https://hl7.org/fhir/R4/codesystem-diagnostic-report-status.html),
+[observation](https://hl7.org/fhir/R4/codesystem-observation-status.html)) fits it. The official map for table 0085 also
+contains `A`, `B` and `V`. They are not in version 2.5.1, so they are rejected.
+
+**OBX-8, abnormal flags** ([map for table
+0078](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70078-to-v3-observationinterpretation.html)): the codes of
+the map, such as `H`, `LL` and `N`, stay the same and get the system
+[v3-ObservationInterpretation](http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation).
+
+**OBR-24, service section** ([map for table
+0074](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70074-to-v2-0074.html)): the codes stay the same, with the
+system [v2-0074](http://terminology.hl7.org/CodeSystem/v2-0074). Without a code that can be used, a new report gets
+`LAB`.
+
+Observations get the category [`laboratory`](https://hl7.org/fhir/R4/codesystem-observation-category.html), unless
+OBR-24 names another kind of service, such as `RAD` for radiology. This is our choice: base FHIR does not require a
+category. Profiles such as US Core do, but CareBridge does not claim to conform to them.
+
+## Dates and times
+
+Times are translated [as in an admission](adt-a01.md#dates-and-times), with the time zone of the source. In addition:
+
+- OBR-7 alone gives `effectiveDateTime`. With OBR-8 it gives `effectivePeriod`. The end must not be before the start,
+  and both must be equally precise, or nobody could tell.
+- A result without OBX-14 gets the time of its order. If that has none either, there is a warning.
+- `DiagnosticReport.issued` must be [exact to the second](https://hl7.org/fhir/R4/datatypes.html#instant). If OBR-22
+  has no seconds, it is left out with a warning.
+
+## Messages that are rejected as a whole
+
+| Situation | Reported at |
+|---|---|
+| Results for more than one patient | PID |
+| No order, or an ORC without its OBR | OBR |
+| A segment in a place where the standard does not allow it. Local segments, whose names start with `Z`, are ignored | MSH |
+| A result after the specimen segment (SPM), because it describes the specimen | OBX |
+| The message continues in another one, or is such a continuation (DSC or MSH-14) | MSH-14 |
+
+## Example
+
+[`oru-r01-electrolytes.hl7`](../../fixtures/hl7/oru-r01-electrolytes.hl7), shown with one segment on each line:
+
+```text
+MSH|^~\&|LAB1|HOSP_A|CAREBRIDGE|CB|20261219104500||ORU^R01^ORU_R01|LAB00001|P|2.5.1
+PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F
+PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN
+ORC|RE||L26-1001^LAB1
+OBR|1||L26-1001^LAB1|24326-1^Electrolytes panel^LN|||202612190905|||||||||||||||20261219104000||CH|F
+OBX|1|NM|2951-2^Sodium^LN||139|mmol/L^^UCUM|136-145|N|||F
+OBX|2|NM|2823-3^Potassium^LN||5.30|mmol/L^^UCUM|3.50-5.10|H|||F
+OBX|3|NM|2075-0^Chloride^LN||103|mmol/L^^UCUM|98-107|N|||F
+OBX|4|NM|2028-9^Carbon dioxide^LN||24|mmol/L^^UCUM|22-29|N|||F
+```
+
+The order becomes:
+
+```json
+{
+  "resourceType": "DiagnosticReport",
+  "identifier": [
+    {
+      "type": {
+        "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v2-0203", "code": "FILL" }],
+        "text": "Filler order number"
+      },
+      "system": "https://hospital-a.example/lab1/order",
+      "value": "L26-1001"
+    }
+  ],
+  "status": "final",
+  "category": [
+    {
+      "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v2-0074", "code": "CH", "display": "Chemistry" }]
+    }
+  ],
+  "code": {
+    "coding": [{ "system": "http://loinc.org", "code": "24326-1", "display": "Electrolytes panel" }],
+    "text": "Electrolytes panel"
+  },
+  "subject": { "reference": "Patient/1000" },
+  "encounter": { "reference": "Encounter/1001" },
+  "effectiveDateTime": "2026-12-19T09:05:00-05:00",
+  "issued": "2026-12-19T10:40:00-05:00",
+  "result": [
+    { "reference": "Observation/1002" },
+    { "reference": "Observation/1003" },
+    { "reference": "Observation/1004" },
+    { "reference": "Observation/1005" }
+  ]
+}
+```
+
+and the second result becomes:
+
+```json
+{
+  "resourceType": "Observation",
+  "identifier": [{ "system": "https://hospital-a.example/lab1/result", "value": "L26-1001/LN/2823-3/1" }],
+  "status": "final",
+  "category": [
+    {
+      "coding": [
+        {
+          "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+          "code": "laboratory",
+          "display": "Laboratory"
+        }
+      ]
+    }
+  ],
+  "code": {
+    "coding": [{ "system": "http://loinc.org", "code": "2823-3", "display": "Potassium" }],
+    "text": "Potassium"
+  },
+  "subject": { "reference": "Patient/1000" },
+  "encounter": { "reference": "Encounter/1001" },
+  "effectiveDateTime": "2026-12-19T09:05:00-05:00",
+  "valueQuantity": { "value": 5.30, "unit": "mmol/L", "system": "http://unitsofmeasure.org", "code": "mmol/L" },
+  "interpretation": [
+    {
+      "coding": [
+        {
+          "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+          "code": "H",
+          "display": "High"
+        }
+      ]
+    }
+  ],
+  "referenceRange": [{ "text": "3.50-5.10" }]
+}
+```
+
+The FHIR server will assign the resource IDs, so `Patient/1000` and the others stand for any ID.
+[`oru-r01-other-value-types.hl7`](../../fixtures/hl7/oru-r01-other-value-types.hl7) shows a titer, a value with a
+comparator, a coded value and a text over two segments.
+
+## Differences from the official guide
+
+- **Identifier of a result:** made by CareBridge, as described above. The guide keeps OBX-4 in an extension.
+- **Units:** the guide copies the code and its system. CareBridge uses only valid UCUM as a code.
+- **Reference range:** kept as text. The guide allows to split it into numbers too, but laboratories write it in many
+  ways.
+- **Ratios and ranges with a comparator:** rejected. The guide drops the comparator of a range.
+- **Ratios with a unit:** rejected. The guide gives the unit to both numbers, although it may belong to one of them
+  only.
+- **Time of a result:** taken from the order if OBX-14 is empty. The guide leaves it out.
+- **Tests that were not asked for:** rejected. For `N` the guide names a reason for the missing value, but no status,
+  which FHIR requires.
+- **Cancelled results:** for `X` the guide also keeps the v2 code in an extension. CareBridge does not.
+- **Other resources:** the guide also creates a `ServiceRequest`, `Specimen`, `Practitioner` and others. CareBridge
+  creates only reports and observations.
+
+## Known limits
+
+- The HL7 library drops a backslash that is not part of an escape sequence, so `c:\temp` becomes `c:temp`.
+- Orders that belong to another result (OBR-26 and OBR-29), such as a test of resistance after a culture, are not
+  linked to it.

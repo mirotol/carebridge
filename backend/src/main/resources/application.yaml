@@ -54,3 +54,21 @@ carebridge:
           "[HOSP_A]": https://hospital-a.example/mrn
         visit-number-systems:
           "[HOSP_A]": https://hospital-a.example/visit
+      # The laboratory of the same hospital. It knows patients and visits by the hospital's numbers.
+      hospital-a-lab:
+        sending-application: LAB1
+        sending-facility: HOSP_A
+        time-zone: America/New_York
+        mrn-systems:
+          "[HOSP_A]": https://hospital-a.example/mrn
+        visit-number-systems:
+          "[HOSP_A]": https://hospital-a.example/visit
+        filler-order-systems:
+          "[LAB1]": https://hospital-a.example/lab1/order
+        # For the identifiers that CareBridge makes for single results, from the order number, the code of the
+        # test and the sub-ID. The messages have none.
+        result-systems:
+          "[LAB1]": https://hospital-a.example/lab1/result
+        # The laboratory's own codes. LN (LOINC) and UCUM mean the same everywhere and are built in.
+        code-systems:
+          "[L]": https://hospital-a.example/lab1/code

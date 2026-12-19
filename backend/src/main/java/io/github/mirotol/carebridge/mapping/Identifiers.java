@@ -14,9 +14,14 @@ final class Identifiers {
 
     /** @param typeCode from HL7 table 0203, such as "MR" */
     static Identifier toIdentifier(AssignedIdentifier assigned, String typeCode, String typeText) {
-        var identifier = new Identifier().setSystem(assigned.system()).setValue(assigned.value());
+        var identifier = toIdentifier(assigned);
         identifier.getType().setText(typeText).addCoding().setSystem(IDENTIFIER_TYPE).setCode(typeCode);
         return identifier;
+    }
+
+    /** For an identifier that CareBridge made itself, which HL7 has no type for. */
+    static Identifier toIdentifier(AssignedIdentifier assigned) {
+        return new Identifier().setSystem(assigned.system()).setValue(assigned.value());
     }
 
     static boolean isSame(Identifier existing, AssignedIdentifier wanted) {

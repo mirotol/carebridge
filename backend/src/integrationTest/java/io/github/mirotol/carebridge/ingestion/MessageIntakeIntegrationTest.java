@@ -131,6 +131,31 @@ class MessageIntakeIntegrationTest {
         assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
     }
 
+    /** Every field can be read here, but one has a value that means nothing in FHIR. */
+    @Test
+    void rejectsAMessageThatCannotBeMapped() {
+        byte[] noSuchClass = changed(admission("REJECT-2"), "PV1|1|I|", "PV1|1|?|");
+
+        InboundMessage rejected = send(noSuchClass, HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(rejected.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(rejected.issues()).singleElement()
+                .extracting(MessageIssue::location).isEqualTo("PV1-2");
+        assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
+    }
+
+    /** They can be read and mapped already, but nothing writes them yet. */
+    @Test
+    void doesNotAcceptLabResultsYet() {
+        InboundMessage rejected = send(fixture("oru-r01-electrolytes.hl7"), HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(rejected.source()).isEqualTo("hospital-a-lab");
+        assertThat(rejected.issues()).singleElement().satisfies(issue -> {
+            assertThat(issue.code()).isEqualTo(MessageIssue.Code.UNSUPPORTED);
+            assertThat(issue.location()).isEqualTo("MSH-9");
+        });
+    }
+
     @Test
     void keepsBytesThatCannotBeDecoded() {
         byte[] garbage = {(byte) 0xff, 0, (byte) 0xfe, '\n'};
@@ -225,9 +250,12 @@ class MessageIntakeIntegrationTest {
 
     /** The example admission, with its own control ID so that tests do not affect each other. */
     private static byte[] admission(String controlId) {
+        return changed(fixture("adt-a01-admission.hl7"), "MSG00001", controlId);
+    }
+
+    private static byte[] fixture(String name) {
         try {
-            return Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/adt-a01-admission.hl7"))
-                    .replace("MSG00001", controlId).getBytes(StandardCharsets.US_ASCII);
+            return Files.readAllBytes(ComposeFile.REPO_ROOT.resolve("fixtures/hl7").resolve(name));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
