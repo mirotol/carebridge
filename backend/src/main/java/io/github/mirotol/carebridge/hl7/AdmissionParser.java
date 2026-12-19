@@ -25,6 +25,7 @@ import ca.uhn.hl7v2.DefaultHapiContext;
 import ca.uhn.hl7v2.HL7Exception;
 import ca.uhn.hl7v2.HapiContext;
 import ca.uhn.hl7v2.model.v251.datatype.CX;
+import ca.uhn.hl7v2.model.v251.datatype.XPN;
 import ca.uhn.hl7v2.model.v251.message.ADT_A01;
 import ca.uhn.hl7v2.model.v251.segment.PID;
 import ca.uhn.hl7v2.model.v251.segment.PV1;
@@ -41,6 +42,8 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 public class AdmissionParser {
 
     private static final String MEDICAL_RECORD_NUMBER = "MR";
+    private static final String LEGAL_NAME = "L";
+    private static final PersonName NO_NAME = new PersonName(null, null, null, null, null);
 
     /** HL7 v2 writes an explicitly deleted value as two quotes, which is not the same as no value. */
     private static final String DELETED = "\"\"";
@@ -71,7 +74,7 @@ public class AdmissionParser {
         var issues = new ArrayList<MessageIssue>();
         var header = MessageHeader.read(payload).orElse(null);
         if (header == null) {
-            issues.add(new MessageIssue(UNREADABLE, "MSH", "The message does not start with an MSH segment"));
+            issues.add(MessageIssue.error(UNREADABLE, "MSH", "The message does not start with an MSH segment"));
             return new ParsedMessage(null, null, null, issues);
         }
 
@@ -79,7 +82,7 @@ public class AdmissionParser {
         String sourceName = source == null ? null : source.getKey();
         String controlId = readControlId(header, issues);
         if (source == null) {
-            issues.add(new MessageIssue(UNKNOWN_SOURCE, "MSH-3",
+            issues.add(MessageIssue.error(UNKNOWN_SOURCE, "MSH-3",
                     "The sending application (MSH-3) and facility (MSH-4) are not a configured source"));
         }
 
@@ -93,11 +96,11 @@ public class AdmissionParser {
 
     private static String readControlId(MessageHeader header, List<MessageIssue> issues) {
         if (header.controlId().isEmpty() || header.controlId().equals(DELETED)) {
-            issues.add(new MessageIssue(MISSING_VALUE, "MSH-10", "The message control ID is missing"));
+            issues.add(MessageIssue.error(MISSING_VALUE, "MSH-10", "The message control ID is missing"));
             return null;
         }
         if (!USABLE_CONTROL_ID.matcher(header.controlId()).matches()) {
-            issues.add(new MessageIssue(INVALID_VALUE, "MSH-10",
+            issues.add(MessageIssue.error(INVALID_VALUE, "MSH-10",
                     "The message control ID must be 1 to 199 printable ASCII characters"));
             return null;
         }
@@ -108,21 +111,21 @@ public class AdmissionParser {
     private static String readText(byte[] payload, MessageHeader header, List<MessageIssue> issues) {
         int before = issues.size();
         if (!header.messageType().equals("ADT") || !header.triggerEvent().equals("A01")) {
-            issues.add(new MessageIssue(UNSUPPORTED, "MSH-9", "Only ADT^A01 messages are supported"));
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "Only ADT^A01 messages are supported"));
         }
         if (!header.version().equals("2.5.1")) {
-            issues.add(new MessageIssue(UNSUPPORTED, "MSH-12", "Only HL7 version 2.5.1 is supported"));
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-12", "Only HL7 version 2.5.1 is supported"));
         }
         for (byte b : payload) {
             if (b == '\n') {
-                issues.add(new MessageIssue(UNREADABLE, "MSH",
+                issues.add(MessageIssue.error(UNREADABLE, "MSH",
                         "Segments must end with a carriage return only, but the message contains line feeds"));
                 break;
             }
         }
         Charset characterSet = CHARACTER_SETS.get(header.characterSet());
         if (characterSet == null) {
-            issues.add(new MessageIssue(UNSUPPORTED, "MSH-18",
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-18",
                     "The character set must be empty, ASCII, UNICODE UTF-8 or 8859/1"));
             return null;
         }
@@ -131,7 +134,7 @@ public class AdmissionParser {
             String text = characterSet.newDecoder().decode(ByteBuffer.wrap(payload)).toString();
             return issues.size() == before ? text : null;
         } catch (CharacterCodingException e) {
-            issues.add(new MessageIssue(UNREADABLE, "MSH-18",
+            issues.add(MessageIssue.error(UNREADABLE, "MSH-18",
                     "The message contains bytes that are not valid in its character set"));
             return null;
         }
@@ -140,27 +143,35 @@ public class AdmissionParser {
     private Admission readAdmission(String text, Hl7Properties.Source source, List<MessageIssue> issues) {
         try {
             if (!(new PipeParser(hapi).parse(text) instanceof ADT_A01 message)) {
-                issues.add(new MessageIssue(UNSUPPORTED, "MSH-9", "The message structure must be ADT_A01"));
+                issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "The message structure must be ADT_A01"));
                 return null;
             }
             // The library accepts a message without these segments, so their absence is checked here.
+            PID patient = message.getPID();
             AssignedIdentifier recordNumber = null;
-            if (message.getPID().isEmpty()) {
-                issues.add(new MessageIssue(MISSING_VALUE, "PID", "The patient segment is missing"));
+            if (patient.isEmpty()) {
+                issues.add(MessageIssue.error(MISSING_VALUE, "PID", "The patient segment is missing"));
             } else {
-                recordNumber = readMedicalRecordNumber(message.getPID(), source, issues);
+                recordNumber = readMedicalRecordNumber(patient, source, issues);
             }
-            if (message.getPV1().isEmpty()) {
-                issues.add(new MessageIssue(MISSING_VALUE, "PV1", "The visit segment is missing"));
+            PV1 visit = message.getPV1();
+            if (visit.isEmpty()) {
+                issues.add(MessageIssue.error(MISSING_VALUE, "PV1", "The visit segment is missing"));
                 return null;
             }
             return new Admission(
                     recordNumber,
-                    readVisitNumber(message.getPV1(), source, issues),
-                    readPatientClass(message.getPV1(), issues));
+                    readName(patient),
+                    FieldValue.of(patient.getDateTimeOfBirth().getTime().getValue()),
+                    FieldValue.of(patient.getAdministrativeSex().getValue()),
+                    readVisitNumber(visit, source, issues),
+                    readPatientClass(visit, issues),
+                    FieldValue.of(visit.getAdmissionType().getValue()),
+                    FieldValue.of(visit.getAdmitDateTime().getTime().getValue()),
+                    source.timeZone());
         } catch (HL7Exception e) {
             // The exception is dropped on purpose: its text can quote the message.
-            issues.add(new MessageIssue(UNREADABLE, "MSH", "The message could not be read as HL7 v2"));
+            issues.add(MessageIssue.error(UNREADABLE, "MSH", "The message could not be read as HL7 v2"));
             return null;
         }
     }
@@ -176,7 +187,7 @@ public class AdmissionParser {
                 .filter(identifier -> value(identifier.getIDNumber().getValue()) != null)
                 .toList();
         if (recordNumbers.isEmpty()) {
-            issues.add(new MessageIssue(MISSING_VALUE, "PID-3",
+            issues.add(MessageIssue.error(MISSING_VALUE, "PID-3",
                     "There is no medical record number (an identifier of type MR)"));
             return null;
         }
@@ -186,27 +197,52 @@ public class AdmissionParser {
                 .distinct()
                 .toList();
         if (known.isEmpty()) {
-            issues.add(new MessageIssue(UNKNOWN_AUTHORITY, "PID-3",
+            issues.add(MessageIssue.error(UNKNOWN_AUTHORITY, "PID-3",
                     "The medical record number has no assigning authority that is configured for this source"));
             return null;
         }
         if (known.size() > 1) {
-            issues.add(new MessageIssue(AMBIGUOUS_PATIENT, "PID-3",
+            issues.add(MessageIssue.error(AMBIGUOUS_PATIENT, "PID-3",
                     "There are several different medical record numbers from configured authorities"));
             return null;
         }
         return known.getFirst();
     }
 
+    /** Uses the legal name, or else one without a type. Aliases and maiden names are not read yet. */
+    private static FieldValue<PersonName> readName(PID pid) {
+        XPN[] names = pid.getPatientName();
+        return Arrays.stream(names).filter(name -> LEGAL_NAME.equals(value(name.getNameTypeCode().getValue())))
+                .findFirst()
+                .or(() -> Arrays.stream(names).filter(name -> value(name.getNameTypeCode().getValue()) == null)
+                        .findFirst())
+                .map(AdmissionParser::toPersonName)
+                .orElseGet(FieldValue.Absent::new);
+    }
+
+    private static FieldValue<PersonName> toPersonName(XPN name) {
+        String family = name.getFamilyName().getSurname().getValue();
+        var parts = new PersonName(
+                value(family),
+                value(name.getGivenName().getValue()),
+                value(name.getSecondAndFurtherGivenNamesOrInitialsThereof().getValue()),
+                value(name.getSuffixEgJRorIII().getValue()),
+                value(name.getPrefixEgDR().getValue()));
+        if (!parts.equals(NO_NAME)) {
+            return new FieldValue.Present<>(parts);
+        }
+        return DELETED.equals(family) ? new FieldValue.Deleted<>() : new FieldValue.Absent<>();
+    }
+
     private static AssignedIdentifier readVisitNumber(
             PV1 visit, Hl7Properties.Source source, List<MessageIssue> issues) {
         CX visitNumber = visit.getVisitNumber();
         if (value(visitNumber.getIDNumber().getValue()) == null) {
-            issues.add(new MessageIssue(MISSING_VALUE, "PV1-19", "The visit number is missing"));
+            issues.add(MessageIssue.error(MISSING_VALUE, "PV1-19", "The visit number is missing"));
             return null;
         }
         if (systemOf(visitNumber, source.visitNumberSystems()) == null) {
-            issues.add(new MessageIssue(UNKNOWN_AUTHORITY, "PV1-19",
+            issues.add(MessageIssue.error(UNKNOWN_AUTHORITY, "PV1-19",
                     "The visit number has no assigning authority that is configured for this source"));
             return null;
         }
@@ -216,7 +252,7 @@ public class AdmissionParser {
     private static String readPatientClass(PV1 visit, List<MessageIssue> issues) {
         String patientClass = value(visit.getPatientClass().getValue());
         if (patientClass == null) {
-            issues.add(new MessageIssue(MISSING_VALUE, "PV1-2", "The patient class is missing"));
+            issues.add(MessageIssue.error(MISSING_VALUE, "PV1-2", "The patient class is missing"));
         }
         return patientClass;
     }

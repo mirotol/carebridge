@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.hl7;
 
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.Optional;
 
@@ -11,6 +12,7 @@ record Hl7Properties(Map<String, Source> sources) {
     /**
      * A system that may send messages.
      *
+     * @param timeZone           the zone of the hospital's clocks, for times sent without an offset
      * @param mrnSystems         the identifier system for each authority that assigns record numbers
      * @param visitNumberSystems the same for visit numbers. Kept apart because one authority usually
      *                           assigns both, and visit 12345 is not patient 12345.
@@ -18,6 +20,7 @@ record Hl7Properties(Map<String, Source> sources) {
     record Source(
             String sendingApplication,
             String sendingFacility,
+            ZoneId timeZone,
             Map<String, String> mrnSystems,
             Map<String, String> visitNumberSystems) {
     }

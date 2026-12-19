@@ -29,6 +29,8 @@ carebridge:
       hospital-a:
         sending-application: ADT1
         sending-facility: HOSP_A
+        # For times sent without an offset. Only the hospital can say what its clocks mean.
+        time-zone: America/New_York
         # Keys are the assigning authorities as written in the messages. The brackets keep them exact:
         # without them, Spring drops characters such as spaces and slashes.
         mrn-systems:

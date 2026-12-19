@@ -35,11 +35,12 @@ public class MessageStore {
     }
 
     /**
-     * Records what reading the message showed. The message becomes REJECTED if there are issues, and
-     * DUPLICATE if its source has already used the control ID.
+     * Records what reading the message showed. The message becomes REJECTED if any issue is
+     * an error, and DUPLICATE if its source has already used the control ID.
      */
     public InboundMessage recordReading(UUID id, String source, String controlId, List<MessageIssue> issues) {
-        MessageStatus status = issues.isEmpty() ? MessageStatus.RECEIVED : MessageStatus.REJECTED;
+        MessageStatus status = issues.stream().anyMatch(MessageIssue::isError)
+                ? MessageStatus.REJECTED : MessageStatus.RECEIVED;
         try {
             return jdbc.sql("""
                             update inbound_message
