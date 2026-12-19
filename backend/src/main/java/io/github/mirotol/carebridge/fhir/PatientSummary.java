@@ -3,7 +3,7 @@ package io.github.mirotol.carebridge.fhir;
 import java.util.List;
 
 /**
- * The parts of a Patient that a search result shows. Every field except {@code resourceId} may be
+ * The parts of a Patient that CareBridge shows. Every field except {@code resourceId} may be
  * missing, because base FHIR R4 does not require any of them.
  *
  * @param resourceId           the FHIR server's own ID, not a medical record number

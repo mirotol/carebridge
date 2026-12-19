@@ -1,22 +1,31 @@
 package io.github.mirotol.carebridge.fhir;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
+import org.hl7.fhir.instance.model.api.IBaseBundle;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.Resource;
 import org.springframework.stereotype.Service;
 
 import ca.uhn.fhir.rest.api.CacheControlDirective;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
 import ca.uhn.fhir.rest.gclient.ICriterion;
+import ca.uhn.fhir.rest.gclient.IQuery;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 
-/** Finds patients on the FHIR server. */
+/** Finds patients and their visits on the FHIR server. */
 @Service
 public class PatientDirectory {
 
-    /** Results beyond the first page are not fetched yet. The operator UI will need real paging. */
+    /** There are no further pages. A person who gets this many results is asked to refine the search. */
     static final int MAX_RESULTS = 50;
+
+    /** What FHIR R4 allows as a resource ID: https://hl7.org/fhir/R4/datatypes.html#id */
+    private static final Pattern RESOURCE_ID = Pattern.compile("[A-Za-z0-9\\-.]{1,64}");
 
     private final IGenericClient client;
 
@@ -25,35 +34,82 @@ public class PatientDirectory {
     }
 
     /** Matches the start of the family name, ignoring case and accents, as FHIR string search does. */
-    public List<PatientSummary> findByFamilyName(String familyName) {
-        return search(Patient.FAMILY.matches().value(familyName));
+    public PatientMatches findByFamilyName(String familyName) {
+        return findPatients(Patient.FAMILY.matches().value(familyName));
     }
 
-    /** Returns a list because FHIR does not guarantee that a business identifier is unique. */
-    public List<PatientSummary> findByIdentifier(PatientIdentifier identifier) {
-        return search(Patient.IDENTIFIER.exactly().systemAndCode(identifier.system(), identifier.value()));
+    /** Can find several patients, because FHIR does not guarantee that a business identifier is unique. */
+    public PatientMatches findByIdentifier(PatientIdentifier identifier) {
+        return findPatients(Patient.IDENTIFIER.exactly().systemAndCode(identifier.system(), identifier.value()));
     }
 
-    private List<PatientSummary> search(ICriterion<?> criterion) {
+    /**
+     * Returns nothing if the patient is unknown or deleted, or if no patient could have this ID.
+     *
+     * <p>Searches for the ID instead of reading the address of the patient. A read answers 404 for an
+     * unknown patient, but a wrong server address does too, and that must not look like a missing patient.
+     */
+    public Optional<PatientDetails> find(String resourceId) {
+        if (!RESOURCE_ID.matcher(resourceId).matches()) {
+            return Optional.empty();
+        }
+        return search(Patient.class, client.search()
+                .forResource(Patient.class)
+                .where(Patient.RES_ID.exactly().code(resourceId)))
+                .resources().stream().findFirst()
+                .map(this::withVisits);
+    }
+
+    private PatientDetails withVisits(Patient patient) {
+        Results<Encounter> visits = search(Encounter.class, client.search()
+                .forResource(Encounter.class)
+                .where(Encounter.PATIENT.hasId(patient.getIdElement().getIdPart()))
+                // By start time. HAPI puts visits without one last.
+                .sort().descending(Encounter.DATE));
+        return new PatientDetails(
+                PatientSummaryMapper.toSummary(patient),
+                visits.resources().stream().map(VisitMapper::toVisit).toList(),
+                visits.hasMore());
+    }
+
+    private PatientMatches findPatients(ICriterion<?> criterion) {
+        Results<Patient> patients = search(Patient.class, client.search().forResource(Patient.class).where(criterion));
+        return new PatientMatches(
+                patients.resources().stream().map(PatientSummaryMapper::toSummary).toList(), patients.hasMore());
+    }
+
+    private record Results<T>(List<T> resources, boolean hasMore) {
+    }
+
+    private static <T extends Resource> Results<T> search(Class<T> type, IQuery<IBaseBundle> query) {
+        Bundle bundle;
         try {
-            Bundle results = client.search()
-                    .forResource(Patient.class)
-                    .where(criterion)
-                    .count(MAX_RESULTS)
-                    // HAPI may otherwise repeat the result of the same search from up to a minute ago, and
-                    // not show a patient who has just been written.
-                    .cacheControl(new CacheControlDirective().setNoCache(true))
+            bundle = query
+                    // One more than is shown, to find out whether there are more.
+                    .count(MAX_RESULTS + 1)
+                    .cacheControl(fresh())
                     .returnBundle(Bundle.class)
                     .execute();
-            return results.getEntry().stream()
-                    .map(Bundle.BundleEntryComponent::getResource)
-                    // A search Bundle may also contain an OperationOutcome with warnings.
-                    .filter(Patient.class::isInstance)
-                    .map(Patient.class::cast)
-                    .map(PatientSummaryMapper::toSummary)
-                    .toList();
         } catch (BaseServerResponseException e) {
             throw FhirServerException.from(e);
         }
+        List<T> found = bundle.getEntry().stream()
+                .map(Bundle.BundleEntryComponent::getResource)
+                // A search Bundle may also contain an OperationOutcome with warnings.
+                .filter(type::isInstance)
+                .map(type::cast)
+                .toList();
+        // A server may return fewer than we asked for. Then only the link to the next page shows that
+        // there are more.
+        boolean hasMore = found.size() > MAX_RESULTS || bundle.getLink(IBaseBundle.LINK_NEXT) != null;
+        return new Results<>(found.stream().limit(MAX_RESULTS).toList(), hasMore);
+    }
+
+    /**
+     * HAPI may otherwise repeat the result of the same search from up to a minute ago, and not show a
+     * patient or a visit that has just been written.
+     */
+    private static CacheControlDirective fresh() {
+        return new CacheControlDirective().setNoCache(true);
     }
 }

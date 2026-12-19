@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
+import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.hl7.MessageText;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
@@ -89,6 +90,7 @@ class MessageController {
         return messages.findPatientKey(id)
                 .map(PatientIdentifier::parse)
                 .map(patients::findByIdentifier)
+                .map(PatientMatches::patients)
                 .orElse(List.of());
     }
 
