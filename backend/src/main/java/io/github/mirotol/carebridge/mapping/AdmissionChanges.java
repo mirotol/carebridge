@@ -7,7 +7,6 @@ import org.hl7.fhir.r4.model.DateType;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
 import org.hl7.fhir.r4.model.HumanName;
-import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
 
@@ -29,23 +28,14 @@ public record AdmissionChanges(
         FieldValue<Coding> admissionType,
         FieldValue<String> admittedAt) {
 
-    private static final String IDENTIFIER_TYPE = "http://terminology.hl7.org/CodeSystem/v2-0203";
-
-    /**
-     * Whether somebody found by medical record number has a birth date that this patient cannot have.
-     * Partial dates agree if one is the start of the other: 1970 does not contradict 1970-05-17.
-     */
+    /** Whether somebody found by medical record number has a birth date that this patient cannot have. */
     public boolean contradictsBirthDateOf(Patient existing) {
-        String known = existing.getBirthDateElement().getValueAsString();
-        return known != null
-                && birthDate instanceof FieldValue.Present<String>(var date)
-                && !known.startsWith(date)
-                && !date.startsWith(known);
+        return BirthDates.contradict(birthDate, existing);
     }
 
     public void applyTo(Patient patient) {
-        if (patient.getIdentifier().stream().noneMatch(existing -> isSame(existing, medicalRecordNumber))) {
-            patient.addIdentifier(identifier(medicalRecordNumber, "MR", "Medical record number"));
+        if (patient.getIdentifier().stream().noneMatch(known -> Identifiers.isSame(known, medicalRecordNumber))) {
+            patient.addIdentifier(Identifiers.toIdentifier(medicalRecordNumber, "MR", "Medical record number"));
         }
         if (!(name instanceof FieldValue.Absent)) {
             // Other names, such as a maiden name, are separate facts that PID-5 did not mention.
@@ -73,8 +63,8 @@ public record AdmissionChanges(
     }
 
     public void applyTo(Encounter encounter, Reference patient) {
-        if (encounter.getIdentifier().stream().noneMatch(existing -> isSame(existing, visitNumber))) {
-            encounter.addIdentifier(identifier(visitNumber, "VN", "Visit number"));
+        if (encounter.getIdentifier().stream().noneMatch(known -> Identifiers.isSame(known, visitNumber))) {
+            encounter.addIdentifier(Identifiers.toIdentifier(visitNumber, "VN", "Visit number"));
         }
         encounter.setSubject(patient);
         encounter.setClass_(patientClass.encounterClass().copy());
@@ -92,15 +82,5 @@ public record AdmissionChanges(
             case FieldValue.Deleted<String>() -> encounter.getPeriod().setStartElement(null);
             case FieldValue.Present<String>(var time) -> encounter.getPeriod().setStartElement(new DateTimeType(time));
         }
-    }
-
-    private static boolean isSame(Identifier existing, AssignedIdentifier wanted) {
-        return wanted.system().equals(existing.getSystem()) && wanted.value().equals(existing.getValue());
-    }
-
-    private static Identifier identifier(AssignedIdentifier assigned, String typeCode, String typeText) {
-        var identifier = new Identifier().setSystem(assigned.system()).setValue(assigned.value());
-        identifier.getType().setText(typeText).addCoding().setSystem(IDENTIFIER_TYPE).setCode(typeCode);
-        return identifier;
     }
 }

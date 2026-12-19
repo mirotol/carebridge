@@ -7,10 +7,12 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -27,10 +29,10 @@ import io.github.mirotol.carebridge.fhir.AdmissionWriter;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.InvalidResourceException;
 import io.github.mirotol.carebridge.hl7.Admission;
-import io.github.mirotol.carebridge.hl7.AdmissionParser;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
+import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
 import io.github.mirotol.carebridge.messaging.Claim;
 import io.github.mirotol.carebridge.messaging.ClaimLostException;
@@ -43,7 +45,8 @@ import io.github.mirotol.carebridge.messaging.MessageStore;
 class MessageProcessorTest {
 
     private static final UUID ID = UUID.randomUUID();
-    private static final byte[] PAYLOAD = {1};
+    private static final byte[] PAYLOAD =
+            "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final Claim FIRST = new Claim(ID, 1, 0, PAYLOAD);
     private static final Claim LAST = new Claim(ID, 5, 0, PAYLOAD);
     private static final RetryProperties RETRY = new RetryProperties(
@@ -52,7 +55,7 @@ class MessageProcessorTest {
     private static final MessageIssue WARNING = MessageIssue.warning(Code.UNKNOWN_CODE, "PV1-4", "unknown type");
 
     private final MessageStore messages = mock();
-    private final AdmissionParser parser = mock();
+    private final MessageParser parser = mock();
     private final AdmissionWriter writer = mock();
     private final MessageProcessor processor = new MessageProcessor(messages, parser, writer, RETRY);
 
@@ -164,6 +167,36 @@ class MessageProcessorTest {
         verify(messages).recordFailure(eq(FIRST), eq(false), eq("the reason"), issues.capture());
         assertThat(issues.getValue()).extracting(MessageIssue::code)
                 .containsExactly(Code.UNKNOWN_CODE, Code.NOT_WRITTEN);
+    }
+
+    @Test
+    void tellsTheOperatorWhatCouldNotBeWritten() {
+        isReadable();
+        failsWith(true);
+
+        processor.process(FIRST);
+        processor.process(LAST);
+
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordRetry(any(), any(), any(), issues.capture());
+        assertThat(issues.getValue().getLast().description()).isEqualTo(
+                "The admission could not be written to the FHIR server yet. CareBridge will try again");
+        verify(messages).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        assertThat(issues.getValue().getLast().description())
+                .isEqualTo("The admission could not be written to the FHIR server");
+    }
+
+    /** These messages never got far enough to be read, so only the header can tell what they are. */
+    @Test
+    void namesAMessageThatWasNeverRead() {
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, new byte[] {1}));
+
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages, times(2)).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        assertThat(issues.getAllValues()).extracting(all -> all.getFirst().description()).containsExactly(
+                "The admission could not be written to the FHIR server",
+                "The message could not be written to the FHIR server");
     }
 
     @Test

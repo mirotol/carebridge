@@ -1,10 +1,7 @@
 package io.github.mirotol.carebridge.mapping;
 
-import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS_TIME;
-import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.INVALID_VALUE;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.UNKNOWN_CODE;
 
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -15,7 +12,6 @@ import org.hl7.fhir.r4.model.HumanName;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.PersonName;
-import io.github.mirotol.carebridge.mapping.Hl7Time.InvalidTimeException;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
@@ -37,14 +33,15 @@ public final class AdmissionMapper {
         var changes = new AdmissionChanges(
                 admission.medicalRecordNumber(),
                 name(admission.name()),
-                birthDate(admission.birthDate(), issues),
+                BirthDates.toDate(admission.birthDate(), issues),
                 code(admission.administrativeSex(), GenderCodes::toGender, issues, "PID-8",
                         "The administrative sex is not in HL7 table 0001, so the gender was left as it was"),
                 admission.visitNumber(),
                 patientClass,
                 code(admission.admissionType(), AdmissionTypeCodes::toCoding, issues, "PV1-4",
                         "The admission type is not in HL7 table 0007, so it was left out"),
-                admittedAt(admission.admittedAt(), admission.timeZone(), issues));
+                DateTimes.toDateTime(
+                        admission.admittedAt(), admission.timeZone(), "PV1-44", "admission time", issues));
         return new MappedAdmission(issues.stream().anyMatch(MessageIssue::isError) ? null : changes, issues);
     }
 
@@ -80,38 +77,5 @@ public final class AdmissionMapper {
                 yield new FieldValue.Present<>(translated.get());
             }
         };
-    }
-
-    private static FieldValue<String> birthDate(FieldValue<String> field, List<MessageIssue> issues) {
-        if (!(field instanceof FieldValue.Present<String>(var text))) {
-            return field;
-        }
-        try {
-            return new FieldValue.Present<>(Hl7Time.toDate(text));
-        } catch (InvalidTimeException e) {
-            issues.add(MessageIssue.error(INVALID_VALUE, "PID-7", "The birth date is not a valid HL7 date"));
-            return new FieldValue.Absent<>();
-        }
-    }
-
-    private static FieldValue<String> admittedAt(FieldValue<String> field, ZoneId zone, List<MessageIssue> issues) {
-        if (!(field instanceof FieldValue.Present<String>(var text))) {
-            return field;
-        }
-        try {
-            var time = Hl7Time.toDateTime(text, zone);
-            switch (time.note()) {
-                case NONE -> { }
-                case HAPPENED_TWICE -> issues.add(MessageIssue.warning(AMBIGUOUS_TIME, "PV1-44",
-                        "The clocks went back, so this local time happened twice. The first was used"));
-                case HOUR_DROPPED -> issues.add(MessageIssue.warning(INVALID_VALUE, "PV1-44",
-                        "The admission time has an hour but no minutes, so only the day was kept"));
-            }
-            return new FieldValue.Present<>(time.value());
-        } catch (InvalidTimeException e) {
-            issues.add(MessageIssue.error(INVALID_VALUE, "PV1-44",
-                    "The admission time is not a valid HL7 time, or the clocks skipped it"));
-            return new FieldValue.Absent<>();
-        }
     }
 }

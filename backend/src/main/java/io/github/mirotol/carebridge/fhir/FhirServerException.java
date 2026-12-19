@@ -34,7 +34,7 @@ public class FhirServerException extends RuntimeException {
         return temporary;
     }
 
-    /** Only a clear refusal is permanent. Retrying in vain costs less than giving up on an admission. */
+    /** Only a clear refusal is permanent. Retrying in vain costs less than giving up on a message. */
     private static boolean isTemporary(int status) {
         return switch (status) {
             // The server was too slow, too busy, or somebody else kept changing the same resource.
