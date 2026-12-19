@@ -29,13 +29,13 @@ without a class, so CareBridge checks them against base FHIR R4 itself.
 
 ## Consequences
 
-- Writing the same admission again changes nothing, so M3 can retry after a timeout without first finding out what
-  happened.
+- Writing the same admission again changes nothing, so CareBridge can retry after a timeout without first finding
+  out what happened.
 - If somebody creates a patient with the same record number but another birth date between our search and our write,
   two patients end up sharing that number. The next message for it is rejected for review. This was chosen over the
   alternative, in which the visit would have gone to the wrong person.
 - Searches ask the server for fresh results. HAPI may otherwise repeat an earlier answer and miss a patient who was
   created moments ago.
-- The sender waits for the FHIR server. If it is slow or down, the message is kept as `FAILED` and the answer is `503`.
-  Nothing retries it before M3, and sending it again with the same control ID gives `409`.
+- The sender waits for the FHIR server. If it is slow or down, the message is kept and
+  [tried again later](0010-retry-from-the-database.md).
 - A late admission message can reopen a visit that has ended. M6 covers updates that arrive out of order.

@@ -1,0 +1,49 @@
+# 10. Retry from the database, with leases
+
+Accepted, December 2026
+
+## Context
+
+Once a message is stored, the sender may never send it again, so delivering it is our job. Three things can interrupt
+it: the FHIR server is down, CareBridge stops halfway, or the answer to a write is lost. In the last case nobody can
+tell whether the write arrived.
+
+## Decision
+
+**Use the message table as the queue.** A worker looks every second for messages that are due. A broker such as
+RabbitMQ would be one more system to run, and a message could end up in the broker but not in the database, or the
+other way round. PostgreSQL's `FOR UPDATE SKIP LOCKED` lets several workers share
+[a queue-like table](https://www.postgresql.org/docs/16/sql-select.html).
+
+**Claim a message for a limited time.** Each attempt holds a lease of five minutes. If it has not finished by then, the
+message is due again, so a crash needs no cleaning up. The row itself is locked only for a moment, not while the FHIR
+server is called.
+
+**Let only the latest attempt record a result.** A slow attempt cannot notice that its lease has ended. Every result
+therefore carries the attempt number, and an outdated one is ignored.
+
+**Repeat the whole attempt after a lost answer.** [Writing the same admission again changes
+nothing](0008-write-admissions-safely.md), so CareBridge does not need to find out what happened. Every attempt starts
+from the stored bytes.
+
+**Retry only what may pass.** These failures are temporary: no usable answer, HTTP 408, 409, 412, 429, and 5xx except
+501, which means that the server [lacks the function](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2).
+Other refusals and invalid resources are permanent. When in doubt a failure is temporary, because a pointless retry
+costs less than giving up on an admission.
+
+**Give up after about a day.** The wait doubles from 10 seconds to 15 minutes, varied by up to a fifth so that messages
+do not all return at once. After 100 attempts the message is `FAILED`, and a person has to look at it.
+
+**Answer `202` while we keep trying.** `503` would ask the sender to repeat the message, which is no longer its job.
+`FAILED` is answered with `500`.
+
+**Record every attempt**, with its outcome and reason. The history cannot be rebuilt later.
+
+## Consequences
+
+- The lease must be longer than the slowest attempt. If the timeouts for the FHIR server grow, so must the lease.
+- After a crash, a message can wait for up to five minutes.
+- One worker handles one message at a time. A large backlog clears slowly, and more workers could share it.
+- Wrong credentials (401, 403) count as permanent. When authentication is added (M7), an expired login would fail every
+  message, so this has to be reconsidered.
+- Nobody is told that a message has failed. Until the operator UI (M4) exists, somebody has to ask for its status.

@@ -16,7 +16,7 @@ retry, and making failures easy to diagnose.
 
 HL7 v2 admissions work from end to end: a message is stored, checked, mapped to FHIR and written to the FHIR server.
 The [mapping table](docs/mappings/adt-a01.md) shows how each field is translated. If the FHIR server is down, CareBridge
-keeps the message and tries again by itself.
+keeps the message and tries again by itself: [see it happen](docs/outage-walkthrough.md).
 
 | Works today | Planned |
 |---|---|
@@ -67,6 +67,9 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Change only what the message states](docs/adr/0006-change-only-what-the-message-states.md)
 - [Configure a time zone for each source](docs/adr/0007-time-zone-per-source.md)
 - [Write admissions in one guarded transaction](docs/adr/0008-write-admissions-safely.md)
+- [Answer a repeat with the first outcome](docs/adr/0009-answer-a-repeat-with-the-first-outcome.md)
+- [Retry from the database, with leases](docs/adr/0010-retry-from-the-database.md)
+- [Keep messages for one patient in order](docs/adr/0011-keep-messages-for-one-patient-in-order.md)
 
 ## Run it
 
@@ -155,7 +158,7 @@ backend/    Java application
 infra/      Docker Compose stack
 fixtures/   synthetic data
 scripts/    start, seed, regenerate fixtures
-docs/       roadmap and decision records
+docs/       roadmap, decision records, mapping table, walkthrough
 ```
 
 ## Security limits
