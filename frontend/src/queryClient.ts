@@ -11,6 +11,11 @@ export function createQueryClient() {
         // CareBridge runs on this computer, so it can be reached without a network connection.
         networkMode: 'always',
       },
+      mutations: {
+        // Sending something twice is for the operator to decide.
+        retry: false,
+        networkMode: 'always',
+      },
     },
   })
 }

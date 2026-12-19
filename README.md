@@ -3,7 +3,8 @@
 [![CI](https://github.com/mirotol/carebridge/actions/workflows/ci.yaml/badge.svg)](https://github.com/mirotol/carebridge/actions/workflows/ci.yaml)
 
 A healthcare integration hub that receives HL7 v2 messages from simulated hospital systems and turns them into
-FHIR R4 resources. An operator UI shows what happened to each message.
+FHIR R4 resources. An operator UI shows what happened to each message. A person can retry a failed one there and look
+up the patient.
 
 The focus is on what makes clinical integration hard: matching patients safely, never creating duplicates on a
 retry, and making failures easy to diagnose.
@@ -21,8 +22,8 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 | Works today | Planned |
 |---|---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results |
-| Reproducible synthetic dataset | Retry button and patient screens in the operator UI |
-| Patient search by name or identifier; a patient's visits | MLLP transport, authentication |
+| Reproducible synthetic dataset | MLLP transport, authentication |
+| Patient search by name or identifier; a patient's visits | |
 | HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
@@ -30,6 +31,7 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
 | Messages for one patient written in order; manual retry that cannot undo newer data | |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |
+| Operator UI: retry a failed message, find the patient of a message, search patients and see their visits | |
 | Tests against a real FHIR server and databases in containers | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -118,7 +120,8 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 }
 ```
 
-Search for a patient, by name or by identifier:
+To find a patient, choose **Patients** in the operator UI, or open a message and choose **Find patient**. The same over
+HTTP, by name or by identifier:
 
 ```bash
 curl 'http://127.0.0.1:8080/api/patients?family=koss'

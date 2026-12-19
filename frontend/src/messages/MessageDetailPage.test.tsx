@@ -1,22 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
-import type { InboundMessage, ProcessingAttempt } from '../api'
-import { aMessage, type Answer, nextPoll, openApp } from '../test/app'
+import type { InboundMessage } from '../api'
+import { aMessage, anAttempt, type Answer, cached, nextPoll, openApp } from '../test/app'
 
 const ID = aMessage().id
 const EARLIER = '9a1f4c7e-0d52-4f0b-8c55-6b1f2f3f4a5b'
-
-function anAttempt(changes: Partial<ProcessingAttempt> = {}): ProcessingAttempt {
-  return {
-    number: 1,
-    startedAt: '2026-12-19T08:30:00.2Z',
-    finishedAt: '2026-12-19T08:30:01Z',
-    outcome: 'SUCCEEDED',
-    reason: null,
-    ...changes,
-  }
-}
 
 function serve(message: InboundMessage, attempts = [anAttempt()], original: string | Response = ''): Answer {
   return (path) => {
@@ -166,20 +155,19 @@ describe('the original message', () => {
 
   test('is forgotten when it is hidden, and when the operator leaves the page', async () => {
     const { user, queryClient, router } = openApp(`/messages/${ID}`, serve(aMessage(), undefined, ORIGINAL))
-    const cached = () => JSON.stringify(queryClient.getQueryCache().getAll().map((query) => query.state.data))
 
     await user.click(await screen.findByRole('button', { name: 'Show original' }))
     await screen.findByRole('list', { name: 'Segments' })
-    expect(cached()).toContain('PID|1')
+    expect(cached(queryClient)).toContain('PID|1')
     await user.click(screen.getByRole('button', { name: 'Hide original' }))
     expect(screen.queryByRole('list', { name: 'Segments' })).not.toBeInTheDocument()
-    await waitFor(() => expect(cached()).not.toContain('PID|1'))
+    await waitFor(() => expect(cached(queryClient)).not.toContain('PID|1'))
 
     await user.click(screen.getByRole('button', { name: 'Show original' }))
     await screen.findByRole('list', { name: 'Segments' })
     await router.navigate(`/messages/${EARLIER}`)
     await screen.findByRole('button', { name: 'Show original' })
-    await waitFor(() => expect(cached()).not.toContain('PID|1'))
+    await waitFor(() => expect(cached(queryClient)).not.toContain('PID|1'))
   })
 
   test('can be asked for again after an error', async () => {

@@ -34,7 +34,9 @@ class OperatorUiRoutesTest {
             "/messages?show=needs-attention",
             "/messages/3f0c1a52-7c1e-4b7a-9f0e-2d6b8a1c4e5f",
             // The UI says that there is no such message, which is better than an error as JSON.
-            "/messages/not-an-id"})
+            "/messages/not-an-id",
+            "/patients",
+            "/patients/73ce888a-1c46-3680-1655-5a982efc222d"})
     void opensTheOperatorUi(String path) throws Exception {
         http.perform(get(path).accept(MediaType.TEXT_HTML))
                 .andExpect(status().isOk())

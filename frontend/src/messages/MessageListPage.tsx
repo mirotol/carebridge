@@ -84,7 +84,7 @@ function MessageList({ filter }: { filter: Filter }) {
 
 function MessageTable({ messages }: { messages: InboundMessage[] }) {
   return (
-    <table className="messages">
+    <table className="records messages">
       <thead>
         <tr>
           <th scope="col">Status</th>

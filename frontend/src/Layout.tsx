@@ -25,12 +25,13 @@ export function Layout() {
         <span className="brand">CareBridge</span>
         <nav aria-label="Main">
           <NavLink to="/messages">Messages</NavLink>
+          <NavLink to="/patients">Patients</NavLink>
         </nav>
       </header>
       <main ref={main} tabIndex={-1}>
         <Outlet />
       </main>
-      <footer className="site-footer">Times are shown in your time zone, {timeZone}.</footer>
+      <footer className="site-footer">Message times are shown in your time zone, {timeZone}.</footer>
       <ScrollRestoration />
     </>
   )
