@@ -111,3 +111,7 @@ docs/       roadmap and decision records
 
 The local FHIR server has no authentication, so it listens on the loopback interface only. The default database
 password is for local use; set `FHIR_DB_PASSWORD` to change it. Do not expose this stack to a network.
+
+## License
+
+[MIT](LICENSE)
