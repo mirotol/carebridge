@@ -13,6 +13,14 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  web:
+    resources:
+      cache:
+        # A browser must ask for the UI again, or it could show an old one after an upgrade. Gradle gives
+        # every file in the jar the same date, so the date cannot tell whether a file has changed.
+        use-last-modified: false
+        cachecontrol:
+          no-cache: true
 
 server:
   # Loopback only until the API has authentication.

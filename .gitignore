@@ -10,6 +10,8 @@
 .gradle/
 build/
 out/
+node_modules/
+dist/
 /.cache/
 
 # Editors and operating systems

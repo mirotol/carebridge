@@ -1,0 +1,477 @@
+:root {
+  --ink: #1b2733;
+  --muted: #52606d;
+  --line: #d5dbe1;
+  --page: #f6f8fa;
+  --surface: #fff;
+  --brand: #16324a;
+  --link: #0b5cad;
+  --good: #176b3a;
+  --good-soft: #e6f4ea;
+  --bad: #a61b1b;
+  --bad-soft: #fdeaea;
+  --warning: #7a4a00;
+  --warning-soft: #fff2d6;
+  --busy: #1f4e79;
+  --busy-soft: #e6eff8;
+  --neutral: #46525e;
+  --neutral-soft: #eceff2;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  color: var(--ink);
+  background: var(--page);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--link);
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+
+/* Receives focus after a page change, which is not worth an outline around everything. */
+main:focus {
+  outline: none;
+}
+
+h1 {
+  margin: 0 0 0.75rem;
+  font-size: 1.6rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+p {
+  margin: 0 0 0.75rem;
+  max-width: 70ch;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+button,
+select {
+  min-height: 2.5rem;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #7b8794;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  background: var(--busy-soft);
+}
+
+button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* Page frame */
+
+.synthetic-note {
+  max-width: none;
+  margin: 0;
+  padding: 0.35rem 1.25rem;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.875rem;
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0 1.25rem;
+  background: var(--brand);
+  color: #fff;
+}
+
+.brand {
+  font-weight: 650;
+}
+
+.site-header a {
+  display: inline-block;
+  padding: 0.85rem 0.25rem;
+  color: #fff;
+  text-decoration: none;
+}
+
+.site-header a:hover,
+.site-header a.active {
+  box-shadow: inset 0 -3px #fff;
+}
+
+.site-header a:focus-visible {
+  outline-color: #fff;
+  outline-offset: -3px;
+}
+
+main {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem;
+}
+
+.site-footer {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 0 1.25rem 1.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* States */
+
+.lead,
+.loading,
+.empty,
+.unknown,
+.more,
+.when {
+  color: var(--muted);
+}
+
+.empty {
+  max-width: none;
+  padding: 2rem 1rem;
+  border: 1px dashed #9aa5b1;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.notice {
+  max-width: none;
+  padding: 0.6rem 0.9rem;
+  border-left: 4px solid;
+  border-radius: 4px;
+}
+
+.notice-warning {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.notice-error {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+/* Status */
+
+.badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.6rem 0.1rem 0.45rem;
+  border-radius: 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge svg {
+  width: 0.9rem;
+  height: 0.9rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.badge-good {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badge-bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.badge-busy {
+  background: var(--busy-soft);
+  color: var(--busy);
+}
+
+.badge-neutral {
+  background: var(--neutral-soft);
+  color: var(--neutral);
+}
+
+.badge-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+/* Message list */
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.filters nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.filters nav a {
+  padding: 0.45rem 0.9rem;
+  border: 1px solid #7b8794;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.filters nav a:hover {
+  background: var(--busy-soft);
+}
+
+.filters nav a[aria-current] {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+}
+
+.filters label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.messages {
+  width: 100%;
+  margin-bottom: 1rem;
+  border-collapse: collapse;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.messages th,
+.messages td {
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.messages th {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.messages .received {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.messages td a {
+  font-family: var(--mono);
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+}
+
+.messages .problem {
+  width: 45%;
+}
+
+/* Message detail */
+
+main > section,
+.facts {
+  margin: 0 0 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+main > section > :last-child {
+  margin-bottom: 0;
+}
+
+.status .badges {
+  margin-bottom: 0.6rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1.5rem;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd,
+.problems dd {
+  margin: 0;
+}
+
+.problems {
+  margin: 0;
+}
+
+.problems > div {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.problems dd {
+  grid-column: 2;
+}
+
+.severity-error {
+  color: var(--bad);
+}
+
+.severity-warning {
+  color: var(--warning);
+}
+
+.segments {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  background: var(--neutral-soft);
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  list-style: none;
+}
+
+/* A long segment wraps. The indentation shows where the next one starts. */
+.segments li {
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.attempts {
+  margin: 0;
+  padding-left: 2rem;
+}
+
+.attempts li {
+  padding: 0.4rem 0;
+}
+
+.attempts li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.attempts p {
+  margin: 0;
+}
+
+.when {
+  margin-left: 0.75rem;
+  font-size: 0.875rem;
+}
+
+/* Narrow screens: one block per message instead of a table that has to be scrolled sideways. */
+@media (max-width: 48rem) {
+  main,
+  .site-header,
+  .site-footer,
+  .synthetic-note {
+    padding-inline: 1rem;
+  }
+
+  .messages,
+  .messages tbody,
+  .messages tr,
+  .messages td {
+    display: block;
+    width: auto;
+  }
+
+  .messages thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .messages tr {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .messages td,
+  .messages .problem {
+    width: auto;
+    padding: 0.1rem 0;
+    border: 0;
+  }
+
+  .messages td:empty {
+    display: none;
+  }
+
+  .problems > div {
+    grid-template-columns: 1fr;
+  }
+
+  .problems dd {
+    grid-column: 1;
+  }
+
+  .facts {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .facts dd {
+    margin-bottom: 0.5rem;
+  }
+}
