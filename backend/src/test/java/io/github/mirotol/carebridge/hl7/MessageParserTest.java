@@ -29,7 +29,7 @@ class MessageParserTest {
     private final MessageParser parser = new MessageParser(new Hl7Properties(Map.of(
             "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK,
                     Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
-                    Map.of("HOSP_A", "https://a.example/visit")))));
+                    Map.of("HOSP_A", "https://a.example/visit"), null, null, null))));
 
     @Test
     void readsAnAdmission() {
@@ -77,6 +77,8 @@ class MessageParserTest {
                 Arguments.of("no structure in MSH-9", MESSAGE.replace("^ADT_A01", "")),
                 Arguments.of("an extra local segment", MESSAGE + "ZPI|1|local\r"),
                 Arguments.of("a bad date in a field we do not read", MESSAGE.replace("EVN||20261219083000", "EVN||soon")),
+                Arguments.of("a weight without a type", MESSAGE + "OBX|1||WT||70||||||F\r"),
+                Arguments.of("a weight of a type that does not exist", MESSAGE + "OBX|1|XX|WT||70||||||F\r"),
                 Arguments.of("other kinds of identifier",
                         MESSAGE.replace("12345^^^HOSP_A^MR", "999-00-0000^^^USSSA^SS~12345^^^HOSP_A^MR")),
                 Arguments.of("a record number from an authority we do not know",

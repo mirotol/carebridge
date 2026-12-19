@@ -25,8 +25,16 @@ final class Fields {
      * @param systems the identifier system for each authority that is configured for the source
      */
     static Optional<AssignedIdentifier> assigned(CX identifier, Map<String, String> systems) {
-        return Optional.ofNullable(value(identifier.getAssigningAuthority().getNamespaceID().getValue()))
+        return assigned(
+                value(identifier.getAssigningAuthority().getNamespaceID().getValue()),
+                value(identifier.getIDNumber().getValue()),
+                systems);
+    }
+
+    /** @param authority may be null */
+    static Optional<AssignedIdentifier> assigned(String authority, String value, Map<String, String> systems) {
+        return Optional.ofNullable(authority)
                 .map(systems::get)
-                .map(system -> new AssignedIdentifier(system, value(identifier.getIDNumber().getValue())));
+                .map(system -> new AssignedIdentifier(system, value));
     }
 }

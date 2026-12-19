@@ -25,6 +25,13 @@ testing {
             dependencies {
                 implementation("com.tngtech.archunit:archunit:$archUnitVersion")
             }
+            targets.all {
+                testTask.configure {
+                    // Some tests read the example messages, so a change to one has to run them again.
+                    inputs.dir(layout.projectDirectory.dir("../fixtures/hl7"))
+                        .withPathSensitivity(PathSensitivity.RELATIVE)
+                }
+            }
         }
         // Needs Docker. Kept apart so that `./gradlew test` stays fast and runs anywhere.
         register<JvmTestSuite>("integrationTest") {

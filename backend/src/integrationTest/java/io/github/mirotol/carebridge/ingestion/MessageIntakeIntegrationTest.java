@@ -144,6 +144,18 @@ class MessageIntakeIntegrationTest {
         assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
     }
 
+    /** They can be read and mapped already, but nothing writes them yet. */
+    @Test
+    void doesNotAcceptLabResultsYet() {
+        InboundMessage rejected = send(fixture("oru-r01-electrolytes.hl7"), HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(rejected.source()).isEqualTo("hospital-a-lab");
+        assertThat(rejected.issues()).singleElement().satisfies(issue -> {
+            assertThat(issue.code()).isEqualTo(MessageIssue.Code.UNSUPPORTED);
+            assertThat(issue.location()).isEqualTo("MSH-9");
+        });
+    }
+
     @Test
     void keepsBytesThatCannotBeDecoded() {
         byte[] garbage = {(byte) 0xff, 0, (byte) 0xfe, '\n'};
@@ -238,9 +250,12 @@ class MessageIntakeIntegrationTest {
 
     /** The example admission, with its own control ID so that tests do not affect each other. */
     private static byte[] admission(String controlId) {
+        return changed(fixture("adt-a01-admission.hl7"), "MSG00001", controlId);
+    }
+
+    private static byte[] fixture(String name) {
         try {
-            return Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/adt-a01-admission.hl7"))
-                    .replace("MSG00001", controlId).getBytes(StandardCharsets.US_ASCII);
+            return Files.readAllBytes(ComposeFile.REPO_ROOT.resolve("fixtures/hl7").resolve(name));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
