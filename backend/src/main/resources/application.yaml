@@ -36,7 +36,8 @@ carebridge:
     poll-interval: 1s
     # Must be longer than the slowest attempt. An admission takes three requests. A message with 1000 lab results
     # takes nine: the patient, the visit, the reports, five searches for 200 results each, and the transaction.
-    # Five tries of nine requests, each limited to 12 s by the timeouts above, take 9 minutes.
+    # It is one more if the report has up to 200 older results that the message leaves out. Five tries of ten
+    # requests, each limited to 12 s by the timeouts above, take 10 minutes.
     lease: 15m
     # The wait doubles after each failure. With these values CareBridge gives up after about 24 hours.
     first-wait: 10s

@@ -10,14 +10,20 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.DiagnosticReport;
+import org.hl7.fhir.r4.model.DiagnosticReport.DiagnosticReportStatus;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Observation;
+import org.hl7.fhir.r4.model.Observation.ObservationStatus;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
 import org.hl7.fhir.r4.model.Resource;
@@ -27,12 +33,18 @@ import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.mapping.LabResultsChanges;
 import io.github.mirotol.carebridge.mapping.ObservationChanges;
 import io.github.mirotol.carebridge.mapping.ReportChanges;
+import io.github.mirotol.carebridge.mapping.ReportRules;
+import io.github.mirotol.carebridge.mapping.ResultRules;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
  * Writes lab results to the FHIR server: reads what is there, applies the changes, and sends all reports and
  * observations of the message in one transaction, so that nobody sees a report without some of its results.
  * The patient and the visit are only looked up, never created or changed.
+ *
+ * <p>{@link ResultRules} and {@link ReportRules} decide what may happen to a result that exists. They run on
+ * what was just read, and again after every conflict, so a result that somebody else has released in the
+ * meantime is protected too.
  *
  * <p>Writing the same results again changes nothing, for the same reasons as in {@link AdmissionWriter}.
  */
@@ -76,28 +88,31 @@ public class LabResultsWriter {
             return List.of(PatientChecks.VISIT_OF_OTHER_PATIENT);
         }
 
-        var known = new KnownResults(
-                byIdentifier(DiagnosticReport::getIdentifier, resources.findAll(
-                        DiagnosticReport.class, DiagnosticReport.IDENTIFIER, changes.reports().stream()
-                                .map(ReportChanges::identifier).toList())),
-                byIdentifier(Observation::getIdentifier, resources.findAll(
-                        Observation.class, Observation.IDENTIFIER, changes.reports().stream()
-                                .flatMap(report -> report.observations().stream())
-                                .map(ObservationChanges::identifier).toList())));
-        List<MessageIssue> doubts = doubts(changes, patient, known);
-        if (!doubts.isEmpty()) {
-            return doubts;
+        KnownResults known = findResults(changes);
+        List<PlannedReport> plan = plan(changes, patient, known);
+        List<MessageIssue> issues = plan.stream().flatMap(PlannedReport::issues).toList();
+        if (issues.stream().anyMatch(MessageIssue::isError)) {
+            // The warnings say what was done, and nothing is.
+            return issues.stream().filter(MessageIssue::isError).toList();
         }
 
         Reference encounter = visits.size() == 1 ? referenceTo(visits.getFirst()) : null;
-        resources.send(transaction(changes, referenceTo(patient), encounter, known));
-        return visitWarnings(changes, visits);
+        resources.send(transaction(plan, referenceTo(patient), encounter));
+        return Stream.concat(issues.stream(), visitWarnings(changes, visits).stream()).toList();
     }
 
-    /** What the server already has, by the identifiers in the message. One resource each is normal. */
+    /**
+     * What the server already has.
+     *
+     * @param reports      by the identifiers in the message. One for each is normal
+     * @param observations in the same way
+     * @param others       by ID, the status of every result that one of the reports has, but that the message does
+     *                     not mention. The status of a report depends on them too
+     */
     private record KnownResults(
             Map<AssignedIdentifier, List<DiagnosticReport>> reports,
-            Map<AssignedIdentifier, List<Observation>> observations) {
+            Map<AssignedIdentifier, List<Observation>> observations,
+            Map<String, ObservationStatus> others) {
 
         List<DiagnosticReport> of(ReportChanges change) {
             return reports.getOrDefault(change.identifier(), List.of());
@@ -106,6 +121,27 @@ public class LabResultsWriter {
         List<Observation> of(ObservationChanges change) {
             return observations.getOrDefault(change.identifier(), List.of());
         }
+    }
+
+    private KnownResults findResults(LabResultsChanges changes) {
+        List<DiagnosticReport> reports = resources.findAll(DiagnosticReport.class, DiagnosticReport.IDENTIFIER,
+                changes.reports().stream().map(ReportChanges::identifier).toList());
+        List<Observation> observations = resources.findAll(Observation.class, Observation.IDENTIFIER,
+                changes.reports().stream().flatMap(report -> report.observations().stream())
+                        .map(ObservationChanges::identifier).toList());
+        Set<String> others = reports.stream().flatMap(LabResultsWriter::resultIds).collect(Collectors.toSet());
+        observations.forEach(observation -> others.remove(idOf(observation)));
+        var statuses = new HashMap<String, ObservationStatus>();
+        resources.findAllById(Observation.class, others)
+                .forEach(observation -> statuses.put(idOf(observation), observation.getStatus()));
+        return new KnownResults(byIdentifier(DiagnosticReport::getIdentifier, reports),
+                byIdentifier(Observation::getIdentifier, observations), statuses);
+    }
+
+    private static Stream<String> resultIds(DiagnosticReport report) {
+        return report.getResult().stream()
+                .map(result -> result.getReferenceElement().getIdPart())
+                .filter(Objects::nonNull);
     }
 
     private static <T> Map<AssignedIdentifier, List<T>> byIdentifier(
@@ -120,55 +156,118 @@ public class LabResultsWriter {
         return result;
     }
 
-    /** Every report and result that must not be written. A single one stops the whole message. */
-    private static List<MessageIssue> doubts(LabResultsChanges changes, Patient patient, KnownResults known) {
-        var doubts = new ArrayList<MessageIssue>();
-        for (ReportChanges report : changes.reports()) {
-            doubts.addAll(doubts(report, known.of(report), patient));
-            for (ObservationChanges observation : report.observations()) {
-                doubts.addAll(doubts(observation, known.of(observation), patient));
-            }
+    /**
+     * What will happen to one result.
+     *
+     * @param existing null if it is not on the server
+     * @param status   null if it stays as it is, or is not created
+     * @param issue    null if there is none
+     */
+    private record PlannedResult(
+            ObservationChanges change, Observation existing, ObservationStatus status, MessageIssue issue) {
+
+        /** Null if there will be no such result. */
+        ObservationStatus statusAfter() {
+            return status != null || existing == null ? status : existing.getStatus();
         }
-        return doubts;
+
+        /** Whether the report has something new to say because of this result. */
+        boolean isNews() {
+            return status != null && (existing == null || change.changes(existing, status));
+        }
     }
 
-    /** The place for rules about what may replace the status of a report that exists. There are none yet. */
-    private static List<MessageIssue> doubts(ReportChanges change, List<DiagnosticReport> existing, Patient patient) {
-        if (existing.size() > 1) {
-            return List.of(MessageIssue.error(AMBIGUOUS_RESULT, change.location(),
-                    "More than one report has this order number"));
+    /**
+     * What will happen to one report and its results.
+     *
+     * @param existing null if it is not on the server
+     * @param status   null if it is not written
+     * @param problems about the report only
+     */
+    private record PlannedReport(ReportChanges change, DiagnosticReport existing, DiagnosticReportStatus status,
+            List<PlannedResult> results, List<MessageIssue> problems) {
+
+        Stream<MessageIssue> issues() {
+            return Stream.concat(
+                    problems.stream(), results.stream().map(PlannedResult::issue).filter(Objects::nonNull));
         }
-        if (!existing.isEmpty() && !PatientChecks.isAbout(patient, existing.getFirst().getSubject())) {
-            return List.of(MessageIssue.error(AMBIGUOUS_RESULT, change.location(),
-                    "The report with this order number belongs to another patient"));
-        }
-        return List.of();
     }
 
-    /** The place for rules about what may replace a result that exists, such as a final one. There are none yet. */
-    private static List<MessageIssue> doubts(ObservationChanges change, List<Observation> existing, Patient patient) {
-        if (existing.size() > 1) {
-            return List.of(MessageIssue.error(AMBIGUOUS_RESULT, change.location(),
-                    "This result is on the FHIR server more than once"));
-        }
-        if (!existing.isEmpty() && !PatientChecks.isAbout(patient, existing.getFirst().getSubject())) {
-            return List.of(MessageIssue.error(AMBIGUOUS_RESULT, change.location(),
-                    "The result with this order number, test and sub-ID belongs to another patient"));
-        }
-        return List.of();
+    /** Looks at everything, also after the first problem, so that the sender learns about all of them at once. */
+    private static List<PlannedReport> plan(LabResultsChanges changes, Patient patient, KnownResults known) {
+        return changes.reports().stream().map(report -> plan(report, patient, known)).toList();
     }
 
-    private Bundle transaction(
-            LabResultsChanges changes, Reference patient, Reference encounter, KnownResults known) {
+    private static PlannedReport plan(ReportChanges change, Patient patient, KnownResults known) {
+        List<PlannedResult> results = change.observations().stream()
+                .map(observation -> plan(observation, known.of(observation), patient))
+                .toList();
+        List<DiagnosticReport> found = known.of(change);
+        if (found.size() > 1) {
+            return refused(change, results, "More than one report has this order number");
+        }
+        DiagnosticReport existing = found.isEmpty() ? null : found.getFirst();
+        if (existing != null && !PatientChecks.isAbout(patient, existing.getSubject())) {
+            return refused(change, results, "The report with this order number belongs to another patient");
+        }
+        if (existing == null && !results.isEmpty()
+                && results.stream().allMatch(result -> result.statusAfter() == null)) {
+            // The message only withdraws results that are not there. An empty report would be no help.
+            return new PlannedReport(change, null, null, results, List.of());
+        }
+        var statuses = new ArrayList<ObservationStatus>();
+        results.stream().map(PlannedResult::statusAfter).filter(Objects::nonNull).forEach(statuses::add);
+        if (existing != null) {
+            Set<String> mentioned = results.stream().map(PlannedResult::existing).filter(Objects::nonNull)
+                    .map(LabResultsWriter::idOf).collect(Collectors.toSet());
+            // Null for one that the server does not have, so that the report is not withdrawn by mistake.
+            resultIds(existing).filter(id -> !mentioned.contains(id)).map(known.others()::get).forEach(statuses::add);
+        }
+        ReportRules.Decision decision = ReportRules.decide(
+                change, existing, statuses, results.stream().anyMatch(PlannedResult::isNews));
+        return new PlannedReport(change, existing, decision.status(), results, decision.issues());
+    }
+
+    private static PlannedReport refused(ReportChanges change, List<PlannedResult> results, String description) {
+        return new PlannedReport(change, null, null, results,
+                List.of(MessageIssue.error(AMBIGUOUS_RESULT, change.location(), description)));
+    }
+
+    private static PlannedResult plan(ObservationChanges change, List<Observation> found, Patient patient) {
+        if (found.size() > 1) {
+            return refused(change, "This result is on the FHIR server more than once");
+        }
+        Observation existing = found.isEmpty() ? null : found.getFirst();
+        if (existing != null && !PatientChecks.isAbout(patient, existing.getSubject())) {
+            return refused(change, "The result with this order number, test and sub-ID belongs to another patient");
+        }
+        ResultRules.Decision decision = ResultRules.decide(change, existing);
+        return new PlannedResult(change, existing, decision.status(), decision.issue());
+    }
+
+    private static PlannedResult refused(ObservationChanges change, String description) {
+        return new PlannedResult(
+                change, null, null, MessageIssue.error(AMBIGUOUS_RESULT, change.location(), description));
+    }
+
+    private Bundle transaction(List<PlannedReport> plan, Reference patient, Reference encounter) {
         var transaction = new Bundle().setType(Bundle.BundleType.TRANSACTION);
-        for (ReportChanges change : changes.reports()) {
-            var results = new ArrayList<Reference>();
-            for (ObservationChanges observation : change.observations()) {
-                results.add(add(transaction, known.of(observation), new Observation(), observation.identifier(),
-                        patient, resource -> observation.applyTo(resource, patient, encounter)));
+        for (PlannedReport report : plan) {
+            if (report.status() == null) {
+                continue;
             }
-            add(transaction, known.of(change), new DiagnosticReport(), change.identifier(),
-                    patient, resource -> change.applyTo(resource, patient, encounter, results));
+            var results = new ArrayList<Reference>();
+            for (PlannedResult result : report.results()) {
+                if (result.status() != null) {
+                    results.add(add(transaction, result.existing(), new Observation(), result.change().identifier(),
+                            patient, resource ->
+                                    result.change().applyTo(resource, result.status(), patient, encounter)));
+                } else if (result.existing() != null) {
+                    results.add(referenceTo(result.existing()));
+                }
+            }
+            add(transaction, report.existing(), new DiagnosticReport(), report.change().identifier(), patient,
+                    resource -> report.change().applyTo(resource, report.status(), patient, encounter, results));
         }
         return transaction;
     }
@@ -176,21 +275,20 @@ public class LabResultsWriter {
     /**
      * Adds the resource to the transaction, if there is anything to write.
      *
-     * @param existing what the server has, at most one
-     * @param empty    what to fill if it has none
+     * @param existing what the server has, or null
+     * @param empty    what to fill if it has nothing
      * @return a reference to the resource, for others in the same transaction
      */
-    private <T extends Resource> Reference add(Bundle transaction, List<T> existing, T empty,
+    private <T extends Resource> Reference add(Bundle transaction, T existing, T empty,
             AssignedIdentifier identifier, Reference patient, Consumer<T> change) {
-        if (existing.isEmpty()) {
+        if (existing == null) {
             change.accept(empty);
             return resources.addCreate(transaction, empty, sameResult(identifier, patient));
         }
-        T resource = existing.getFirst();
-        Resource before = resource.copy();
-        change.accept(resource);
-        resources.addUpdateIfChanged(transaction, before, resource);
-        return referenceTo(resource);
+        Resource before = existing.copy();
+        change.accept(existing);
+        resources.addUpdateIfChanged(transaction, before, existing);
+        return referenceTo(existing);
     }
 
     /**
@@ -215,6 +313,10 @@ public class LabResultsWriter {
     }
 
     private static Reference referenceTo(Resource resource) {
-        return new Reference(resource.fhirType() + "/" + resource.getIdElement().getIdPart());
+        return new Reference(resource.fhirType() + "/" + idOf(resource));
+    }
+
+    private static String idOf(Resource resource) {
+        return resource.getIdElement().getIdPart();
     }
 }

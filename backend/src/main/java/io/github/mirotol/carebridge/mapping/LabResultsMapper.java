@@ -158,6 +158,10 @@ public final class LabResultsMapper {
                         "Neither the result nor its order says when the observation was made"));
             }
         }
+        if (status == ObservationStatus.CANCELLED && changes.hasOutcome()) {
+            issues.add(MessageIssue.warning(INVALID_VALUE, location + "-5", "The status says that there will be no "
+                    + "result, so the value and the abnormal flags were left out"));
+        }
         return changes;
     }
 

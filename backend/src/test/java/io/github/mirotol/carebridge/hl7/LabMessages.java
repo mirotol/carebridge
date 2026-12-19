@@ -9,20 +9,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ClassPathResource;
 
-import ca.uhn.hl7v2.HL7Exception;
-import ca.uhn.hl7v2.parser.PipeParser;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
-/**
- * Reads lab results for tests. {@link MessageParser} does not accept them yet, so this does what the
- * parser will do: the same library settings, and then the reader.
- */
+/** Reads lab results for tests, with the real parser. */
 public final class LabMessages {
 
     /** The laboratory in application.yaml, so that the tests also check the real settings. */
@@ -50,12 +46,10 @@ public final class LabMessages {
     }
 
     static LabResults read(String message, Hl7Properties.Source source, List<MessageIssue> issues) {
-        try {
-            var parsed = new PipeParser(MessageParser.newLibraryContext()).parse(message);
-            return LabResultsReader.read(parsed, source, issues);
-        } catch (HL7Exception e) {
-            throw new IllegalArgumentException(e);
-        }
+        var parser = new MessageParser(new Hl7Properties(Map.of("laboratory", source)));
+        ParsedMessage parsed = parser.parse(message.getBytes(StandardCharsets.UTF_8));
+        issues.addAll(parsed.issues());
+        return (LabResults) parsed.content();
     }
 
     /** Reads a message that has only the given segments of an order, and the patient with record number 12345. */

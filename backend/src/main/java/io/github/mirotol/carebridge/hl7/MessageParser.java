@@ -51,7 +51,7 @@ public class MessageParser {
      * <p>For the same reasons it must not refuse a message over the type of an observation value (OBX-2).
      * A value of a missing or unknown type is read as text, and {@link ObservationReader} reports it.
      */
-    static HapiContext newLibraryContext() {
+    private static HapiContext newLibraryContext() {
         var context = new DefaultHapiContext(ValidationContextFactory.noValidation());
         context.getParserConfiguration().setDefaultObx2Type(ObservationReader.MISSING_TYPE);
         context.getParserConfiguration().setInvalidObx2Type("ST");
@@ -99,7 +99,7 @@ public class MessageParser {
     private static MessageType readType(MessageHeader header, List<MessageIssue> issues) {
         MessageType type = MessageType.of(header).orElse(null);
         if (type == null) {
-            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "Only ADT^A01 messages are supported"));
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "Only ADT^A01 and ORU^R01 messages are supported"));
         }
         return type;
     }
@@ -140,6 +140,7 @@ public class MessageParser {
             Message message = new PipeParser(hapi).parse(text);
             return switch (type) {
                 case ADMISSION -> AdmissionReader.read(message, source, issues);
+                case LAB_RESULTS -> LabResultsReader.read(message, source, issues);
             };
         } catch (HL7Exception e) {
             // The exception is dropped on purpose: its text can quote the message.

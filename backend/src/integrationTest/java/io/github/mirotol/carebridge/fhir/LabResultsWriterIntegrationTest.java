@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
@@ -180,7 +181,8 @@ class LabResultsWriterIntegrationTest {
         existingVisit("partial", existingPatient("partial"));
         writer.write(results("partial", order("partial", result(1, "139"), result(2, "5.10"))));
 
-        assertThat(writer.write(results("partial", order("partial", result(2, "5.2"), result(3, "103"))))).isEmpty();
+        assertThat(writer.write(results("partial", order("partial", result(2, "5.2", "C"), result(3, "103")))))
+                .isEmpty();
 
         assertThat(onlyReport("partial").getResult()).extracting(Reference::getReference).containsExactly(
                 referenceTo(onlyResult("partial", 1)), referenceTo(onlyResult("partial", 2)),
@@ -198,7 +200,7 @@ class LabResultsWriterIntegrationTest {
         assertThat(valueOf(onlyResult("digits", 1))).isEqualTo("5.10");
 
         // The same number, but measured more precisely.
-        writer.write(results("digits", order("digits", result(2, "5.10"))));
+        writer.write(results("digits", order("digits", result(2, "5.10", "C"))));
         assertThat(valueOf(onlyResult("digits", 2))).isEqualTo("5.10");
     }
 
@@ -211,7 +213,7 @@ class LabResultsWriterIntegrationTest {
             Observation result = onlyResult("changed", 1);
             result.addNote().setText("seen by the doctor");
             client.update().resource(result).execute();
-        }).write(results("changed", order("changed", result(1, "140"))));
+        }).write(results("changed", order("changed", result(1, "140", "C"))));
 
         Observation result = onlyResult("changed", 1);
         assertThat(valueOf(result)).isEqualTo("140");
@@ -347,8 +349,8 @@ class LabResultsWriterIntegrationTest {
         var requests = new AtomicInteger();
         LabResultsWriter counted = writerUsing(clientWith(
                 new BeforeEachRequest(request -> requests.incrementAndGet())));
-        Function<String, LabResultsChanges> changes = value -> results("many", order("many",
-                IntStream.rangeClosed(1, 250).mapToObj(i -> result(i, value)).toArray(String[]::new)));
+        Function<String, LabResultsChanges> changes = value -> results("many", orderWithStatus("P", "many",
+                IntStream.rangeClosed(1, 250).mapToObj(i -> result(i, value, "P")).toArray(String[]::new)));
 
         assertThat(counted.write(changes.apply("5.10"))).isEmpty();
         // The patient, the visit, the report, twice up to 200 results, and the transaction.
@@ -360,6 +362,12 @@ class LabResultsWriterIntegrationTest {
         assertThat(requests).hasValue(12);
         assertThat(onlyReport("many").getMeta().getVersionId()).isEqualTo("1");
         assertThat(Stream.of(1, 200, 201, 250).map(i -> valueOf(onlyResult("many", i)))).containsOnly("5.20");
+
+        // Only one is mentioned, but the status of the report depends on the other 249 too.
+        assertThat(counted.write(results("many", order("many", result(250, "5.20"))))).singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.CONFLICTING_STATUS, "OBR[1]-25"));
+        assertThat(requests).hasValue(19);
+        assertThat(onlyReport("many").getStatus()).isEqualTo(DiagnosticReportStatus.PARTIAL);
     }
 
     /** With two resources for each identifier, one search has more results than the server puts on a page. */
@@ -378,6 +386,187 @@ class LabResultsWriterIntegrationTest {
                 IntStream.rangeClosed(1, 150).mapToObj(i -> result(i, "5")).toArray(String[]::new)))))
                 .hasSize(150)
                 .allSatisfy(issue -> assertThat(issue.code()).isEqualTo(Code.AMBIGUOUS_RESULT));
+    }
+
+    @Test
+    void correctsAResultAndKeepsTheOldValueInTheHistory() {
+        existingVisit("fix", existingPatient("fix"));
+        writer.write(results("fix", order("fix", result(1, "139"), result(2, "5.30"))));
+
+        // OBR-25 may still say F.
+        LabResultsChanges correction = results("fix", order("fix", result(2, "4.30", "C")));
+        assertThat(writer.write(correction)).isEmpty();
+
+        assertThat(historyOf(onlyResult("fix", 2))).containsExactly("final 5.30", "corrected 4.30");
+        assertThat(historyOf(onlyResult("fix", 1))).containsExactly("final 139");
+        assertReport("fix", DiagnosticReportStatus.CORRECTED, 2);
+        assertThat(onlyReport("fix").getResult()).hasSize(2);
+
+        assertThat(writer.write(correction)).isEmpty();
+        assertThat(writer.write(results("fix", order("fix", result(1, "139"), result(2, "4.30"))))).isEmpty();
+        assertThat(historyOf(onlyResult("fix", 2))).hasSize(2);
+        assertReport("fix", DiagnosticReportStatus.CORRECTED, 2);
+
+        assertThat(writer.write(results("fix", orderWithStatus("C", "fix", result(2, "4.10", "C"))))).isEmpty();
+        assertThat(historyOf(onlyResult("fix", 2)))
+                .containsExactly("final 5.30", "corrected 4.30", "corrected 4.10");
+    }
+
+    @Test
+    void correctsOnceWhenTheSameCorrectionIsWrittenByTwo() {
+        existingVisit("fix2", existingPatient("fix2"));
+        writer.write(results("fix2", order("fix2", result(1, "5.30"))));
+        LabResultsChanges correction = results("fix2", order("fix2", result(1, "4.30", "C")));
+
+        assertThat(writerInterruptedBy(() -> writer.write(correction)).write(correction)).isEmpty();
+
+        assertThat(historyOf(onlyResult("fix2", 1))).containsExactly("final 5.30", "corrected 4.30");
+        assertReport("fix2", DiagnosticReportStatus.CORRECTED, 2);
+    }
+
+    @Test
+    void correctsWhatAnotherWriterHasCorrectedAMomentAgo() {
+        existingVisit("race", existingPatient("race"));
+        writer.write(results("race", order("race", result(1, "5.30"))));
+
+        writerInterruptedBy(() -> writer.write(results("race", order("race", result(1, "4.50", "C")))))
+                .write(results("race", order("race", result(1, "4.30", "C"))));
+
+        assertThat(historyOf(onlyResult("race", 1)))
+                .containsExactly("final 5.30", "corrected 4.50", "corrected 4.30");
+        assertReport("race", DiagnosticReportStatus.CORRECTED, 2);
+    }
+
+    /** The first look allows the change. The second one, after the conflict, must not. */
+    @Test
+    void looksAtTheRulesAgainIfSomebodyReleasesTheResultInTheMeantime() {
+        existingVisit("late", existingPatient("late"));
+        writer.write(results("late", orderWithStatus("P", "late", result(1, "5.10", "P"))));
+
+        List<MessageIssue> issues = writerInterruptedBy(
+                () -> writer.write(results("late", order("late", result(1, "5.30")))))
+                .write(results("late", orderWithStatus("P", "late", result(1, "5.20", "P"))));
+
+        assertThat(issues).singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.ERROR, Code.CONFLICTING_RESULT, "OBX[1]-11"));
+        assertThat(historyOf(onlyResult("late", 1))).containsExactly("preliminary 5.10", "final 5.30");
+        assertReport("late", DiagnosticReportStatus.FINAL, 2);
+    }
+
+    @Test
+    void refusesToChangeAFinalResultSilentlyAndWritesNothing() {
+        existingVisit("silent", existingPatient("silent"));
+        writer.write(results("silent", order("silent", result(1, "139"), result(2, "5.30"))));
+
+        assertThat(writer.write(results("silent", order("silent",
+                result(1, "140"), result(2, "5.30", "P"), result(3, "103"), withoutValue(4, "D")))))
+                .allSatisfy(issue -> assertThat(issue.severity()).isEqualTo(Severity.ERROR))
+                .allSatisfy(issue -> assertThat(issue.code()).isEqualTo(Code.CONFLICTING_RESULT))
+                .extracting(MessageIssue::location).containsExactly("OBX[1]-11", "OBX[2]-11");
+
+        assertWrittenOnce("silent", 2);
+        assertThat(find(Observation.class, RESULT_SYSTEM, resultId("silent", 3))).isEmpty();
+    }
+
+    @Test
+    void withdrawsAResultAndAcceptsAReplacement() {
+        existingVisit("wrong", existingPatient("wrong"));
+        writer.write(results("wrong", order("wrong", result(1, "139"), result(2, "5.30"))));
+
+        assertThat(writer.write(results("wrong", order("wrong", withoutValue(2, "W"))))).isEmpty();
+        assertThat(historyOf(onlyResult("wrong", 2))).containsExactly("final 5.30", "entered-in-error 5.30");
+        assertReport("wrong", DiagnosticReportStatus.CORRECTED, 2);
+
+        assertThat(writer.write(results("wrong", order("wrong", result(2, "4.30"))))).isEmpty();
+        assertThat(historyOf(onlyResult("wrong", 2)))
+                .containsExactly("final 5.30", "entered-in-error 5.30", "corrected 4.30");
+        assertReport("wrong", DiagnosticReportStatus.CORRECTED, 2);
+    }
+
+    @Test
+    void withdrawsTheReportWithItsLastResultAndBringsItBack() {
+        existingVisit("gone", existingPatient("gone"));
+        writer.write(results("gone", order("gone", result(1, "139"), result(2, "5.30"))));
+
+        writer.write(results("gone", order("gone", withoutValue(1, "W"))));
+        assertReport("gone", DiagnosticReportStatus.CORRECTED, 2);
+        // This message does not mention the first one.
+        writer.write(results("gone", order("gone", withoutValue(2, "D"))));
+        assertReport("gone", DiagnosticReportStatus.ENTEREDINERROR, 3);
+
+        writer.write(results("gone", order("gone", result(2, "4.30"))));
+        assertReport("gone", DiagnosticReportStatus.CORRECTED, 4);
+        assertThat(onlyResult("gone", 1).getStatus()).isEqualTo(ObservationStatus.ENTEREDINERROR);
+        assertThat(onlyResult("gone", 2).getStatus()).isEqualTo(ObservationStatus.CORRECTED);
+    }
+
+    @Test
+    void createsNothingToWithdrawItAgain() {
+        existingVisit("never", existingPatient("never"));
+
+        assertThat(writer.write(results("never", order("never", withoutValue(1, "W"))))).singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.UNKNOWN_RESULT, "OBX[1]-11"));
+        assertNothingWritten("never");
+
+        assertThat(writer.write(results("never", order("never", withoutValue(1, "D"), result(2, "5.30")))))
+                .extracting(MessageIssue::code).containsExactly(Code.UNKNOWN_RESULT);
+        assertThat(find(Observation.class, RESULT_SYSTEM, resultId("never", 1))).isEmpty();
+        assertThat(onlyReport("never").getResult()).singleElement()
+                .extracting(Reference::getReference).isEqualTo(referenceTo(onlyResult("never", 2)));
+        assertReport("never", DiagnosticReportStatus.FINAL, 1);
+    }
+
+    @Test
+    void writesACorrectionWhoseOriginalNeverCame() {
+        existingVisit("lonely", existingPatient("lonely"));
+
+        assertThat(writer.write(results("lonely", orderWithStatus("C", "lonely", result(1, "4.30", "C")))))
+                .singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.UNKNOWN_RESULT, "OBX[1]-11"));
+
+        assertThat(historyOf(onlyResult("lonely", 1))).containsExactly("corrected 4.30");
+        assertReport("lonely", DiagnosticReportStatus.CORRECTED, 1);
+    }
+
+    @Test
+    void addsResultsToAFinalReport() {
+        existingVisit("more", existingPatient("more"));
+        writer.write(results("more", order("more", result(1, "139"))));
+        LabResultsChanges second = results("more", order("more", result(1, "139"), result(2, "5.30")));
+
+        assertThat(writer.write(second)).isEmpty();
+        assertThat(writer.write(second)).isEmpty();
+
+        assertReport("more", DiagnosticReportStatus.APPENDED, 2);
+        assertThat(onlyReport("more").getResult()).hasSize(2);
+        assertThat(historyOf(onlyResult("more", 1))).containsExactly("final 139");
+    }
+
+    @Test
+    void finishesAReportWhenItsLastResultIsFinal() {
+        existingVisit("finish", existingPatient("finish"));
+
+        assertThat(writer.write(results("finish", order("finish", result(1, "139"), result(2, "5.10", "P")))))
+                .singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.CONFLICTING_STATUS, "OBR[1]-25"));
+        assertReport("finish", DiagnosticReportStatus.PARTIAL, 1);
+
+        assertThat(writer.write(results("finish", order("finish", result(2, "5.30"))))).isEmpty();
+        assertReport("finish", DiagnosticReportStatus.FINAL, 2);
+        assertThat(historyOf(onlyResult("finish", 2))).containsExactly("preliminary 5.10", "final 5.30");
+    }
+
+    @Test
+    void cancelsAResultAndAcceptsOneAfterAll() {
+        existingVisit("cancel", existingPatient("cancel"));
+        writer.write(results("cancel", orderWithStatus("P", "cancel", result(1, "5.10", "P"))));
+
+        assertThat(writer.write(results("cancel", orderWithStatus("X", "cancel", withoutValue(1, "X"))))).isEmpty();
+        assertReport("cancel", DiagnosticReportStatus.CANCELLED, 2);
+        assertThat(writer.write(results("cancel", order("cancel", result(1, "5.30"))))).isEmpty();
+
+        assertThat(historyOf(onlyResult("cancel", 1))).containsExactly("preliminary 5.10", "cancelled", "final 5.30");
+        assertReport("cancel", DiagnosticReportStatus.FINAL, 3);
     }
 
     @Test
@@ -440,12 +629,25 @@ class LabResultsWriterIntegrationTest {
     }
 
     private static String order(String number, String... results) {
+        return orderWithStatus("F", number, results);
+    }
+
+    private static String orderWithStatus(String status, String number, String... results) {
         return "OBR|1||" + number + "^LAB1|24326-1^Electrolytes panel^LN|||202612190905"
-                + "|||||||||||||||20261219104000||CH|F\r" + String.join("", results);
+                + "|||||||||||||||20261219104000||CH|" + status + "\r" + String.join("", results);
     }
 
     private static String result(int subId, String value) {
-        return "OBX|1|NM|2823-3^Potassium^LN|" + subId + "|" + value + "|mmol/L^^UCUM|3.50-5.10|N|||F\r";
+        return result(subId, value, "F");
+    }
+
+    private static String result(int subId, String value, String status) {
+        return "OBX|1|NM|2823-3^Potassium^LN|" + subId + "|" + value + "|mmol/L^^UCUM|3.50-5.10|N|||" + status + "\r";
+    }
+
+    /** Says only something about the status. */
+    private static String withoutValue(int subId, String status) {
+        return "OBX|1|NM|2823-3^Potassium^LN|" + subId + "|||||||" + status + "\r";
     }
 
     private static String resultId(String order, int subId) {
@@ -523,6 +725,22 @@ class LabResultsWriterIntegrationTest {
 
     private static Observation onlyResult(String order, int subId) {
         return only(Observation.class, RESULT_SYSTEM, resultId(order, subId));
+    }
+
+    /** Every version that the server has, the oldest first, such as "final 5.30". */
+    private static List<String> historyOf(Observation result) {
+        Bundle history = client.history().onInstance(result.getIdElement().toUnqualifiedVersionless())
+                .returnBundle(Bundle.class).execute();
+        return history.getEntry().stream().map(entry -> (Observation) entry.getResource())
+                .sorted(Comparator.comparing(version -> Integer.valueOf(version.getMeta().getVersionId())))
+                .map(version -> version.getStatus().toCode() + (version.hasValue() ? " " + valueOf(version) : ""))
+                .toList();
+    }
+
+    private static void assertReport(String order, DiagnosticReportStatus status, int version) {
+        DiagnosticReport report = onlyReport(order);
+        assertThat(report.getStatus()).isEqualTo(status);
+        assertThat(report.getMeta().getVersionId()).isEqualTo(String.valueOf(version));
     }
 
     private static String valueOf(Observation result) {

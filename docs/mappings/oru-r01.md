@@ -2,9 +2,6 @@
 
 How an HL7 v2.5.1 message with lab results becomes FHIR `DiagnosticReport` and `Observation` resources.
 
-> **CareBridge does not accept these messages yet.** Reading, translating and writing them exists and is tested, but the
-> rules for corrections are still missing. A lab result that is sent now is rejected at MSH-9.
-
 The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/): the segment maps for
 [OBR](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-obr-to-diagnosticreport.html) and
 [OBX](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-obx-to-observation.html), and the maps for single code
@@ -27,14 +24,14 @@ third OBX segment, counted through the whole message.
 | OBR-7, OBR-8 | Start and end of the observation | `DiagnosticReport.effective[x]` | Kept | Rejected |
 | OBR-22 | Time of the report | `DiagnosticReport.issued` | Kept | Rejected; warning if it has no seconds |
 | OBR-24 | Service section | `DiagnosticReport.category` | Kept, or `LAB` | Warning, as if missing |
-| OBR-25 | Status of the order's results | `DiagnosticReport.status` | Rejected | Rejected |
+| OBR-25 | Status of the order's results | `DiagnosticReport.status`, [with rules](#status-of-the-report) | Rejected | Rejected |
 | OBX-2, OBX-5 | Value and its type | `Observation.value[x]` | [See values](#values) | Rejected |
 | OBX-3 | The test | `Observation.code` | Rejected | [See codes](#codes) |
 | OBX-4 | Sub-ID | part of `Observation.identifier` | Same as `1` | Rejected |
 | OBX-6 | Unit | `Quantity.unit`, `system` and `code` | No unit | [See units](#units) |
 | OBX-7 | Reference range | `Observation.referenceRange.text` | [See values](#values) | Rejected |
 | OBX-8 | Abnormal flags | `Observation.interpretation` | [See values](#values) | Warning, left out |
-| OBX-11 | Status of the result | `Observation.status` | Rejected | Rejected |
+| OBX-11 | Status of the result | `Observation.status`, [with rules](#corrections) | Rejected | Rejected |
 | OBX-14 | Time of the observation | `Observation.effective[x]` | Time of the order | Rejected |
 
 "Kept" means that an existing value stays as it was, and that a new resource is created without one. An
@@ -93,6 +90,75 @@ that exists, and results that the message does not mention stay as they are.
 All reports and results of a message are written in [one guarded transaction](../adr/0008-write-admissions-safely.md), so
 either all of them arrive or none. Writing the same message again changes nothing.
 
+## Corrections
+
+Somebody may have treated the patient because of a result. So once a result is final, only a correction may change it,
+and everybody can see that it was corrected. The old value stays in the
+[history](https://hl7.org/fhir/R4/http.html#history) of the `Observation` on the FHIR server. If one result of a message
+is refused, the whole message is rejected with the issue `CONFLICTING_RESULT`, which says what to send instead.
+
+The rules come from HL7 v2.5.1, [section 7.4.2.11 and table 0085](https://www.hl7.eu/HL7v2x/v251/std251/ch07.html). It
+says of `F`: "Can only be changed with a corrected result". What the standard leaves open is marked as our choice.
+
+A row is the status that the result has on the FHIR server, and a column is OBX-11 in the message:
+
+| Before | `F` | `C` | `P`, `R`, `S` | `I` | `X` | `D`, `W` |
+|---|---|---|---|---|---|---|
+| No such result | `final` | `corrected` ⚠ | `preliminary` | `registered` | `cancelled` | Nothing is created ⚠ |
+| `registered` | `final` | `corrected` ⚠ | `preliminary` | `registered` | `cancelled` | `entered-in-error` |
+| `preliminary` | `final` | `corrected` ⚠ | `preliminary` | **Refused** | `cancelled` | `entered-in-error` |
+| `cancelled` | `final` | `corrected` ⚠ | `preliminary` | `registered` | `cancelled` | `entered-in-error` |
+| `final`, `corrected`, `amended` | Same content: the status stays. Other content: **refused** | `corrected` | **Refused** | **Refused** | **Refused** | `entered-in-error` |
+| `entered-in-error` | `corrected` | `corrected` | `preliminary` | Stays withdrawn ⚠ | Stays withdrawn ⚠ | `entered-in-error` |
+
+⚠ is a warning, and the message is used. `UNKNOWN_RESULT` means that CareBridge never had what the message corrects or
+withdraws, so it may be missing in other places too. `CONFLICTING_STATUS` means that a status was not used as sent.
+
+- **Content** is the value with its unit, the abnormal flags, the reference range and the time of the observation.
+  Leaving out the flag or the range counts as other content, and so does `5.1` instead of `5.10`. Another spelling of
+  the test's name does not.
+- **A withdrawn result** (`D`, `W`) keeps everything that it said, as evidence, also if the message has another value or
+  `""` in OBX-5.
+- **A replacement after a withdrawal** becomes `corrected` even if it is sent as `F` (our choice). The standard calls it
+  "a replacement (corrected) result", and `final` would hide that there was a wrong one. `I` and `X` bring no
+  replacement, so the result stays withdrawn (our choice).
+- **A cancelled result** (`X`) has no value. A preliminary one is removed, and if the message has a value too, it is
+  left out with a warning.
+- **A flag without a value** cannot take the place of a result that has a value, because an empty OBX-5 does not say
+  that the value is gone (our choice). The message is rejected. `""` in OBX-5 says so.
+- **Any other status**, such as `unknown`, does not come from CareBridge. Such a result is protected like a final one
+  (our choice).
+
+### Status of the report
+
+OBR-25 alone is not enough, because it would sometimes say less than is known. CareBridge uses the first rule that fits.
+"Its results" are all results of the report as they are after the message, also those that the message does not mention.
+
+| | Situation | `DiagnosticReport.status` |
+|---|---|---|
+| 1 | All of its results are withdrawn | `entered-in-error`, [as FHIR asks](https://hl7.org/fhir/R4/diagnosticreport.html) |
+| 2 | OBR-25 is `X`, but the report or one of its results is final | **Refused**, with the issue `CONFLICTING_RESULT` (our choice) |
+| 3 | OBR-25 is `X` | `cancelled` |
+| 4 | OBR-25 is neither `F` nor `C`, and the report has never been final or was withdrawn | As OBR-25 says. But `partial` and `preliminary` do not go back to `registered` ⚠ |
+| 5 | OBR-25 is `C`, or the report is `corrected` or was withdrawn, or one of its results is corrected or withdrawn | `corrected`, even if OBR-25 is `F` |
+| 6 | The report has never been final, and one of its results is `registered` or `preliminary` | `partial` ⚠ (our choice) |
+| 7 | The report has never been final | `final` |
+| 8 | The time of a final report changes without a correction | `amended` (our choice) |
+| 9 | A `final` report gets a new result, or one that was not final changes | `appended` (our choice) |
+| 10 | Otherwise | Stays `final`, `appended` or `amended` |
+
+- **A final report never goes back** to a status that is not final. If OBR-25 is for example `P`, because the laboratory
+  added a test, rules 5 and 8 to 10 decide and there is a warning.
+- **OBR-25 is `F`, but a result is not final yet.** Laboratories do send this, so it is no reason to reject the results.
+  But FHIR says that "a report should not be final until all the individual data items reported with it are final or
+  appended", so the report waits as `partial`, with a warning. If it has been final before or has a correction, only the
+  warning remains.
+- **`appended`** means that new content was added and the existing content is unchanged, according to the
+  [FHIR definition](https://hl7.org/fhir/R4/valueset-diagnostic-report-status.html). HL7 v2 has no such status.
+- If a message only withdraws results that do not exist, no report is created either.
+- If CareBridge does not have the report that `C` corrects, there is a warning, unless one of its results already has
+  one.
+
 ## Values
 
 | OBX-2 | Example for OBX-5 | `Observation.value[x]` |
@@ -116,6 +182,7 @@ either all of them arrive or none. Writing the same message again changes nothin
   reference range alone is not used. `""` in OBX-5 clears only the value.
 - With the status `F`, `C`, `P`, `R` or `S` there must be a value or a known abnormal flag. With `I`, `X`, `D` and `W`
   there may be none.
+- [Corrections](#corrections) describes when a message may replace a result at all.
 
 ### Units
 
@@ -309,6 +376,9 @@ The FHIR server will assign the resource IDs, so `Patient/1000` and the others s
 [`oru-r01-other-value-types.hl7`](../../fixtures/hl7/oru-r01-other-value-types.hl7) shows a titer, a value with a
 comparator, a coded value and a text over two segments.
 
+[`oru-r01-electrolytes-correction.hl7`](../../fixtures/hl7/oru-r01-electrolytes-correction.hl7) corrects the potassium
+to 4.30. That result and the report become `corrected`, and the other three results stay as they are.
+
 ## Differences from the official guide
 
 - **Identifier of a result:** made by CareBridge, as described above. The guide keeps OBX-4 in an extension.
@@ -330,3 +400,9 @@ comparator, a coded value and a text over two segments.
 - The HL7 library drops a backslash that is not part of an escape sequence, so `c:\temp` becomes `c:temp`.
 - Orders that belong to another result (OBR-26 and OBR-29), such as a test of resistance after a culture, are not
   linked to it.
+- If the FHIR server writes a correction whose original is missing, but its answer is lost, the next attempt finds the
+  correction there. The warning about the missing original is then lost too.
+- FHIR asks that a withdrawn report says so in its conclusion and its narrative. CareBridge writes neither, and does not
+  change them if another system did.
+- CareBridge decides about a report with the results that it has just read. If another system changes a result that the
+  message does not mention at the same moment, the status of the report can be outdated until the next message.

@@ -7,8 +7,7 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
  * What CareBridge needs from an ORU^R01 message. Codes and times are as sent: giving them meaning is the
- * job of the mapping package. {@link MessageParser} does not accept such messages yet, because the rules
- * for corrections are still missing.
+ * job of the mapping package.
  *
  * @param birthDate   only to check that the record number leads to the right patient
  * @param visitNumber PV1-19, or null if the message has none that we can use

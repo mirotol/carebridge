@@ -18,7 +18,11 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.DiagnosticReport;
+import org.hl7.fhir.r4.model.DiagnosticReport.DiagnosticReportStatus;
 import org.hl7.fhir.r4.model.Encounter;
+import org.hl7.fhir.r4.model.Observation;
+import org.hl7.fhir.r4.model.Observation.ObservationStatus;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
@@ -58,8 +62,8 @@ import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 import io.github.mirotol.carebridge.messaging.RestartRefusedException;
 
 /**
- * Breaks the connection between CareBridge and a real FHIR server, and checks that every admission
- * arrives exactly once. The worker hardly ever runs by itself here: each test starts it when it is time.
+ * Breaks the connection between CareBridge and a real FHIR server, and checks that every message
+ * arrives exactly once and in order. The worker hardly ever runs by itself here: each test starts it when it is time.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.NONE, properties = {
         "carebridge.retry.poll-interval=1h", "carebridge.fhir.read-timeout=3s"})
@@ -153,20 +157,7 @@ class RecoveryIntegrationTest {
 
     @Test
     void writesOnceWhenTheResponseToAWriteIsLost() throws IOException {
-        var loseResponse = new LoseResponseToNextWrite();
-        fhirClient.registerInterceptor(loseResponse);
-        InboundMessage uncertain;
-        try {
-            uncertain = intake.receive(admission("LOST"));
-        } finally {
-            fhirClient.unregisterInterceptor(loseResponse);
-            connection.toxics().get("lose-response").remove();
-        }
-
-        // CareBridge cannot know it, but the write has arrived.
-        assertThat(uncertain.status()).isEqualTo(MessageStatus.RETRY_PENDING);
-        assertThat(messages.findAttempts(uncertain.id())).singleElement()
-                .extracting(ProcessingAttempt::reason).asString().contains("SocketTimeoutException");
+        InboundMessage uncertain = receiveAndLoseTheResponse(admission("LOST"));
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertWrittenOnce("LOST"));
 
         retryUntilWritten(uncertain.id());
@@ -303,18 +294,72 @@ class RecoveryIntegrationTest {
         assertThat(familyNameOf("UNREAD")).isEqualTo("Married");
     }
 
-    /** Lab results are not accepted yet, so this one is only recorded, the way it will be. */
     @Test
     void restartsAFailedResultAfterTheAdmissionThatWasMissing() {
-        Claim result = messages.save(new byte[] {1}, LEASE);
-        messages.recordReading(result, "hospital-a-lab", "ORPHAN-1", "https://hospital-a.example/mrn|ORPHAN",
-                List.of("order https://hospital-a.example/lab1/order|ORPHAN"), List.of());
-        messages.recordFailure(result, false, "The patient is not on the FHIR server", List.of());
+        InboundMessage result = intake.receive(labResults("ORPHAN"));
+        assertThat(result.status()).isEqualTo(MessageStatus.FAILED);
+        assertThat(find(Patient.class, "https://hospital-a.example/mrn|ORPHAN")).isEmpty();
 
         // It does not have to wait for the result.
         assertThat(intake.receive(admission("ORPHAN")).status()).isEqualTo(MessageStatus.SUCCEEDED);
 
-        assertThat(messages.claimForRestart(result.messageId(), LEASE)).isPresent();
+        assertThat(intake.retry(result.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertResultsWrittenOnce("ORPHAN");
+    }
+
+    @Test
+    void deliversResultsAndTheirCorrectionInOrderAfterAnOutage() throws IOException {
+        intake.receive(admission("LABDOWN"));
+        InboundMessage original = receiveDuringOutage(labResults("LABDOWN"));
+        assertThat(original.issues()).singleElement().extracting(MessageIssue::description).isEqualTo(
+                "The lab results could not be written to the FHIR server yet. CareBridge will try again");
+        InboundMessage correction = intake.receive(correction("LABDOWN"));
+        assertThat(correction.status()).isEqualTo(MessageStatus.WAITING);
+        worker.processDueMessages();
+        assertThat(find(Observation.class, potassium("LABDOWN"))).as("not before the original").isEmpty();
+
+        retryUntilWritten(original.id());
+        worker.processDueMessages();
+
+        InboundMessage corrected = messages.find(correction.id()).orElseThrow();
+        assertThat(corrected.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(corrected.issues()).as("the original was there").isEmpty();
+        assertPotassium("LABDOWN", ObservationStatus.CORRECTED, "4.30", "2");
+        Observation first = direct.read().resource(Observation.class).withIdAndVersion(
+                find(Observation.class, potassium("LABDOWN")).getFirst().getIdElement().getIdPart(), "1").execute();
+        assertThat(first.getStatus()).isEqualTo(ObservationStatus.FINAL);
+        assertThat(first.getValueQuantity().getValue().toPlainString()).isEqualTo("5.30");
+    }
+
+    @Test
+    void writesResultsOnceWhenTheResponseIsLost() throws IOException {
+        intake.receive(admission("LABLOST"));
+        InboundMessage original = receiveAndLoseTheResponse(labResults("LABLOST"));
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertResultsWrittenOnce("LABLOST"));
+        retryUntilWritten(original.id());
+        assertResultsWrittenOnce("LABLOST");
+
+        InboundMessage correction = receiveAndLoseTheResponse(correction("LABLOST"));
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(
+                () -> assertPotassium("LABLOST", ObservationStatus.CORRECTED, "4.30", "2"));
+        retryUntilWritten(correction.id());
+        assertPotassium("LABLOST", ObservationStatus.CORRECTED, "4.30", "2");
+    }
+
+    @Test
+    void neverUndoesACorrectionWithItsOriginal() throws IOException {
+        intake.receive(admission("LABUNDO"));
+        InboundMessage original = receiveDuringOutage(labResults("LABUNDO"));
+        giveUp(original.id());
+
+        InboundMessage correction = intake.receive(correction("LABUNDO"));
+        assertThat(correction.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(correction.issues()).extracting(MessageIssue::code)
+                .containsExactly(MessageIssue.Code.UNKNOWN_RESULT);
+
+        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(original.id()))
+                .withMessageStartingWith("A newer message");
+        assertPotassium("LABUNDO", ObservationStatus.CORRECTED, "4.30", "1");
     }
 
     /** Lets a write reach the server, but nothing come back. */
@@ -322,7 +367,8 @@ class RecoveryIntegrationTest {
 
         @Override
         public void interceptRequest(IHttpRequest request) {
-            if (request.getHttpVerbName().equals("POST")) {
+            // Lab results are also searched with a POST.
+            if (request.getHttpVerbName().equals("POST") && !request.getUri().contains("_search")) {
                 try {
                     connection.toxics().timeout("lose-response", ToxicDirection.DOWNSTREAM, 0);
                 } catch (IOException e) {
@@ -337,10 +383,27 @@ class RecoveryIntegrationTest {
         }
     }
 
-    private InboundMessage receiveDuringOutage(byte[] admission) throws IOException {
+    /** CareBridge cannot know it, but the write arrives. */
+    private InboundMessage receiveAndLoseTheResponse(byte[] payload) throws IOException {
+        var loseResponse = new LoseResponseToNextWrite();
+        fhirClient.registerInterceptor(loseResponse);
+        InboundMessage uncertain;
+        try {
+            uncertain = intake.receive(payload);
+        } finally {
+            fhirClient.unregisterInterceptor(loseResponse);
+            connection.toxics().get("lose-response").remove();
+        }
+        assertThat(uncertain.status()).isEqualTo(MessageStatus.RETRY_PENDING);
+        assertThat(messages.findAttempts(uncertain.id())).singleElement()
+                .extracting(ProcessingAttempt::reason).asString().contains("SocketTimeoutException");
+        return uncertain;
+    }
+
+    private InboundMessage receiveDuringOutage(byte[] payload) throws IOException {
         connection.disable();
         try {
-            InboundMessage message = intake.receive(admission);
+            InboundMessage message = intake.receive(payload);
             assertThat(message.status()).isEqualTo(MessageStatus.RETRY_PENDING);
             return message;
         } finally {
@@ -393,6 +456,30 @@ class RecoveryIntegrationTest {
         });
     }
 
+    /** A final report with its four results, none of them changed after it was created. */
+    private static void assertResultsWrittenOnce(String name) {
+        assertThat(find(DiagnosticReport.class, "https://hospital-a.example/lab1/order|" + name)).singleElement()
+                .satisfies(report -> {
+                    assertThat(report.getStatus()).isEqualTo(DiagnosticReportStatus.FINAL);
+                    assertThat(report.getMeta().getVersionId()).isEqualTo("1");
+                    assertThat(report.getResult()).hasSize(4);
+                });
+        assertPotassium(name, ObservationStatus.FINAL, "5.30", "1");
+    }
+
+    private static void assertPotassium(String name, ObservationStatus status, String value, String version) {
+        assertThat(find(Observation.class, potassium(name))).singleElement().satisfies(result -> {
+            assertThat(result.getStatus()).isEqualTo(status);
+            assertThat(result.getValueQuantity().getValue().toPlainString()).isEqualTo(value);
+            assertThat(result.getMeta().getVersionId()).isEqualTo(version);
+        });
+    }
+
+    /** The identifier of the result that the example correction is about. */
+    private static String potassium(String name) {
+        return "https://hospital-a.example/lab1/result|" + name + "/LN/2823-3/1";
+    }
+
     private static <T extends Resource> List<T> find(Class<T> type, String identifier) {
         Bundle results = direct.search()
                 .byUrl(type.getSimpleName() + "?identifier=" + identifier)
@@ -408,13 +495,36 @@ class RecoveryIntegrationTest {
     }
 
     private static byte[] admission(String recordNumber, String name, String familyName) {
+        return fixture("adt-a01-admission.hl7")
+                .replace("MSG00001", name)
+                .replace("12345^^^", recordNumber + "^^^")
+                .replace("Example^Ada", familyName + "^Ada")
+                .replace("V9001^^^", "V-" + name + "^^^")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** The example results for the patient of {@link #admission(String)}, in an order with the same name. */
+    private static byte[] labResults(String name) {
+        return labResults("oru-r01-electrolytes.hl7", name);
+    }
+
+    /** Corrects the potassium from 5.30 to 4.30. */
+    private static byte[] correction(String name) {
+        return labResults("oru-r01-electrolytes-correction.hl7", name);
+    }
+
+    private static byte[] labResults(String fixture, String name) {
+        return fixture(fixture)
+                .replace("|LAB0000", "|" + name + "-")
+                .replace("L26-1001", name)
+                .replace("12345^^^", name + "^^^")
+                .replace("V9001^^^", "V-" + name + "^^^")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static String fixture(String name) {
         try {
-            return Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/adt-a01-admission.hl7"))
-                    .replace("MSG00001", name)
-                    .replace("12345^^^", recordNumber + "^^^")
-                    .replace("Example^Ada", familyName + "^Ada")
-                    .replace("V9001^^^", "V-" + name + "^^^")
-                    .getBytes(StandardCharsets.US_ASCII);
+            return Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7").resolve(name));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

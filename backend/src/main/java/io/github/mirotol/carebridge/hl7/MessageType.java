@@ -6,7 +6,8 @@ import java.util.Optional;
 /** The kinds of message that CareBridge can read, as MSH-9 names them. */
 public enum MessageType {
 
-    ADMISSION("ADT", "A01");
+    ADMISSION("ADT", "A01"),
+    LAB_RESULTS("ORU", "R01");
 
     private final String messageCode;
     private final String triggerEvent;

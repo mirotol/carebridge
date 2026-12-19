@@ -183,6 +183,7 @@ class MessageProcessor {
         return switch (MessageType.of(claim.payload()).orElse(null)) {
             case null -> "The message";
             case ADMISSION -> "The admission";
+            case LAB_RESULTS -> "The lab results";
         };
     }
 

@@ -21,13 +21,14 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results in the operator UI |
 | Reproducible synthetic dataset | MLLP transport, authentication |
 | Patient search by name or identifier; a patient's visits | |
 | HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
+| HL7 v2 lab results written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) | |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
 | Messages for one patient written in order; manual retry that cannot undo newer data | |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |

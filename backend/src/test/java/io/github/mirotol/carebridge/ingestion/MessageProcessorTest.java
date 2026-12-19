@@ -54,6 +54,8 @@ class MessageProcessorTest {
     private static final UUID ID = UUID.randomUUID();
     private static final byte[] PAYLOAD =
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] LAB_PAYLOAD =
+            "MSH|^~\\&|LAB1|HOSP_A|||||ORU^R01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final Claim FIRST = new Claim(ID, 1, 0, PAYLOAD);
     private static final Claim LAST = new Claim(ID, 5, 0, PAYLOAD);
     private static final RetryProperties RETRY = new RetryProperties(
@@ -214,12 +216,14 @@ class MessageProcessorTest {
     @Test
     void namesAMessageThatWasNeverRead() {
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, LAB_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, new byte[] {1}));
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages, times(2)).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        verify(messages, times(3)).recordFailure(any(), anyBoolean(), any(), issues.capture());
         assertThat(issues.getAllValues()).extracting(all -> all.getFirst().description()).containsExactly(
                 "The admission could not be written to the FHIR server",
+                "The lab results could not be written to the FHIR server",
                 "The message could not be written to the FHIR server");
     }
 

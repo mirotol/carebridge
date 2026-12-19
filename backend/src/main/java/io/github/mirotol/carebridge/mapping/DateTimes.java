@@ -7,6 +7,11 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.hl7.fhir.r4.model.Base;
+import org.hl7.fhir.r4.model.BaseDateTimeType;
+import org.hl7.fhir.r4.model.Period;
+import org.hl7.fhir.r4.model.Type;
+
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.mapping.Hl7Time.InvalidTimeException;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
@@ -62,5 +67,19 @@ final class DateTimes {
         }
         issues.addAll(found);
         return time;
+    }
+
+    /**
+     * Whether two times of an observation are the same moment, or the same period, and equally precise.
+     * The comparison in the library ignores the precision, and takes a day for midnight.
+     */
+    static boolean isSame(Type one, Type other) {
+        if (one instanceof Period first && other instanceof Period second) {
+            return isSame(first.getStartElement(), second.getStartElement())
+                    && isSame(first.getEndElement(), second.getEndElement());
+        }
+        return Base.compareDeep(one, other, true)
+                && (!(one instanceof BaseDateTimeType first) || !(other instanceof BaseDateTimeType second)
+                        || first.getPrecision() == second.getPrecision());
     }
 }
