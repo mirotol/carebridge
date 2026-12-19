@@ -90,8 +90,11 @@ class LabResultsReaderTest {
     @Test
     void givesEachResultAnIdentifierOfItsOwn() {
         List<String> tests = List.of("A^t^L||", "A^t^L|2|", "A^t^LN||", "A^t||", "B^t^L||", "A/L^t||", "A^t^L%2F1||",
-                "A^t^L/1||", "A^t^L/A||", "A+1^t^L||", "A 1^t^L||", "a^t^L||");
-        String[] segments = Stream.concat(Stream.of(MSH, PID, OBR), tests.stream().map(test -> "OBX|1|ST|" + test + "x||||||F"))
+                "A^t^L/1||", "A^t^L/A||", "A+1^t^L||", "A 1^t^L||", "a^t^L||",
+                // These two would be the same if the parts were simply joined with a slash.
+                "A^t^L|1/1|", "A/1^t^L||");
+        String[] segments = Stream.concat(
+                Stream.of(MSH, PID, OBR), tests.stream().map(test -> "OBX|1|ST|" + test + "x||||||F"))
                 .toArray(String[]::new);
 
         List<LabResult> results = LabMessages.read(message(segments)).orders().getFirst().results();
