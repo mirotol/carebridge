@@ -1,0 +1,45 @@
+package io.github.mirotol.carebridge.mapping;
+
+import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS_TIME;
+import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.INVALID_VALUE;
+
+import java.time.ZoneId;
+import java.util.List;
+
+import io.github.mirotol.carebridge.hl7.FieldValue;
+import io.github.mirotol.carebridge.mapping.Hl7Time.InvalidTimeException;
+import io.github.mirotol.carebridge.messaging.MessageIssue;
+
+/** Translates fields with a date and time, and explains what is wrong with those that are not usable. */
+final class DateTimes {
+
+    private DateTimes() {
+    }
+
+    /**
+     * @param zone     the source's own zone, for a time that does not state an offset
+     * @param location the field, such as "PV1-44"
+     * @param name     what the field is called in a sentence, such as "admission time"
+     */
+    static FieldValue<String> toDateTime(
+            FieldValue<String> field, ZoneId zone, String location, String name, List<MessageIssue> issues) {
+        if (!(field instanceof FieldValue.Present<String>(var text))) {
+            return field;
+        }
+        try {
+            var time = Hl7Time.toDateTime(text, zone);
+            switch (time.note()) {
+                case NONE -> { }
+                case HAPPENED_TWICE -> issues.add(MessageIssue.warning(AMBIGUOUS_TIME, location,
+                        "The clocks went back, so this local time happened twice. The first was used"));
+                case HOUR_DROPPED -> issues.add(MessageIssue.warning(INVALID_VALUE, location,
+                        "The " + name + " has an hour but no minutes, so only the day was kept"));
+            }
+            return new FieldValue.Present<>(time.value());
+        } catch (InvalidTimeException e) {
+            issues.add(MessageIssue.error(INVALID_VALUE, location,
+                    "The " + name + " is not a valid HL7 time, or the clocks skipped it"));
+            return new FieldValue.Absent<>();
+        }
+    }
+}
