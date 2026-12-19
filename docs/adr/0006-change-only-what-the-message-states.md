@@ -24,4 +24,5 @@ HL7 v2 also has two kinds of empty. `||` says nothing about a field, while `|""|
 - Every update needs a read first, and somebody else can change the patient in between.
   [ADR 8](0008-write-admissions-safely.md) deals with this.
 - The last sender to state a value wins. CareBridge does not yet know whether one source is more reliable than another.
-- Warnings are only useful if somebody looks at them. Until the operator UI (M4) exists, they are in the API response.
+- Warnings are only useful if somebody looks at them. The operator UI marks these messages and can list them, but it
+  alerts nobody.

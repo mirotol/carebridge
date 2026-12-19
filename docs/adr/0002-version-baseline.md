@@ -15,6 +15,19 @@ Accepted, December 2026
 
 Spring Boot manages the versions of JUnit, AssertJ and Testcontainers.
 
+The operator UI came with M4. `frontend/package.json` fixes the exact version of everything it uses. The main parts are:
+
+| Component | Version | Used for |
+|---|---|---|
+| Node | 24.15 or a later 24 | Building and testing only. [Supported until April 2028](https://github.com/nodejs/Release) |
+| React | 19.3.1 | Screens |
+| React Router | 8.5.5 | Addresses of the screens |
+| TanStack Query | 5.108.9 | Loading and refreshing data |
+| TypeScript | 7.1.2 | Checking types |
+| Vite | 8.4.4 | Building, and serving the UI during development |
+| Vitest | 5.1.2 | Component tests |
+| Playwright | 1.66.1 | The browser test |
+
 ## Compatibility
 
 HAPI 9.0 is built against Spring Boot 4.0, not 4.2. CareBridge uses only HAPI's client and model libraries, so the

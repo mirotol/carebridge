@@ -22,5 +22,6 @@ fails while reading it, the admission is lost. Failures also need the original m
 - Accepting a message and processing it are separate facts. The API reports them separately: `202 Accepted` with
   status `RECEIVED` promises storage and nothing more.
 - Malformed messages are stored too, so that someone can see what was sent.
-- The database holds full message content. API responses and logs leave it out. Retention and access control are
-  needed before this could run anywhere shared.
+- The database holds full message content. Logs leave it out, and so did every API response until the operator UI
+  needed it. [ADR 13](0013-show-patient-data-only-on-request.md) adds one endpoint that returns it on request. Retention
+  and access control are needed before this could run anywhere shared.
