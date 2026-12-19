@@ -1,36 +1,106 @@
 package io.github.mirotol.carebridge.api;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.github.mirotol.carebridge.fhir.PatientDirectory;
+import io.github.mirotol.carebridge.fhir.PatientIdentifier;
+import io.github.mirotol.carebridge.fhir.PatientSummary;
+import io.github.mirotol.carebridge.hl7.MessageText;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
+import io.github.mirotol.carebridge.messaging.MessageCursor;
+import io.github.mirotol.carebridge.messaging.MessagePage;
+import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 
 @RestController
 class MessageController {
 
-    private final MessageStore messages;
+    private static final String DEFAULT_PAGE_SIZE = "50";
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final MediaType PLAIN_TEXT = new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8);
 
-    MessageController(MessageStore messages) {
+    private final MessageStore messages;
+    private final PatientDirectory patients;
+
+    MessageController(MessageStore messages, PatientDirectory patients) {
         this.messages = messages;
+        this.patients = patients;
+    }
+
+    /** Filters add up: with a status and {@code withWarnings}, a message has to match both. */
+    @GetMapping("/api/messages")
+    MessagePage findPage(
+            @RequestParam(name = "status", defaultValue = "") List<MessageStatus> statuses,
+            @RequestParam(defaultValue = "false") boolean withWarnings,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = DEFAULT_PAGE_SIZE) int size) {
+        // Spring turns an empty name in a list, as in "FAILED,", into null.
+        if (statuses.stream().anyMatch(Objects::isNull)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A status is empty");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The size must be 1 to " + MAX_PAGE_SIZE);
+        }
+        return messages.findPage(statuses, withWarnings, cursor == null ? null : parse(cursor), size);
     }
 
     @GetMapping("/api/messages/{id}")
     InboundMessage find(@PathVariable UUID id) {
-        return messages.find(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No message has this ID"));
+        return messages.find(id).orElseThrow(MessageController::unknownMessage);
     }
 
     @GetMapping("/api/messages/{id}/attempts")
     List<ProcessingAttempt> findAttempts(@PathVariable UUID id) {
         find(id);
         return messages.findAttempts(id);
+    }
+
+    /** The only answer that contains patient data from a message, so no browser or proxy may keep a copy. */
+    @GetMapping("/api/messages/{id}/payload")
+    ResponseEntity<String> findPayload(@PathVariable UUID id) {
+        byte[] payload = messages.findPayload(id).orElseThrow(MessageController::unknownMessage);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(PLAIN_TEXT)
+                .body(MessageText.decode(payload));
+    }
+
+    /**
+     * Everybody on the FHIR server who has the record number in the message. That can be several people,
+     * which is a reason to reject a message, or nobody, for example if it has not been written yet.
+     */
+    @GetMapping("/api/messages/{id}/patients")
+    List<PatientSummary> findPatients(@PathVariable UUID id) {
+        find(id);
+        return messages.findPatientKey(id)
+                .map(PatientIdentifier::parse)
+                .map(patients::findByIdentifier)
+                .orElse(List.of());
+    }
+
+    private static MessageCursor parse(String cursor) {
+        try {
+            return MessageCursor.parse(cursor);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The cursor must come from an earlier page", e);
+        }
+    }
+
+    private static ResponseStatusException unknownMessage() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "No message has this ID");
     }
 }
