@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 
-import type { InboundMessage, ProcessingAttempt } from '../api'
+import type { InboundMessage, PatientSummary, ProcessingAttempt } from '../api'
 import { createQueryClient, POLL_INTERVAL_MS } from '../queryClient'
 import { routes } from '../routes'
 
@@ -65,6 +65,17 @@ export function anAttempt(changes: Partial<ProcessingAttempt> = {}): ProcessingA
     finishedAt: '2026-12-19T08:30:01Z',
     outcome: 'SUCCEEDED',
     reason: null,
+    ...changes,
+  }
+}
+
+export function aPatient(changes: Partial<PatientSummary> = {}): PatientSummary {
+  return {
+    resourceId: '1000',
+    name: 'Ada M Example',
+    birthDate: '1970-05-17',
+    gender: 'female',
+    medicalRecordNumbers: [{ system: 'https://hospital-a.example/mrn', value: '12345' }],
     ...changes,
   }
 }
