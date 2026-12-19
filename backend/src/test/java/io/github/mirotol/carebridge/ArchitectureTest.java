@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import org.junit.jupiter.api.Test;
@@ -22,9 +23,17 @@ class ArchitectureTest {
     }
 
     @Test
-    void theFhirPackageDoesNotDependOnItsCallers() {
-        noClasses().that().resideInAPackage("..carebridge.fhir..")
-                .should().dependOnClassesThat().resideInAPackage("..carebridge.cli..")
+    void nothingDependsOnTheEntryPoints() {
+        classes().that().resideInAnyPackage("..carebridge.ingestion..", "..carebridge.api..")
+                .should().onlyHaveDependentClassesThat()
+                .resideInAnyPackage("..carebridge.ingestion..", "..carebridge.api..")
+                .check(PRODUCTION_CODE);
+    }
+
+    @Test
+    void theMessageStoreKnowsNothingAboutFhir() {
+        noClasses().that().resideInAPackage("..carebridge.messaging..")
+                .should().dependOnClassesThat().resideInAnyPackage("..carebridge.fhir..", "org.hl7.fhir..", "ca.uhn..")
                 .check(PRODUCTION_CODE);
     }
 }

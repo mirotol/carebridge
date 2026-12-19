@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.fhir;
 
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -7,6 +8,7 @@ import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(FhirProperties.class)
 class FhirClientConfiguration {
 
     /** Expensive to create and thread-safe, so the application shares a single instance. */

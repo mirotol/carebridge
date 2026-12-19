@@ -37,6 +37,8 @@ testing {
             }
             targets.all {
                 testTask.configure {
+                    // Each test class starts its own containers, so classes can run side by side.
+                    maxParallelForks = 2
                     // The tests read the real Compose file and fixtures, so both are inputs.
                     val infra = layout.projectDirectory.dir("../infra")
                     val fixtures = layout.projectDirectory.dir("../fixtures")
@@ -52,13 +54,19 @@ testing {
 dependencies {
     val springBom = platform(SpringBootPlugin.BOM_COORDINATES)
     implementation(springBom)
-    implementation("org.springframework.boot:spring-boot-starter")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    runtimeOnly("org.flywaydb:flyway-database-postgresql")
+    runtimeOnly("org.postgresql:postgresql")
     implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")
     implementation("ca.uhn.hapi.fhir:hapi-fhir-structures-r4:$hapiFhirVersion")
 
-    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     "integrationTestImplementation"(springBom)
-    "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-test")
+    "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-webmvc-test")
+    "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-jdbc")
+    "integrationTestImplementation"("org.springframework.boot:spring-boot-testcontainers")
 }
 
 tasks.withType<JavaCompile>().configureEach {

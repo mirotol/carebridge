@@ -6,5 +6,8 @@ the file names: organizations, practitioners, then patients.
 Names carry number suffixes (`Koss676`) and Social Security numbers start with 999, a range that is never issued.
 Both are Synthea's way of marking the data as fictional.
 
-`scripts/generate-fixtures.sh` regenerates the files. Normal development does not need it.
+`hl7/` holds handwritten HL7 v2 messages for fictional patients. Segments end with a carriage return, as the standard
+requires, so some editors show a message as one line.
+
+`scripts/generate-fixtures.sh` regenerates the Synthea files. Normal development does not need it.
 [ADR 3](../docs/adr/0003-reproducible-seed-data.md) explains the choices.

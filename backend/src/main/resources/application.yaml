@@ -3,13 +3,23 @@ spring:
     name: carebridge
   main:
     banner-mode: "off"
+  datasource:
+    url: ${APP_DB_URL:jdbc:postgresql://127.0.0.1:5433/carebridge}
+    username: carebridge
+    password: ${APP_DB_PASSWORD:local-dev-only}
+    hikari:
+      # Tell a sender quickly that its message was not saved, so that it can retry.
+      connection-timeout: 5000
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  # Loopback only until the API has authentication.
+  address: 127.0.0.1
 
 carebridge:
   fhir:
     base-url: ${FHIR_BASE_URL:http://127.0.0.1:8090/fhir}
     connect-timeout: 2s
     read-timeout: 10s
-
-logging:
-  level:
-    root: warn
