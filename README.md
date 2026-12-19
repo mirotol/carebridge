@@ -15,17 +15,19 @@ retry, and making failures easy to diagnose.
 ## Status
 
 HL7 v2 admissions work from end to end: a message is stored, checked, mapped to FHIR and written to the FHIR server.
-The [mapping table](docs/mappings/adt-a01.md) shows how each field is translated. Retries after a failure are next.
+The [mapping table](docs/mappings/adt-a01.md) shows how each field is translated. If the FHIR server is down, CareBridge
+keeps the message and tries again by itself.
 
 | Works today | Planned |
 |---|---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results |
-| Reproducible synthetic dataset | Message history and retries |
+| Reproducible synthetic dataset | Order of messages for one patient, manual retry |
 | Patient search by name or identifier | Operator UI, MLLP transport, authentication |
 | HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
+| Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
 | Tests against a real FHIR server and databases in containers | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -119,7 +121,7 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `503`: stored, but could not be written to the FHIR server. An exact repeat is answered like the first message |
+| `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge keeps trying to write it. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |

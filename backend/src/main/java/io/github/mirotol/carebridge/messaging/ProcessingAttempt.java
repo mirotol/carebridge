@@ -7,6 +7,7 @@ import java.time.Instant;
  *
  * @param number     counts from 1 for each message
  * @param finishedAt null while the attempt runs, and for good if CareBridge stopped in the middle of it
+ *                   or a newer attempt replaced it
  * @param outcome    null as long as finishedAt is
  * @param reason     why the attempt failed, or null if it did not. Never contains patient data.
  */

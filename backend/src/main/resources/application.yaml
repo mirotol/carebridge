@@ -23,6 +23,15 @@ carebridge:
     base-url: ${FHIR_BASE_URL:http://127.0.0.1:8090/fhir}
     connect-timeout: 2s
     read-timeout: 10s
+  # Messages that could not be written because of a problem that may pass.
+  retry:
+    poll-interval: 1s
+    # Must be longer than the slowest attempt: five tries of three requests, each limited by the timeouts above.
+    lease: 5m
+    # The wait doubles after each failure. With these values CareBridge gives up after about 24 hours.
+    first-wait: 10s
+    longest-wait: 15m
+    max-attempts: 100
   hl7:
     # Each system that may send messages. The example domains stand for URIs agreed with that hospital.
     sources:
