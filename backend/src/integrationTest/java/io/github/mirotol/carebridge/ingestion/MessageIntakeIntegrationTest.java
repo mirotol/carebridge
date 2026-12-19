@@ -15,6 +15,12 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
+import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.DiagnosticReport;
+import org.hl7.fhir.r4.model.DiagnosticReport.DiagnosticReportStatus;
+import org.hl7.fhir.r4.model.Observation;
+import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -33,8 +39,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import ca.uhn.fhir.context.FhirContext;
+import ca.uhn.fhir.rest.api.CacheControlDirective;
 import io.github.mirotol.carebridge.ComposeFile;
 import io.github.mirotol.carebridge.fhir.FhirStack;
+import io.github.mirotol.carebridge.messaging.Claim;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
@@ -57,6 +66,7 @@ class MessageIntakeIntegrationTest {
         }
     }
 
+    private static final String ORDER_SYSTEM = "https://hospital-a.example/lab1/order";
     private static final FhirStack FHIR = new FhirStack();
 
     @DynamicPropertySource
@@ -144,16 +154,95 @@ class MessageIntakeIntegrationTest {
         assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
     }
 
-    /** They can be read and mapped already, but nothing writes them yet. */
+    /** The example messages, exactly as in the repository. */
     @Test
-    void doesNotAcceptLabResultsYet() {
-        InboundMessage rejected = send(fixture("oru-r01-electrolytes.hl7"), HttpStatus.UNPROCESSABLE_CONTENT);
+    void writesLabResultsAndTheirCorrection() {
+        send(admission("LAB-ADMISSION"), HttpStatus.CREATED);
 
-        assertThat(rejected.source()).isEqualTo("hospital-a-lab");
-        assertThat(rejected.issues()).singleElement().satisfies(issue -> {
-            assertThat(issue.code()).isEqualTo(MessageIssue.Code.UNSUPPORTED);
-            assertThat(issue.location()).isEqualTo("MSH-9");
+        InboundMessage original = send(fixture("oru-r01-electrolytes.hl7"), HttpStatus.CREATED);
+        assertThat(original.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(original.source()).isEqualTo("hospital-a-lab");
+        assertThat(original.issues()).isEmpty();
+        assertThat(potassium("L26-1001")).isEqualTo("final 5.30");
+
+        InboundMessage correction = send(fixture("oru-r01-electrolytes-correction.hl7"), HttpStatus.CREATED);
+        assertThat(correction.issues()).isEmpty();
+        assertThat(potassium("L26-1001")).isEqualTo("corrected 4.30");
+        DiagnosticReport report = only(DiagnosticReport.class, ORDER_SYSTEM, "L26-1001");
+        assertThat(report.getStatus()).isEqualTo(DiagnosticReportStatus.CORRECTED);
+        assertThat(report.getResult()).hasSize(4);
+
+        // An exact repeat of the original is not a new message, so it cannot bring the old value back.
+        assertThat(send(fixture("oru-r01-electrolytes.hl7"), HttpStatus.CREATED)).isEqualTo(original);
+        assertThat(duplicatesOf(original.id())).isEqualTo(1);
+        assertThat(potassium("L26-1001")).isEqualTo("corrected 4.30");
+
+        assertThat(send(fixture("oru-r01-other-value-types.hl7"), HttpStatus.CREATED).issues()).isEmpty();
+    }
+
+    @Test
+    void refusesToReplaceAFinalResultWithoutACorrection() {
+        send(admissionOf("SILENT"), HttpStatus.CREATED);
+        send(labResults("SILENT", "SILENT-1"), HttpStatus.CREATED);
+
+        InboundMessage refused = send(changed(labResults("SILENT", "SILENT-2"), "|5.30|", "|4.30|"),
+                HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(refused.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(refused.issues()).singleElement().satisfies(issue -> {
+            assertThat(issue.code()).isEqualTo(MessageIssue.Code.CONFLICTING_RESULT);
+            assertThat(issue.location()).isEqualTo("OBX[2]-11");
         });
+        assertThat(lookUp(refused.id())).isEqualTo(refused);
+        assertThat(potassium("SILENT")).isEqualTo("final 5.30");
+    }
+
+    @Test
+    void rejectsLabResultsUnderAControlIdThatWasUsedForOthers() {
+        send(admissionOf("LAB-REUSE"), HttpStatus.CREATED);
+        InboundMessage first = send(labResults("LAB-REUSE", "LAB-REUSE-1"), HttpStatus.CREATED);
+        byte[] correction = changed(labResults("LAB-REUSE", "LAB-REUSE-1"), "|5.30|mmol/L^^UCUM|3.50-5.10|H|||F",
+                "|4.30|mmol/L^^UCUM|3.50-5.10|N|||C");
+
+        InboundMessage conflict = send(correction, HttpStatus.CONFLICT);
+
+        assertThat(conflict.duplicateOf()).isEqualTo(first.id());
+        assertThat(conflict.issues()).extracting(MessageIssue::code)
+                .containsExactly(MessageIssue.Code.REUSED_CONTROL_ID);
+        assertThat(potassium("LAB-REUSE")).isEqualTo("final 5.30");
+    }
+
+    @Test
+    void keepsResultsWhosePatientIsMissingUntilSomebodyRetriesThem() {
+        InboundMessage failed = send(labResults("LAB-EARLY", "LAB-EARLY-1"), HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(failed.status()).isEqualTo(MessageStatus.FAILED);
+        assertThat(failed.issues()).extracting(MessageIssue::code)
+                .containsExactly(MessageIssue.Code.UNKNOWN_PATIENT);
+        assertThat(send(labResults("LAB-EARLY", "LAB-EARLY-1"), HttpStatus.INTERNAL_SERVER_ERROR)).isEqualTo(failed);
+
+        send(admissionOf("LAB-EARLY"), HttpStatus.CREATED);
+        http.post().uri("/api/messages/{id}/retry", failed.id()).exchange().expectStatus().isOk();
+
+        InboundMessage written = lookUp(failed.id());
+        assertThat(written.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(written.issues()).isEmpty();
+        assertThat(potassium("LAB-EARLY")).isEqualTo("final 5.30");
+    }
+
+    @Test
+    void acceptsResultsThatHaveToWaitForAnEarlierMessage() {
+        send(admissionOf("LAB-WAIT"), HttpStatus.CREATED);
+        Claim earlier = messages.save(admission("LAB-WAIT-2"), Duration.ofMinutes(5));
+        messages.recordReading(earlier, "hospital-a", "LAB-WAIT-2", "https://hospital-a.example/mrn|LAB-WAIT",
+                List.of("admission"), List.of());
+
+        InboundMessage waiting = send(labResults("LAB-WAIT", "LAB-WAIT-1"), HttpStatus.ACCEPTED);
+        assertThat(waiting.status()).isEqualTo(MessageStatus.WAITING);
+
+        messages.recordSuccess(earlier, List.of());
+        await().atMost(Duration.ofSeconds(20))
+                .untilAsserted(() -> assertThat(lookUp(waiting.id()).status()).isEqualTo(MessageStatus.SUCCEEDED));
+        assertThat(potassium("LAB-WAIT")).isEqualTo("final 5.30");
     }
 
     @Test
@@ -251,6 +340,32 @@ class MessageIntakeIntegrationTest {
     /** The example admission, with its own control ID so that tests do not affect each other. */
     private static byte[] admission(String controlId) {
         return changed(fixture("adt-a01-admission.hl7"), "MSG00001", controlId);
+    }
+
+    /** The example admission for a patient and a visit of their own. */
+    private static byte[] admissionOf(String patient) {
+        return changed(changed(admission(patient), "12345^^^", patient + "^^^"), "V9001^^^", patient + "^^^");
+    }
+
+    /** The example results for that patient. The order has the same name. */
+    private static byte[] labResults(String patient, String controlId) {
+        byte[] message = changed(fixture("oru-r01-electrolytes.hl7"), "LAB00001", controlId);
+        message = changed(message, "L26-1001", patient);
+        return changed(changed(message, "12345^^^", patient + "^^^"), "V9001^^^", patient + "^^^");
+    }
+
+    /** What the FHIR server says about the second result of the example, such as "final 5.30". */
+    private static String potassium(String order) {
+        Observation result = only(Observation.class, "https://hospital-a.example/lab1/result", order + "/LN/2823-3/1");
+        return result.getStatus().toCode() + " " + result.getValueQuantity().getValue().toPlainString();
+    }
+
+    private static <T extends Resource> T only(Class<T> type, String system, String value) {
+        Bundle found = FhirContext.forR4Cached().newRestfulGenericClient(FHIR.baseUrl()).search().forResource(type)
+                .where(Patient.IDENTIFIER.exactly().systemAndCode(system, value))
+                .cacheControl(new CacheControlDirective().setNoCache(true)).returnBundle(Bundle.class).execute();
+        assertThat(found.getEntry()).hasSize(1);
+        return type.cast(found.getEntryFirstRep().getResource());
     }
 
     private static byte[] fixture(String name) {

@@ -355,14 +355,21 @@ class LabResultsMapperTest {
     void keepsTheOutcomeIfTheMessageHasNone() {
         Observation existing = observationAfter(new Observation(), OBR, SODIUM);
 
-        Observation withdrawn = observationAfter(existing, OBR, "OBX|1|NM|2951-2^Sodium^LN||||||||W");
+        Observation pending = observationAfter(existing, OBR, "OBX|1|NM|2951-2^Sodium^LN||||||||I");
+        assertThat(pending.getValueQuantity().getValue()).isEqualTo("139");
+        assertThat(pending.hasInterpretation()).isTrue();
 
-        assertThat(withdrawn.getStatus()).isEqualTo(ObservationStatus.ENTEREDINERROR);
-        assertThat(withdrawn.getValueQuantity().getValue()).isEqualTo("139");
-        assertThat(withdrawn.hasInterpretation()).isTrue();
-
-        Observation deleted = observationAfter(existing, OBR, "OBX|1|NM|2951-2^Sodium^LN||\"\"||||||W");
+        Observation deleted = observationAfter(existing, OBR, "OBX|1|NM|2951-2^Sodium^LN||\"\"||||||I");
         assertThat(deleted.hasValue()).isFalse();
+    }
+
+    /** It could be a number from before the test was cancelled, or the reason in words. */
+    @Test
+    void leavesOutTheValueOfACancelledResultWithAWarning() {
+        MappedLabResults mapped = mapOrder(OBR, SODIUM.replace("|||F", "|||X"));
+
+        assertThat(firstObservation(mapped).hasValue()).isFalse();
+        assertWarning(mapped, "OBX[1]-5");
     }
 
     @Test
@@ -406,7 +413,7 @@ class LabResultsMapperTest {
     void keepsAnExistingVisitIfTheMessageNamesNone() {
         var existing = new Observation().setEncounter(new Reference("Encounter/7"));
 
-        firstOf(mapOrder(OBR, SODIUM)).applyTo(existing, PATIENT, null);
+        firstOf(mapOrder(OBR, SODIUM)).applyTo(existing, ObservationStatus.FINAL, PATIENT, null);
 
         assertThat(existing.getEncounter().getReference()).isEqualTo("Encounter/7");
     }
@@ -435,18 +442,20 @@ class LabResultsMapperTest {
 
     private static DiagnosticReport reportAfter(DiagnosticReport report, String... segments) {
         ReportChanges changes = changes(mapOrder(segments)).reports().getFirst();
-        changes.applyTo(report, PATIENT, ENCOUNTER, List.of(new Reference("Observation/1")));
+        changes.applyTo(report, changes.status(), PATIENT, ENCOUNTER, List.of(new Reference("Observation/1")));
         return report;
     }
 
     private static Observation observationAfter(Observation observation, String... segments) {
-        firstOf(mapOrder(segments)).applyTo(observation, PATIENT, ENCOUNTER);
+        ObservationChanges changes = firstOf(mapOrder(segments));
+        changes.applyTo(observation, changes.status(), PATIENT, ENCOUNTER);
         return observation;
     }
 
     private static Observation firstObservation(MappedLabResults mapped) {
         var observation = new Observation();
-        firstOf(mapped).applyTo(observation, PATIENT, ENCOUNTER);
+        ObservationChanges changes = firstOf(mapped);
+        changes.applyTo(observation, changes.status(), PATIENT, ENCOUNTER);
         return observation;
     }
 

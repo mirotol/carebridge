@@ -16,7 +16,7 @@ import io.github.mirotol.carebridge.messaging.InboundMessage;
 @RestController
 class Hl7HttpController {
 
-    /** Far above a normal admission message, and low enough that a sender cannot exhaust memory. */
+    /** Far above a normal message, and low enough that a sender cannot exhaust memory. */
     static final int MAX_MESSAGE_BYTES = 256 * 1024;
 
     private final MessageIntake intake;

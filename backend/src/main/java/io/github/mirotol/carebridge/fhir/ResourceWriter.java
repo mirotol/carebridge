@@ -7,9 +7,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import org.hl7.fhir.instance.model.api.IAnyResource;
 import org.hl7.fhir.instance.model.api.IBaseBundle;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryComponent;
@@ -22,6 +24,7 @@ import org.springframework.stereotype.Component;
 import ca.uhn.fhir.rest.api.CacheControlDirective;
 import ca.uhn.fhir.rest.api.SearchStyleEnum;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
+import ca.uhn.fhir.rest.gclient.ICriterion;
 import ca.uhn.fhir.rest.gclient.TokenClientParam;
 import ca.uhn.fhir.rest.param.TokenParam;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
@@ -40,7 +43,7 @@ class ResourceWriter {
     static final int MAX_ATTEMPTS = 5;
 
     /** The FHIR server that we use also puts as many on one page, so that one search usually takes one request. */
-    static final int IDENTIFIERS_PER_SEARCH = 200;
+    static final int KEYS_PER_SEARCH = 200;
 
     private final IGenericClient client;
     private final ResourceValidator validator;
@@ -88,23 +91,32 @@ class ResourceWriter {
 
     /**
      * Returns every resource that has one of the identifiers, in no particular order. Takes one request for
-     * each {@link #IDENTIFIERS_PER_SEARCH}, unless the server returns smaller pages.
+     * each {@link #KEYS_PER_SEARCH}, unless the server returns smaller pages.
      */
     <T extends Resource> List<T> findAll(
             Class<T> type, TokenClientParam parameter, Collection<AssignedIdentifier> identifiers) {
-        var all = List.copyOf(identifiers);
+        return searchInParts(type, identifiers, part -> parameter.exactly().codings(part.stream()
+                .map(identifier -> new Coding(identifier.system(), identifier.value(), null))
+                .toArray(Coding[]::new)));
+    }
+
+    /** Like {@link #findAll}, with the IDs that the server gave the resources. */
+    <T extends Resource> List<T> findAllById(Class<T> type, Collection<String> ids) {
+        return searchInParts(type, ids, part -> IAnyResource.RES_ID.exactly().codes(part));
+    }
+
+    private <T extends Resource, K> List<T> searchInParts(
+            Class<T> type, Collection<K> keys, Function<List<K>, ICriterion<?>> criterion) {
+        var all = List.copyOf(keys);
         // By ID, because a resource with two of the identifiers can be found twice.
         var found = new LinkedHashMap<String, T>();
-        for (int start = 0; start < all.size(); start += IDENTIFIERS_PER_SEARCH) {
-            Coding[] tokens = all.subList(start, Math.min(start + IDENTIFIERS_PER_SEARCH, all.size())).stream()
-                    .map(identifier -> new Coding(identifier.system(), identifier.value(), null))
-                    .toArray(Coding[]::new);
+        for (int start = 0; start < all.size(); start += KEYS_PER_SEARCH) {
             Bundle page = client.search()
                     .forResource(type)
-                    .where(parameter.exactly().codings(tokens))
-                    // So many identifiers can be too long for a URL.
+                    .where(criterion.apply(all.subList(start, Math.min(start + KEYS_PER_SEARCH, all.size()))))
+                    // So many keys can be too long for a URL.
                     .usingStyle(SearchStyleEnum.POST)
-                    .count(IDENTIFIERS_PER_SEARCH)
+                    .count(KEYS_PER_SEARCH)
                     .cacheControl(new CacheControlDirective().setNoCache(true))
                     .returnBundle(Bundle.class)
                     .execute();

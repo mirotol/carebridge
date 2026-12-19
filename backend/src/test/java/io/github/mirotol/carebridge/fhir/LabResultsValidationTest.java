@@ -36,7 +36,8 @@ class LabResultsValidationTest {
             + "||||||||||||||20261219104000.1234||CH|F";
 
     @ParameterizedTest
-    @ValueSource(strings = {"oru-r01-electrolytes.hl7", "oru-r01-other-value-types.hl7"})
+    @ValueSource(strings = {
+            "oru-r01-electrolytes.hl7", "oru-r01-electrolytes-correction.hl7", "oru-r01-other-value-types.hl7"})
     void acceptsTheExampleMessages(String fixture) {
         LabResults results = LabMessages.read(LabMessages.fixture(fixture));
 
@@ -113,11 +114,11 @@ class LabResultsValidationTest {
         var patient = new Reference("Patient/1");
         mapped.changes().reports().forEach(changes -> {
             var report = new DiagnosticReport();
-            changes.applyTo(report, patient, null, List.of(new Reference("Observation/1")));
+            changes.applyTo(report, changes.status(), patient, null, List.of(new Reference("Observation/1")));
             VALIDATOR.requireValid(report);
             changes.observations().forEach(change -> {
                 var observation = new Observation();
-                change.applyTo(observation, patient, null);
+                change.applyTo(observation, change.status(), patient, null);
                 VALIDATOR.requireValid(observation);
             });
         });

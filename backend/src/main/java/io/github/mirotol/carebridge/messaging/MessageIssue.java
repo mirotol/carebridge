@@ -28,10 +28,16 @@ public record MessageIssue(Severity severity, Code code, String location, String
         UNKNOWN_CODE,
         UNKNOWN_PATIENT,
         UNKNOWN_VISIT,
+        /** A correction or a withdrawal of something that CareBridge never had. */
+        UNKNOWN_RESULT,
         AMBIGUOUS_PATIENT,
         AMBIGUOUS_VISIT,
         AMBIGUOUS_RESULT,
         AMBIGUOUS_TIME,
+        /** The message would silently replace or take back a result. */
+        CONFLICTING_RESULT,
+        /** The status in the message does not fit what is known, so another one was used. */
+        CONFLICTING_STATUS,
         REUSED_CONTROL_ID,
         SUPERSEDED,
         NOT_WRITTEN
