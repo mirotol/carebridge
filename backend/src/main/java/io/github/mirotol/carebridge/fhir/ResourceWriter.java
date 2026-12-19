@@ -2,19 +2,25 @@ package io.github.mirotol.carebridge.fhir;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
+import org.hl7.fhir.instance.model.api.IBaseBundle;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.BundleEntryComponent;
 import org.hl7.fhir.r4.model.Bundle.HTTPVerb;
+import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Reference;
 import org.hl7.fhir.r4.model.Resource;
 import org.springframework.stereotype.Component;
 
 import ca.uhn.fhir.rest.api.CacheControlDirective;
+import ca.uhn.fhir.rest.api.SearchStyleEnum;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
 import ca.uhn.fhir.rest.gclient.TokenClientParam;
 import ca.uhn.fhir.rest.param.TokenParam;
@@ -32,6 +38,9 @@ import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 class ResourceWriter {
 
     static final int MAX_ATTEMPTS = 5;
+
+    /** The FHIR server that we use also puts as many on one page, so that one search usually takes one request. */
+    static final int IDENTIFIERS_PER_SEARCH = 200;
 
     private final IGenericClient client;
     private final ResourceValidator validator;
@@ -74,11 +83,45 @@ class ResourceWriter {
                 .cacheControl(new CacheControlDirective().setNoCache(true))
                 .returnBundle(Bundle.class)
                 .execute();
+        return resources(type, results).toList();
+    }
+
+    /**
+     * Returns every resource that has one of the identifiers, in no particular order. Takes one request for
+     * each {@link #IDENTIFIERS_PER_SEARCH}, unless the server returns smaller pages.
+     */
+    <T extends Resource> List<T> findAll(
+            Class<T> type, TokenClientParam parameter, Collection<AssignedIdentifier> identifiers) {
+        var all = List.copyOf(identifiers);
+        // By ID, because a resource with two of the identifiers can be found twice.
+        var found = new LinkedHashMap<String, T>();
+        for (int start = 0; start < all.size(); start += IDENTIFIERS_PER_SEARCH) {
+            Coding[] tokens = all.subList(start, Math.min(start + IDENTIFIERS_PER_SEARCH, all.size())).stream()
+                    .map(identifier -> new Coding(identifier.system(), identifier.value(), null))
+                    .toArray(Coding[]::new);
+            Bundle page = client.search()
+                    .forResource(type)
+                    .where(parameter.exactly().codings(tokens))
+                    // So many identifiers can be too long for a URL.
+                    .usingStyle(SearchStyleEnum.POST)
+                    .count(IDENTIFIERS_PER_SEARCH)
+                    .cacheControl(new CacheControlDirective().setNoCache(true))
+                    .returnBundle(Bundle.class)
+                    .execute();
+            while (page != null) {
+                resources(type, page).forEach(resource -> found.put(resource.getIdElement().getIdPart(), resource));
+                page = page.getLink(IBaseBundle.LINK_NEXT) == null ? null : client.loadPage().next(page).execute();
+            }
+        }
+        return List.copyOf(found.values());
+    }
+
+    private static <T extends Resource> Stream<T> resources(Class<T> type, Bundle results) {
         return results.getEntry().stream()
                 .map(BundleEntryComponent::getResource)
+                // The server may add an OperationOutcome with warnings.
                 .filter(type::isInstance)
-                .map(type::cast)
-                .toList();
+                .map(type::cast);
     }
 
     /**

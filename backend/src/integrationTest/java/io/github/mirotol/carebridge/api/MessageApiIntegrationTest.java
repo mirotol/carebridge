@@ -217,7 +217,10 @@ class MessageApiIntegrationTest {
     @Test
     void findsAPatientWhoWasCreatedAMomentAgo() {
         UUID id = store("FAILED", NOON, "[]");
-        jdbc.sql("update inbound_message set patient_key = :key, patient_order = 1 where id = :id")
+        jdbc.sql("""
+                        update inbound_message set patient_key = :key, patient_order = 1, writes = array['admission']
+                        where id = :id
+                        """)
                 .param("key", MRN_SYSTEM + "|late-1").param("id", id).update();
         assertThat(patients(id)).isEmpty();
 

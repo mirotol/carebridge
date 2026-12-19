@@ -34,8 +34,10 @@ carebridge:
   # Messages that could not be written because of a problem that may pass.
   retry:
     poll-interval: 1s
-    # Must be longer than the slowest attempt: five tries of three requests, each limited by the timeouts above.
-    lease: 5m
+    # Must be longer than the slowest attempt. An admission takes three requests. A message with 1000 lab results
+    # takes nine: the patient, the visit, the reports, five searches for 200 results each, and the transaction.
+    # Five tries of nine requests, each limited to 12 s by the timeouts above, take 9 minutes.
+    lease: 15m
     # The wait doubles after each failure. With these values CareBridge gives up after about 24 hours.
     first-wait: 10s
     longest-wait: 15m

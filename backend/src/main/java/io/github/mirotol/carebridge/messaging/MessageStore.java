@@ -146,14 +146,16 @@ public class MessageStore {
      * patient is not finished. Otherwise, it can be written now.
      *
      * @param patientKey identifies the patient, or null if the message is rejected
+     * @param writes     what the message writes for that patient, at least one key if it is not rejected. Two
+     *                   messages that share a key could undo each other. Patient data, like the patient key
      * @throws ClaimLostException if a newer attempt has replaced this one, as for every result
      */
-    public InboundMessage recordReading(
-            Claim claim, String source, String controlId, String patientKey, List<MessageIssue> issues) {
+    public InboundMessage recordReading(Claim claim, String source, String controlId, String patientKey,
+            Collection<String> writes, List<MessageIssue> issues) {
         try {
             return transaction.execute(status -> issues.stream().anyMatch(MessageIssue::isError)
                     ? recordUnusable(claim, source, controlId, issues)
-                    : recordUsable(claim, source, controlId, patientKey, issues));
+                    : recordUsable(claim, source, controlId, patientKey, writes, issues));
         } catch (DuplicateKeyException e) {
             // PostgreSQL refuses further statements in a failed transaction, so this needs its own.
             return transaction.execute(status -> recordRepeat(claim, source, controlId, issues));
@@ -327,8 +329,8 @@ public class MessageStore {
     }
 
     /** Decides about the messages for one patient one at a time, so that no two of them miss each other. */
-    private InboundMessage recordUsable(
-            Claim claim, String source, String controlId, String patientKey, List<MessageIssue> issues) {
+    private InboundMessage recordUsable(Claim claim, String source, String controlId, String patientKey,
+            Collection<String> writes, List<MessageIssue> issues) {
         lockPatient(patientKey);
         boolean firstReading = jdbc.sql("select patient_order is null from inbound_message where id = :id")
                 .param("id", claim.messageId()).query(Boolean.class).single();
@@ -336,12 +338,14 @@ public class MessageStore {
                         update inbound_message
                         set status = case status when 'WAITING' then 'RECEIVED' else status end,
                             source = :source, control_id = :controlId, issues = cast(:issues as jsonb),
-                            patient_key = :patientKey,
+                            patient_key = :patientKey, writes = :writes,
                             patient_order = coalesce(patient_order, nextval('inbound_message_patient_order'))
                         """)
                 .param("source", source)
                 .param("controlId", controlId)
                 .param("patientKey", patientKey)
+                // As an array, which Spring passes on as it is. It would turn a list into several parameters.
+                .param("writes", writes.toArray(String[]::new))
                 .param("issues", json.writeValueAsString(issues))
                 .query(this::toMessage)
                 .optional()
@@ -369,17 +373,22 @@ public class MessageStore {
         return existsForSamePatient(id, "other.patient_order < message.patient_order and other.due_at is not null");
     }
 
-    /** Whether a message that arrived later has been used, or is going to be. */
+    /** Whether a message that arrived later and writes the same has been used, or is going to be. */
     private boolean hasNewerArrival(UUID id) {
         return existsForSamePatient(id, """
-                other.received_at > message.received_at
+                other.writes && message.writes
+                and other.received_at > message.received_at
                 and (other.status = 'SUCCEEDED' or other.due_at is not null)""");
     }
 
-    /** Whether a later message has been written, or may be about to be. One that is only waiting does not count. */
+    /**
+     * Whether a later message that writes the same has been written, or may be about to be. One that is only
+     * waiting does not count.
+     */
     private boolean hasNewerInUse(UUID id) {
         return existsForSamePatient(id, """
-                (other.patient_order > message.patient_order or other.received_at > message.received_at)
+                other.writes && message.writes
+                and (other.patient_order > message.patient_order or other.received_at > message.received_at)
                 and (other.status = 'SUCCEEDED'
                      or other.due_at > now() and exists (
                          select 1 from processing_attempt running

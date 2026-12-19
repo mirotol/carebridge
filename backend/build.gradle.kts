@@ -38,8 +38,11 @@ testing {
             useJUnitJupiter()
             dependencies {
                 implementation(project())
+                // For the helpers that build messages.
+                implementation(sourceSets.test.get().output)
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-structures-r4:$hapiFhirVersion")
+                implementation("org.flywaydb:flyway-core")
                 implementation("org.testcontainers:testcontainers-postgresql")
                 implementation("org.testcontainers:testcontainers-toxiproxy")
                 implementation("org.yaml:snakeyaml")

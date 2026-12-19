@@ -28,11 +28,17 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import io.github.mirotol.carebridge.fhir.AdmissionWriter;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.InvalidResourceException;
+import io.github.mirotol.carebridge.fhir.LabResultsWriter;
+import io.github.mirotol.carebridge.fhir.UcumUnits;
+import io.github.mirotol.carebridge.fhir.UnknownPatientException;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
+import io.github.mirotol.carebridge.hl7.LabMessages;
+import io.github.mirotol.carebridge.hl7.LabResults;
+import io.github.mirotol.carebridge.hl7.MessageContent;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
 import io.github.mirotol.carebridge.messaging.Claim;
@@ -58,7 +64,10 @@ class MessageProcessorTest {
     private final MessageStore messages = mock();
     private final MessageParser parser = mock();
     private final AdmissionWriter writer = mock();
-    private final MessageProcessor processor = new MessageProcessor(messages, parser, writer, RETRY);
+    private final LabResultsWriter labResultsWriter = mock();
+    private final UcumUnits units = mock();
+    private final MessageProcessor processor =
+            new MessageProcessor(messages, parser, writer, labResultsWriter, units, RETRY);
 
     @BeforeEach
     void parsesAnAdmissionWithOneWarning() {
@@ -68,12 +77,13 @@ class MessageProcessorTest {
     @Test
     void rejectsWhatCannotBeMappedAndNamesEveryFaultyField() {
         parses(admission("no such class", new Present<>("20260230")));
-        when(messages.recordReading(any(), any(), any(), any(), any())).thenReturn(message(MessageStatus.REJECTED));
+        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+                .thenReturn(message(MessageStatus.REJECTED));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.REJECTED);
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages).recordReading(eq(FIRST), eq("hospital-a"), eq("MSG1"), any(), issues.capture());
+        verify(messages).recordReading(eq(FIRST), eq("hospital-a"), eq("MSG1"), any(), any(), issues.capture());
         assertThat(issues.getValue()).filteredOn(MessageIssue::isError).extracting(MessageIssue::location)
                 .containsExactly("PV1-2", "PV1-44");
         verify(messages, never()).recordFailure(any(), anyBoolean(), any(), any());
@@ -82,7 +92,8 @@ class MessageProcessorTest {
 
     @Test
     void writesNothingIfTheMessageIsFinishedAfterReading() {
-        when(messages.recordReading(any(), any(), any(), any(), any())).thenReturn(message(MessageStatus.DUPLICATE));
+        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+                .thenReturn(message(MessageStatus.DUPLICATE));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.DUPLICATE);
         verifyNoInteractions(writer);
@@ -91,7 +102,8 @@ class MessageProcessorTest {
     @Test
     void writesNothingWhileAnEarlierMessageForThePatientIsUnfinished() {
         when(messages.recordReading(
-                eq(FIRST), eq("hospital-a"), eq("MSG1"), eq("https://a.example/mrn|1"), any()))
+                eq(FIRST), eq("hospital-a"), eq("MSG1"), eq("https://a.example/mrn|1"),
+                eq(List.of("admission")), any()))
                 .thenReturn(message(MessageStatus.WAITING));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.WAITING);
@@ -100,7 +112,7 @@ class MessageProcessorTest {
 
     @Test
     void writesAMessageThatIsWaitingForARetry() {
-        when(messages.recordReading(any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.RETRY_PENDING));
         when(writer.write(any())).thenReturn(List.of());
 
@@ -263,8 +275,61 @@ class MessageProcessorTest {
         assertThat(processor.process(FIRST)).isSameAs(current);
     }
 
-    private void parses(Admission admission) {
-        when(parser.parse(PAYLOAD)).thenReturn(new ParsedMessage("hospital-a", "MSG1", admission, List.of()));
+    @Test
+    void writesLabResultsAndKeepsTheWarningsOfTheWriter() {
+        parses(labResults("F"));
+        isReadable();
+        var noVisit = MessageIssue.warning(Code.UNKNOWN_VISIT, "PV1-19", "no such visit");
+        when(labResultsWriter.write(any())).thenReturn(List.of(noVisit));
+
+        processor.process(FIRST);
+
+        verify(messages).recordReading(eq(FIRST), eq("hospital-a"), eq("MSG1"),
+                eq("https://hospital-a.example/mrn|12345"),
+                eq(List.of("order https://hospital-a.example/lab1/order|L1",
+                        "order https://hospital-a.example/lab1/order|L2")), any());
+        verify(messages).recordSuccess(FIRST, List.of(WARNING, noVisit));
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void rejectsLabResultsThatCannotBeMapped() {
+        parses(labResults("no such status"));
+        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+                .thenReturn(message(MessageStatus.REJECTED));
+
+        assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.REJECTED);
+        verifyNoInteractions(labResultsWriter);
+    }
+
+    /** Not rejected, because the message may be fine, and not retried, because later messages would wait for it. */
+    @Test
+    void failsAtOnceIfThePatientIsUnknownAndTellsTheOperatorWhatToDo() {
+        parses(labResults("F"));
+        isReadable();
+        UnknownPatientException problem = mock();
+        when(problem.getMessage()).thenReturn("no patient");
+        when(labResultsWriter.write(any())).thenThrow(problem);
+
+        processor.process(FIRST);
+
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordFailure(eq(FIRST), eq(false), eq("no patient"), issues.capture());
+        assertThat(issues.getValue()).extracting(MessageIssue::code)
+                .containsExactly(Code.UNKNOWN_CODE, Code.UNKNOWN_PATIENT);
+        assertThat(issues.getValue().getLast().description()).contains("retry this message once");
+        verify(messages, never()).recordRetry(any(), any(), any(), any());
+    }
+
+    private void parses(MessageContent content) {
+        when(parser.parse(PAYLOAD)).thenReturn(new ParsedMessage("hospital-a", "MSG1", content, List.of()));
+    }
+
+    /** Two orders with one result each. */
+    private static LabResults labResults(String status) {
+        String order = "OBR|1||%s^LAB1|24326-1^Electrolytes^LN|||202612190905|||||||||||||||||CH|F";
+        String result = "OBX|1|ST|2951-2^Sodium^LN||normal||||||" + status;
+        return LabMessages.readOrder(order.formatted("L1"), result, order.formatted("L2"), result);
     }
 
     private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
@@ -282,7 +347,7 @@ class MessageProcessorTest {
     }
 
     private void isReadable() {
-        when(messages.recordReading(any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.RECEIVED, WARNING));
     }
 

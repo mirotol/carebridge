@@ -2,8 +2,8 @@
 
 How an HL7 v2.5.1 message with lab results becomes FHIR `DiagnosticReport` and `Observation` resources.
 
-> **CareBridge does not accept these messages yet.** The translation exists and is tested, but nothing writes its
-> result to the FHIR server. A lab result that is sent now is rejected at MSH-9.
+> **CareBridge does not accept these messages yet.** Reading, translating and writing them exists and is tested, but the
+> rules for corrections are still missing. A lab result that is sent now is rejected at MSH-9.
 
 The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/): the segment maps for
 [OBR](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-obr-to-diagnosticreport.html) and
@@ -21,7 +21,7 @@ third OBX segment, counted through the whole message.
 |---|---|---|---|---|
 | PID-3 | Medical record number | finds the `Patient` | Rejected | Rejected |
 | PID-7 | Birth date | only checks that it is the same patient | Not checked | Rejected |
-| PV1-19 | Visit number | finds the `Encounter` | No link | Warning, no link |
+| PV1-19 | Visit number | finds the `Encounter` | No link | Warning, no link. [See below](#finding-what-exists) |
 | OBR-3 or ORC-3 | Filler order number | `DiagnosticReport.identifier` | Rejected | Rejected |
 | OBR-4 | What was ordered | `DiagnosticReport.code` | Rejected | [See codes](#codes) |
 | OBR-7, OBR-8 | Start and end of the observation | `DiagnosticReport.effective[x]` | Kept | Rejected |
@@ -76,6 +76,22 @@ that it corrects. So CareBridge makes one from:
 The parts are joined with `/`, and special characters within a part are percent-encoded, so that two different results
 never get the same identifier. The text of OBX-3 is not used, because a laboratory may change it. If OBX-3 has text
 but no code, the message is rejected. An identifier can have 200 characters, because the FHIR server compares no more.
+
+## Finding what exists
+
+The patient, the visit, the reports and the results are found by their identifiers. New results are added to a report
+that exists, and results that the message does not mention stay as they are.
+
+| On the FHIR server | What happens |
+|---|---|
+| No patient has the record number | The message becomes `FAILED`, and nobody is created: a wrong birth date from the laboratory would later block the real admission. Once the admission has arrived, a person can retry the message |
+| Several patients have the record number, or the patient has another birth date | Rejected |
+| The visit belongs to another patient | Rejected |
+| No visit has the visit number, or several have | Written without a link to a visit, with a warning. A link that exists stays |
+| A report or a result belongs to another patient, or is there more than once | Rejected |
+
+All reports and results of a message are written in [one guarded transaction](../adr/0008-write-admissions-safely.md), so
+either all of them arrive or none. Writing the same message again changes nothing.
 
 ## Values
 
