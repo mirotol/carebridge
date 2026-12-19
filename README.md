@@ -121,6 +121,7 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
 |---|---|
 | `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `503`: stored, but could not be written to the FHIR server. An exact repeat is answered like the first message |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
+| `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:

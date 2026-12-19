@@ -49,7 +49,7 @@ public class PatientDirectory {
                     .map(PatientSummaryMapper::toSummary)
                     .toList();
         } catch (BaseServerResponseException e) {
-            throw FhirServerException.from(e, client);
+            throw FhirServerException.from(e);
         }
     }
 }

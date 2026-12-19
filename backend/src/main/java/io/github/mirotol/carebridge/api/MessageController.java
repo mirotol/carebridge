@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.api;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -10,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 
 @RestController
 class MessageController {
@@ -24,5 +26,11 @@ class MessageController {
     InboundMessage find(@PathVariable UUID id) {
         return messages.find(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No message has this ID"));
+    }
+
+    @GetMapping("/api/messages/{id}/attempts")
+    List<ProcessingAttempt> findAttempts(@PathVariable UUID id) {
+        find(id);
+        return messages.findAttempts(id);
     }
 }

@@ -75,7 +75,7 @@ class MessageIntakeTest {
 
         intake.receive(PAYLOAD);
 
-        verify(messages).recordOutcome(ID, MessageStatus.SUCCEEDED, List.of(WARNING));
+        verify(messages).recordSuccess(ID, List.of(WARNING));
     }
 
     @Test
@@ -86,19 +86,35 @@ class MessageIntakeTest {
 
         intake.receive(PAYLOAD);
 
-        verify(messages).recordOutcome(ID, MessageStatus.REJECTED, List.of(WARNING, doubt));
+        verify(messages).recordRejection(ID, List.of(WARNING, doubt));
     }
 
     @ParameterizedTest
-    @ValueSource(classes = {FhirServerException.class, InvalidResourceException.class})
-    void recordsAFailureThatIsNotTheFaultOfTheMessage(Class<? extends RuntimeException> problem) {
+    @ValueSource(booleans = {true, false})
+    void recordsWhetherAFailureOfTheServerMayPass(boolean temporary) {
+        FhirServerException problem = mock();
+        when(problem.isTemporary()).thenReturn(temporary);
+        when(problem.getMessage()).thenReturn("HTTP status");
+
+        recordsAFailure(problem, temporary, "HTTP status");
+    }
+
+    @Test
+    void recordsThatAnInvalidResourceNeedsAPerson() {
+        InvalidResourceException problem = mock();
+        when(problem.getMessage()).thenReturn("not valid at Encounter.class");
+
+        recordsAFailure(problem, false, "not valid at Encounter.class");
+    }
+
+    private void recordsAFailure(RuntimeException problem, boolean temporary, String reason) {
         isReadable();
-        when(writer.write(any())).thenThrow(mock(problem));
+        when(writer.write(any())).thenThrow(problem);
 
         intake.receive(PAYLOAD);
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages).recordOutcome(any(), eq(MessageStatus.FAILED), issues.capture());
+        verify(messages).recordFailure(eq(ID), eq(temporary), eq(reason), issues.capture());
         assertThat(issues.getValue()).extracting(MessageIssue::code)
                 .containsExactly(Code.UNKNOWN_CODE, Code.NOT_WRITTEN);
     }

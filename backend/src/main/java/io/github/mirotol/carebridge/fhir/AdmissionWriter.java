@@ -52,7 +52,7 @@ public class AdmissionWriter {
     /**
      * Returns the reasons why this admission must not be written, or an empty list once it has been.
      *
-     * @throws FhirServerException      if the server cannot be reached or refuses the admission
+     * @throws FhirServerException      if the server gives no usable answer or refuses the admission
      * @throws InvalidResourceException if the result would not be valid FHIR
      */
     public List<MessageIssue> write(AdmissionChanges changes) {
@@ -63,11 +63,11 @@ public class AdmissionWriter {
                 // Somebody else changed the same patient or visit after we read it. Start again from
                 // the new version, or their change would be lost.
                 if (attempt == MAX_ATTEMPTS) {
-                    throw FhirServerException.from(e, client);
+                    throw FhirServerException.from(e);
                 }
                 pauseBeforeAttempt(attempt + 1);
             } catch (BaseServerResponseException e) {
-                throw FhirServerException.from(e, client);
+                throw FhirServerException.from(e);
             }
         }
     }
