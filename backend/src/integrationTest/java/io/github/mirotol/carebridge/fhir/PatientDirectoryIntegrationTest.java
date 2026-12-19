@@ -9,6 +9,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 
 import org.hl7.fhir.r4.model.Bundle;
@@ -37,6 +39,8 @@ class PatientDirectoryIntegrationTest {
     private static final String PATIENT_ID = "73ce888a-1c46-3680-1655-5a982efc222d";
     private static final PatientIdentifier PATIENT_MRN =
             new PatientIdentifier("http://hospital.smarthealthit.org", PATIENT_ID);
+    private static final PatientSummary PATIENT = new PatientSummary(
+            PATIENT_ID, "Ms. Raye931 Charline650 Koss676", "1960-06-03", "female", List.of(PATIENT_MRN));
 
     @Autowired
     private PatientDirectory directory;
@@ -62,26 +66,42 @@ class PatientDirectoryIntegrationTest {
 
     @Test
     void findsAPatientByMedicalRecordNumber() {
-        assertThat(directory.findByIdentifier(PATIENT_MRN)).containsExactly(new PatientSummary(
-                PATIENT_ID, "Ms. Raye931 Charline650 Koss676", "1960-06-03", "female", List.of(PATIENT_MRN)));
+        assertThat(directory.findByIdentifier(PATIENT_MRN)).isEqualTo(new PatientMatches(List.of(PATIENT), false));
     }
 
     @Test
     void doesNotMatchTheSameValueFromAnotherSystem() {
-        assertThat(directory.findByIdentifier(new PatientIdentifier("http://other.example/mrn", PATIENT_ID)))
+        assertThat(directory.findByIdentifier(new PatientIdentifier("http://other.example/mrn", PATIENT_ID)).patients())
                 .isEmpty();
     }
 
     @Test
     void findsPatientsByTheStartOfTheFamilyNameIgnoringCase() {
-        assertThat(directory.findByFamilyName("koss"))
+        assertThat(directory.findByFamilyName("koss").patients())
                 .extracting(PatientSummary::resourceId)
                 .containsExactly(PATIENT_ID);
     }
 
     @Test
     void returnsNothingForAnUnknownName() {
-        assertThat(directory.findByFamilyName("Nosuchfamily")).isEmpty();
+        assertThat(directory.findByFamilyName("Nosuchfamily")).isEqualTo(new PatientMatches(List.of(), false));
+    }
+
+    @Test
+    void showsAPatientWithEveryVisit() {
+        PatientDetails details = directory.find(PATIENT_ID).orElseThrow();
+
+        assertThat(details.patient()).isEqualTo(PATIENT);
+        assertThat(details.hasMoreVisits()).isFalse();
+        assertThat(details.visits()).hasSize(33)
+                .isSortedAccordingTo(Comparator.comparing(
+                        (Visit visit) -> OffsetDateTime.parse(visit.start()).toInstant()).reversed())
+                .allSatisfy(visit -> {
+                    // This data has a text for every type, but only a code for the class.
+                    assertThat(visit.types()).isNotEmpty().allSatisfy(type -> assertThat(type.text()).isNotBlank());
+                    assertThat(visit.visitClass().code()).isNotBlank();
+                    assertThat(visit.visitClass().display()).isNull();
+                });
     }
 
     @Test

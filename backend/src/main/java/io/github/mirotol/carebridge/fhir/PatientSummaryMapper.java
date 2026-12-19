@@ -8,7 +8,7 @@ import org.hl7.fhir.r4.model.Patient;
 
 final class PatientSummaryMapper {
 
-    private static final String IDENTIFIER_TYPE = "http://terminology.hl7.org/CodeSystem/v2-0203";
+    static final String IDENTIFIER_TYPE = "http://terminology.hl7.org/CodeSystem/v2-0203";
     private static final String MEDICAL_RECORD_NUMBER = "MR";
 
     private PatientSummaryMapper() {

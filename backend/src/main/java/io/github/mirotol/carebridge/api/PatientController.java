@@ -1,17 +1,20 @@
 package io.github.mirotol.carebridge.api;
 
-import java.util.List;
-
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.github.mirotol.carebridge.fhir.PatientDetails;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
-import io.github.mirotol.carebridge.fhir.PatientSummary;
+import io.github.mirotol.carebridge.fhir.PatientMatches;
 
+/** Every answer contains patient data, so no browser or proxy may keep a copy. */
 @RestController
 class PatientController {
 
@@ -22,21 +25,33 @@ class PatientController {
     }
 
     @GetMapping(path = "/api/patients", params = {"family", "!identifier"})
-    List<PatientSummary> findByFamilyName(@RequestParam String family) {
+    ResponseEntity<PatientMatches> findByFamilyName(@RequestParam String family) {
         if (family.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The family name is empty");
         }
-        return patients.findByFamilyName(family);
+        return neverCached(patients.findByFamilyName(family));
     }
 
     @GetMapping(path = "/api/patients", params = {"identifier", "!family"})
-    List<PatientSummary> findByIdentifier(@RequestParam String identifier) {
+    ResponseEntity<PatientMatches> findByIdentifier(@RequestParam String identifier) {
         PatientIdentifier parsed;
         try {
             parsed = PatientIdentifier.parse(identifier);
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The identifier must be system|value", e);
         }
-        return patients.findByIdentifier(parsed);
+        return neverCached(patients.findByIdentifier(parsed));
+    }
+
+    /** @param id the FHIR server's own ID, as in the search results, not a medical record number */
+    @GetMapping("/api/patients/{id}")
+    ResponseEntity<PatientDetails> find(@PathVariable String id) {
+        return patients.find(id)
+                .map(PatientController::neverCached)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No patient has this ID"));
+    }
+
+    private static <T> ResponseEntity<T> neverCached(T body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 }

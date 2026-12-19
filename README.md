@@ -22,7 +22,7 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 |---|---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results |
 | Reproducible synthetic dataset | Operator UI |
-| Patient search by name or identifier | MLLP transport, authentication |
+| Patient search by name or identifier; a patient's visits | MLLP transport, authentication |
 | HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
@@ -123,16 +123,47 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
   'identifier=http://hospital.smarthealthit.org|73ce888a-1c46-3680-1655-5a982efc222d'
 ```
 
+Use the `resourceId` from the answer to see the patient's visits:
+
+```bash
+curl http://127.0.0.1:8080/api/patients/73ce888a-1c46-3680-1655-5a982efc222d
+```
+
+This is the visit from the admission message above, when you look up that patient:
+
+```json
+{
+  "resourceId": "1001",
+  "visitNumbers": [{ "system": "https://hospital-a.example/visit", "value": "V9001" }],
+  "status": "in-progress",
+  "visitClass": {
+    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+    "code": "IMP",
+    "display": "inpatient encounter"
+  },
+  "types": [],
+  "start": "2026-12-19T08:15:00-05:00",
+  "end": null
+}
+```
+
+Times are shown as they were recorded, with the hospital's own offset. Anything the FHIR server does not know is `null`
+or an empty list. A code without a `display` has none on the server, and CareBridge does not make one up.
+
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
-| `GET /api/messages/{id}/payload` | Show the original message as text. It contains patient data, so it is never cached. `�` marks bytes that do not fit the message's character set |
+| `GET /api/messages/{id}/payload` | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
 | `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because a newer message for the same patient has been used |
-| `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
+| `GET /api/patients?family=` or `?identifier=system\|value` | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
+| `GET /api/patients/{id}` | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
+
+Answers with patient data (the original message and everything about patients) carry `Cache-Control: no-store`, so that
+no browser or proxy keeps a copy.
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:
 

@@ -17,7 +17,7 @@ class FhirServerErrorHandler {
 
     @ExceptionHandler
     ProblemDetail fhirServerUnavailable(FhirServerException e) {
-        log.warn("Patient search failed: {}", e.getMessage());
+        log.warn("Patient lookup failed: {}", e.getMessage());
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
                 "The FHIR server did not complete the request");
     }

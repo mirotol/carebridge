@@ -98,7 +98,7 @@ The second message was not tried while it waited. It was written right after the
 
 ```bash
 curl -s -G http://127.0.0.1:8080/api/patients \
-  --data-urlencode 'identifier=https://hospital-a.example/mrn|12345' | jq -r '.[].name'
+  --data-urlencode 'identifier=https://hospital-a.example/mrn|12345' | jq -r '.patients[].name'
 curl -s -G http://127.0.0.1:8090/fhir/Encounter \
   --data-urlencode 'subject:Patient.identifier=https://hospital-a.example/mrn|12345' | jq .total
 ```

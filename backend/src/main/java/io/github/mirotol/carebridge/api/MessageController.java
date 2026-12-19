@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
+import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.hl7.MessageText;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
@@ -69,7 +70,7 @@ class MessageController {
         return messages.findAttempts(id);
     }
 
-    /** The only answer that contains patient data from a message, so no browser or proxy may keep a copy. */
+    /** Contains patient data, like the answers about patients, so no browser or proxy may keep a copy. */
     @GetMapping("/api/messages/{id}/payload")
     ResponseEntity<String> findPayload(@PathVariable UUID id) {
         byte[] payload = messages.findPayload(id).orElseThrow(MessageController::unknownMessage);
@@ -84,12 +85,14 @@ class MessageController {
      * which is a reason to reject a message, or nobody, for example if it has not been written yet.
      */
     @GetMapping("/api/messages/{id}/patients")
-    List<PatientSummary> findPatients(@PathVariable UUID id) {
+    ResponseEntity<List<PatientSummary>> findPatients(@PathVariable UUID id) {
         find(id);
-        return messages.findPatientKey(id)
+        List<PatientSummary> found = messages.findPatientKey(id)
                 .map(PatientIdentifier::parse)
                 .map(patients::findByIdentifier)
+                .map(PatientMatches::patients)
                 .orElse(List.of());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(found);
     }
 
     private static MessageCursor parse(String cursor) {

@@ -185,7 +185,7 @@ class MessageIntakeIntegrationTest {
         assertThat(send(admission("REUSE-1"), HttpStatus.CREATED)).isEqualTo(first);
         http.get().uri(uri -> uri.path("/api/patients")
                         .queryParam("identifier", "https://hospital-a.example/mrn|REUSE-OTHER").build())
-                .exchange().expectStatus().isOk().expectBody().json("[]");
+                .exchange().expectStatus().isOk().expectBody().json("{\"patients\": [], \"hasMore\": false}");
     }
 
     @Test
