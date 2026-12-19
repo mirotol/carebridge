@@ -4,6 +4,7 @@ import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.INVALID_VALUE;
 
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 
 import io.github.mirotol.carebridge.hl7.FieldValue;
@@ -41,5 +42,25 @@ final class DateTimes {
                     "The " + name + " is not a valid HL7 time, or the clocks skipped it"));
             return new FieldValue.Absent<>();
         }
+    }
+
+    /**
+     * Like {@link #toDateTime}, for a FHIR {@code instant}, which must be known to the second. A less precise
+     * time is left out with a warning, because adding zeros would claim something that nobody said.
+     *
+     * @see <a href="https://hl7.org/fhir/R4/datatypes.html#instant">instant</a>
+     */
+    static FieldValue<String> toInstant(
+            FieldValue<String> field, ZoneId zone, String location, String name, List<MessageIssue> issues) {
+        var found = new ArrayList<MessageIssue>();
+        FieldValue<String> time = toDateTime(field, zone, location, name, found);
+        if (time instanceof FieldValue.Present
+                && field instanceof FieldValue.Present<String>(var text) && !Hl7Time.isPreciseToTheSecond(text)) {
+            issues.add(MessageIssue.warning(INVALID_VALUE, location,
+                    "The " + name + " is not precise to the second, so it was left out"));
+            return new FieldValue.Absent<>();
+        }
+        issues.addAll(found);
+        return time;
     }
 }
