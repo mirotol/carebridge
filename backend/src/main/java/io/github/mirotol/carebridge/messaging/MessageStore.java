@@ -11,7 +11,9 @@ import java.util.stream.Stream;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionOperations;
 
+import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 import tools.jackson.databind.json.JsonMapper;
 
 @Repository
@@ -29,18 +31,31 @@ public class MessageStore {
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    /** Keeps a message and its attempts in step: both change, or neither does. */
+    private final TransactionOperations transaction;
 
-    MessageStore(JdbcClient jdbc, JsonMapper json) {
+    MessageStore(JdbcClient jdbc, JsonMapper json, TransactionOperations transaction) {
         this.jdbc = jdbc;
         this.json = json;
+        this.transaction = transaction;
     }
 
-    /** Saves the payload byte for byte. Once this returns, the message survives a crash. */
+    /**
+     * Saves the payload byte for byte and starts the first attempt to process it. Once this returns,
+     * the message survives a crash.
+     */
     public InboundMessage save(byte[] payload) {
-        return jdbc.sql("insert into inbound_message (payload) values (:payload) returning " + COLUMNS)
-                .param("payload", payload)
-                .query(this::toMessage)
-                .single();
+        return transaction.execute(status -> {
+            InboundMessage message = jdbc
+                    .sql("insert into inbound_message (payload) values (:payload) returning " + COLUMNS)
+                    .param("payload", payload)
+                    .query(this::toMessage)
+                    .single();
+            jdbc.sql("insert into processing_attempt (message_id, number) values (:id, 1)")
+                    .param("id", message.id())
+                    .update();
+            return message;
+        });
     }
 
     /**
@@ -49,29 +64,87 @@ public class MessageStore {
      * is the same, and REJECTED when it is not.
      */
     public InboundMessage recordReading(UUID id, String source, String controlId, List<MessageIssue> issues) {
-        MessageStatus status = issues.stream().anyMatch(MessageIssue::isError)
-                ? MessageStatus.REJECTED : MessageStatus.RECEIVED;
+        boolean rejected = issues.stream().anyMatch(MessageIssue::isError);
         try {
-            return jdbc.sql("""
-                            update inbound_message
-                            set status = :status, source = :source, control_id = :controlId,
-                                issues = cast(:issues as jsonb)
-                            where id = :id
-                            returning\s""" + COLUMNS)
-                    .param("status", status.name())
-                    .param("source", source)
-                    .param("controlId", controlId)
-                    .param("issues", json.writeValueAsString(issues))
-                    .param("id", id)
-                    .query(this::toMessage)
-                    .single();
+            return transaction.execute(status -> {
+                if (rejected) {
+                    finishAttempt(id, Outcome.REJECTED, null);
+                }
+                return jdbc.sql("""
+                                update inbound_message
+                                set status = :status, source = :source, control_id = :controlId,
+                                    issues = cast(:issues as jsonb)
+                                where id = :id
+                                returning\s""" + COLUMNS)
+                        .param("status", (rejected ? MessageStatus.REJECTED : MessageStatus.RECEIVED).name())
+                        .param("source", source)
+                        .param("controlId", controlId)
+                        .param("issues", json.writeValueAsString(issues))
+                        .param("id", id)
+                        .query(this::toMessage)
+                        .single();
+            });
         } catch (DuplicateKeyException e) {
-            return recordRepeat(id, source, controlId, issues);
+            // PostgreSQL refuses further statements in a failed transaction, so this needs its own.
+            return transaction.execute(status -> recordRepeat(id, source, controlId, issues));
         }
     }
 
-    /** Records how processing ended, with everything there is to say about the message. */
-    public InboundMessage recordOutcome(UUID id, MessageStatus status, List<MessageIssue> issues) {
+    /** Records that the message has been written to the FHIR server. */
+    public InboundMessage recordSuccess(UUID id, List<MessageIssue> issues) {
+        return finish(id, MessageStatus.SUCCEEDED, issues, Outcome.SUCCEEDED, null);
+    }
+
+    /** Records that the message turned out to be unusable after it had been read. */
+    public InboundMessage recordRejection(UUID id, List<MessageIssue> issues) {
+        return finish(id, MessageStatus.REJECTED, issues, Outcome.REJECTED, null);
+    }
+
+    /**
+     * Records a failure that is not the fault of the message.
+     *
+     * @param temporary whether the same attempt may succeed later, without anybody changing anything
+     * @param reason    for the person who investigates. It must never contain patient data.
+     */
+    public InboundMessage recordFailure(UUID id, boolean temporary, String reason, List<MessageIssue> issues) {
+        return finish(id, MessageStatus.FAILED, issues,
+                temporary ? Outcome.TEMPORARY_FAILURE : Outcome.PERMANENT_FAILURE, reason);
+    }
+
+    /** Every attempt to process a message, oldest first. */
+    public List<ProcessingAttempt> findAttempts(UUID id) {
+        return jdbc.sql("""
+                        select number, started_at, finished_at, outcome, reason
+                        from processing_attempt
+                        where message_id = :id
+                        order by number
+                        """)
+                .param("id", id)
+                .query(MessageStore::toAttempt)
+                .list();
+    }
+
+    private InboundMessage finish(
+            UUID id, MessageStatus status, List<MessageIssue> issues, Outcome outcome, String reason) {
+        return transaction.execute(transactionStatus -> {
+            finishAttempt(id, outcome, reason);
+            return update(id, status, issues);
+        });
+    }
+
+    private void finishAttempt(UUID id, Outcome outcome, String reason) {
+        jdbc.sql("""
+                        update processing_attempt
+                        set finished_at = now(), outcome = :outcome, reason = :reason
+                        where message_id = :id and finished_at is null
+                        """)
+                .param("outcome", outcome.name())
+                .param("reason", reason)
+                .param("id", id)
+                .update();
+    }
+
+    private InboundMessage update(UUID id, MessageStatus status, List<MessageIssue> issues) {
         return jdbc.sql("""
                         update inbound_message
                         set status = :status, issues = cast(:issues as jsonb)
@@ -106,6 +179,7 @@ public class MessageStore {
                 .query((row, rowNumber) ->
                         new Original(row.getObject("id", UUID.class), row.getBoolean("same_content")))
                 .single();
+        finishAttempt(id, original.sameContent() ? Outcome.DUPLICATE : Outcome.REJECTED, null);
         // What is wrong with a duplicate is already recorded with the original.
         List<MessageIssue> repeatIssues = original.sameContent() ? List.of()
                 : Stream.concat(issues.stream(), Stream.of(REUSED_CONTROL_ID)).toList();
@@ -123,6 +197,17 @@ public class MessageStore {
                 .param("id", id)
                 .query(this::toMessage)
                 .single();
+    }
+
+    private static ProcessingAttempt toAttempt(ResultSet row, int rowNumber) throws SQLException {
+        OffsetDateTime finishedAt = row.getObject("finished_at", OffsetDateTime.class);
+        String outcome = row.getString("outcome");
+        return new ProcessingAttempt(
+                row.getInt("number"),
+                row.getObject("started_at", OffsetDateTime.class).toInstant(),
+                finishedAt == null ? null : finishedAt.toInstant(),
+                outcome == null ? null : Outcome.valueOf(outcome),
+                row.getString("reason"));
     }
 
     private InboundMessage toMessage(ResultSet row, int rowNumber) throws SQLException {

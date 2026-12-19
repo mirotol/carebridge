@@ -68,14 +68,22 @@ class MessageIntake {
         try {
             List<MessageIssue> doubts = writer.write(changes);
             return doubts.isEmpty()
-                    ? messages.recordOutcome(message.id(), MessageStatus.SUCCEEDED, message.issues())
-                    : messages.recordOutcome(message.id(), MessageStatus.REJECTED, withWarnings(message, doubts));
-        } catch (FhirServerException | InvalidResourceException e) {
-            log.warn("Message {} was not written: {}", message.id(), e.getMessage());
-            return messages.recordOutcome(message.id(), MessageStatus.FAILED, withWarnings(message, List.of(
-                    MessageIssue.error(MessageIssue.Code.NOT_WRITTEN, null,
-                            "The admission could not be written to the FHIR server"))));
+                    ? messages.recordSuccess(message.id(), message.issues())
+                    : messages.recordRejection(message.id(), withWarnings(message, doubts));
+        } catch (FhirServerException e) {
+            return fail(message, e.isTemporary(), e.getMessage());
+        } catch (InvalidResourceException e) {
+            // Somebody has to correct our mapping, or the resource that is already on the server.
+            return fail(message, false, e.getMessage());
         }
+    }
+
+    private InboundMessage fail(InboundMessage message, boolean temporary, String reason) {
+        log.warn("Message {} was not written ({}): {}",
+                message.id(), temporary ? "temporary" : "permanent", reason);
+        return messages.recordFailure(message.id(), temporary, reason, withWarnings(message, List.of(
+                MessageIssue.error(MessageIssue.Code.NOT_WRITTEN, null,
+                        "The admission could not be written to the FHIR server"))));
     }
 
     private static List<MessageIssue> withWarnings(InboundMessage message, List<MessageIssue> errors) {
