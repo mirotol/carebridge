@@ -8,8 +8,10 @@ import { POLL_INTERVAL_MS } from '../queryClient'
 import { Loading, NotReachable, OutOfDate } from '../Refreshing'
 import { Time } from '../time'
 import { OriginalMessage } from './OriginalMessage'
+import { Retry } from './Retry'
 import { bySeverity, isUnfinished, OUTCOMES, STATUSES, warningsOf } from './status'
 import { StatusBadge } from './StatusBadge'
+import { mayChange, useRetry } from './useRetry'
 
 export function MessageDetailPage() {
   const { id = '' } = useParams()
@@ -18,11 +20,14 @@ export function MessageDetailPage() {
 }
 
 function MessageDetail({ id }: { id: string }) {
+  const retry = useRetry(id)
   const details = useQuery({
     queryKey: ['message', id],
     queryFn: ({ signal }) => fetchMessageDetails(id, signal),
-    refetchInterval: ({ state: { data } }) =>
-      data === undefined || (data !== null && isUnfinished(data.message)) ? POLL_INTERVAL_MS : false,
+    refetchInterval: ({ state: { data, status } }) =>
+      data === undefined || status === 'error' || (data !== null && mayChange(data, retry.result))
+        ? POLL_INTERVAL_MS
+        : false,
   })
 
   if (details.data === null) {
@@ -53,6 +58,7 @@ function MessageDetail({ id }: { id: string }) {
         )}
         <EarlierMessage message={message} />
       </section>
+      <Retry details={details.data} loadedAt={details.dataUpdatedAt} retry={retry} />
       <dl className="facts">
         <dt>Received</dt>
         <dd>

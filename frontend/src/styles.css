@@ -87,7 +87,8 @@ button:hover:enabled {
   background: var(--busy-soft);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   color: var(--muted);
   cursor: default;
 }
@@ -183,6 +184,28 @@ main {
   border-color: var(--bad);
   background: var(--bad-soft);
   color: var(--bad);
+}
+
+.notice-good {
+  border-color: var(--good);
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.notice-busy {
+  border-color: var(--busy);
+  background: var(--busy-soft);
+  color: var(--busy);
+}
+
+/* What appears after the operator has asked for something. */
+.result:not(:empty) {
+  margin-top: 0.75rem;
+}
+
+.result > :last-child,
+.notice > :last-child {
+  margin-bottom: 0;
 }
 
 /* Status */

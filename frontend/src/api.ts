@@ -56,6 +56,12 @@ export interface MessageDetails {
 /** A server that hangs must count as a failure. Otherwise old data would look up to date. */
 const TIMEOUT_MS = 10_000
 
+/**
+ * For requests that make CareBridge ask the FHIR server. It waits up to 12 seconds for each of a few answers, and
+ * giving up before it does would look as if CareBridge itself could not be reached.
+ */
+const FHIR_TIMEOUT_MS = 40_000
+
 async function request(path: string, signal: AbortSignal): Promise<Response> {
   return fetch(path, {
     cache: 'no-store',
@@ -108,4 +114,23 @@ export async function fetchMessageDetails(
 export async function fetchOriginal(id: string, signal: AbortSignal): Promise<string> {
   const response = await requestOk(`/api/messages/${encodeURIComponent(id)}/payload`, signal)
   return response.text()
+}
+
+export type RetryAnswer = { kind: 'tried'; message: InboundMessage } | { kind: 'refused'; reason: string }
+
+/**
+ * Makes one attempt to process a failed message, which can take minutes if the FHIR server is slow. An error does
+ * not mean that the retry failed: the attempt may be running, or finished with its answer lost.
+ */
+export async function retryMessage(id: string): Promise<RetryAnswer> {
+  const path = `/api/messages/${encodeURIComponent(id)}/retry`
+  const response = await fetch(path, { method: 'POST', signal: AbortSignal.timeout(FHIR_TIMEOUT_MS) })
+  if (response.status === 409) {
+    const problem: { detail: string } = await response.json()
+    return { kind: 'refused', reason: problem.detail }
+  }
+  if (!response.ok) {
+    throw new Error(`${path} answered ${response.status}`)
+  }
+  return { kind: 'tried', message: await response.json() }
 }

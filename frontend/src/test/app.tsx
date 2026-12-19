@@ -1,27 +1,27 @@
-import { QueryClientProvider } from '@tanstack/react-query'
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 
-import type { InboundMessage } from '../api'
+import type { InboundMessage, ProcessingAttempt } from '../api'
 import { createQueryClient, POLL_INTERVAL_MS } from '../queryClient'
 import { routes } from '../routes'
 
 /** Answers a request, or fails it by throwing. The path includes the query. */
-export type Answer = (path: string) => unknown
+export type Answer = (path: string, method: string) => unknown
 
 /**
  * Opens the real application at an address, with a stand-in for the API. An answer is sent as JSON,
- * unless it is a Response. The clock is fake, so that polling happens when a test asks for it.
+ * unless it is a Response. Requests are recorded by path, with the method in front if it is not GET. The clock is fake, so that polling happens when a test asks for it.
  */
 export function openApp(address: string, answer: Answer) {
   const requests: string[] = []
   const server = { answer }
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  vi.stubGlobal('fetch', async (path: string) => {
-    requests.push(path)
-    const body = await server.answer(path)
+  vi.stubGlobal('fetch', async (path: string, { method = 'GET' }: RequestInit) => {
+    requests.push(method === 'GET' ? path : `${method} ${path}`)
+    const body = await server.answer(path, method)
     return body instanceof Response ? body : Response.json(body)
   })
   const queryClient = createQueryClient()
@@ -56,4 +56,20 @@ export function aMessage(changes: Partial<InboundMessage> = {}): InboundMessage 
     issues: [],
     ...changes,
   }
+}
+
+export function anAttempt(changes: Partial<ProcessingAttempt> = {}): ProcessingAttempt {
+  return {
+    number: 1,
+    startedAt: '2026-12-19T08:30:00.2Z',
+    finishedAt: '2026-12-19T08:30:01Z',
+    outcome: 'SUCCEEDED',
+    reason: null,
+    ...changes,
+  }
+}
+
+/** Everything that the query cache holds at the moment, as text. */
+export function cached(queryClient: QueryClient): string {
+  return JSON.stringify(queryClient.getQueryCache().getAll().map((query) => [query.queryKey, query.state.data]))
 }
