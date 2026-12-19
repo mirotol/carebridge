@@ -14,16 +14,17 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-The FHIR foundation is complete. HL7 v2 admissions are in progress: messages are stored, parsed and
-checked, but not yet turned into FHIR.
+The FHIR foundation is complete. HL7 v2 admissions are in progress: messages are stored, checked and
+mapped to FHIR, but the result is not yet written to the FHIR server.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | Turning admissions and lab results into FHIR |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | Writing admissions to the FHIR server; lab results |
 | Reproducible synthetic dataset | Message history and retries |
 | Patient search by name or identifier | Operator UI, MLLP transport, authentication |
 | HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
-| Rejections that name every faulty field; repeated messages detected | |
+| Rejections that name the faulty fields; repeated messages detected | |
+| Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
 | Tests against a real FHIR server and databases in containers | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -94,6 +95,7 @@ Send it again and the answer is `409`, pointing to the first one. Send `adt-a01-
   "controlId": "MSG00002",
   "issues": [
     {
+      "severity": "ERROR",
       "code": "MISSING_VALUE",
       "location": "PID-3",
       "description": "There is no medical record number (an identifier of type MR)"
@@ -112,7 +114,7 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/messages/hl7` | Send an HL7 v2 message. `202`: stored and readable. `422`: rejected. `409`: control ID already used |
+| `POST /api/messages/hl7` | Send an HL7 v2 message. `202`: stored and usable, perhaps with warnings. `422`: rejected. `409`: control ID already used |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
 

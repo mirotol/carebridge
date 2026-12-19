@@ -30,6 +30,14 @@ class ArchitectureTest {
     }
 
     @Test
+    void mappingIsPure() {
+        noClasses().that().resideInAPackage("..carebridge.mapping..")
+                .should().dependOnClassesThat()
+                .resideInAnyPackage("org.springframework..", "java.sql..", "java.net..", "java.io..", "ca.uhn.hl7v2..")
+                .check(PRODUCTION_CODE);
+    }
+
+    @Test
     void nothingDependsOnTheEntryPoints() {
         classes().that().resideInAnyPackage("..carebridge.ingestion..", "..carebridge.api..")
                 .should().onlyHaveDependentClassesThat()

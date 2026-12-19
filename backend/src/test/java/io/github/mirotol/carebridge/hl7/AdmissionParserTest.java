@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -23,8 +24,10 @@ class AdmissionParserTest {
     private static final String PV1 = "PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN";
     private static final String MESSAGE = String.join("\r", MSH, EVN, PID, PV1) + "\r";
 
+    private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
+
     private final AdmissionParser parser = new AdmissionParser(new Hl7Properties(Map.of(
-            "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A",
+            "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK,
                     Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
                     Map.of("HOSP_A", "https://a.example/visit")))));
 
@@ -37,8 +40,35 @@ class AdmissionParserTest {
         assertThat(parsed.controlId()).isEqualTo("MSG00001");
         assertThat(parsed.admission()).isEqualTo(new Admission(
                 new AssignedIdentifier("https://a.example/mrn", "12345"),
+                new FieldValue.Present<>(new PersonName("Example", "Ada", "M", null, null)),
+                new FieldValue.Present<>("19700517"),
+                new FieldValue.Present<>("F"),
                 new AssignedIdentifier("https://a.example/visit", "V9001"),
-                "I"));
+                "I",
+                new FieldValue.Absent<>(),
+                new FieldValue.Absent<>(),
+                NEW_YORK));
+    }
+
+    @Test
+    void tellsDeletedFieldsFromAbsentOnes() {
+        Admission deleted = parse(MESSAGE.replace("Example^Ada^M^^^^L||19700517|F", "\"\"||\"\"|\"\"")).admission();
+        Admission absent = parse(MESSAGE.replace("Example^Ada^M^^^^L||19700517|F", "||||")).admission();
+
+        assertThat(deleted.name()).isEqualTo(new FieldValue.Deleted<>());
+        assertThat(deleted.birthDate()).isEqualTo(new FieldValue.Deleted<>());
+        assertThat(deleted.administrativeSex()).isEqualTo(new FieldValue.Deleted<>());
+        assertThat(absent.name()).isEqualTo(new FieldValue.Absent<>());
+        assertThat(absent.birthDate()).isEqualTo(new FieldValue.Absent<>());
+        assertThat(absent.administrativeSex()).isEqualTo(new FieldValue.Absent<>());
+    }
+
+    @Test
+    void prefersTheLegalName() {
+        Admission admission = parse(MESSAGE.replace("Example^Ada^M^^^^L", "Before^Ada^^^^^M~Example^Ada^^^^^L")).admission();
+
+        assertThat(admission.name())
+                .isEqualTo(new FieldValue.Present<>(new PersonName("Example", "Ada", null, null, null)));
     }
 
     static Stream<Arguments> acceptableVariations() {
