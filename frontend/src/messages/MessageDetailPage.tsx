@@ -7,6 +7,7 @@ import { NotFound } from '../NotFound'
 import { POLL_INTERVAL_MS } from '../queryClient'
 import { Loading, NotReachable, OutOfDate } from '../Refreshing'
 import { Time } from '../time'
+import { MessagePatients } from './MessagePatients'
 import { OriginalMessage } from './OriginalMessage'
 import { Retry } from './Retry'
 import { bySeverity, isUnfinished, OUTCOMES, STATUSES, warningsOf } from './status'
@@ -74,6 +75,7 @@ function MessageDetail({ id }: { id: string }) {
         </dd>
       </dl>
       <Problems issues={message.issues} />
+      <MessagePatients message={message} />
       <Original id={message.id} />
       <Attempts attempts={attempts} finished={!isUnfinished(message)} />
     </>
