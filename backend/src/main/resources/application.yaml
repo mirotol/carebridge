@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: carebridge
+  main:
+    banner-mode: "off"
+
+carebridge:
+  fhir:
+    base-url: ${FHIR_BASE_URL:http://127.0.0.1:8090/fhir}
+    connect-timeout: 2s
+    read-timeout: 10s
+
+logging:
+  level:
+    root: warn
