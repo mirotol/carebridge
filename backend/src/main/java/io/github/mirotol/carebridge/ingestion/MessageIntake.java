@@ -39,17 +39,29 @@ class MessageIntake {
     /**
      * Each step is saved before the next one starts. Whatever goes wrong later, the message is not
      * lost, and simultaneous copies of it are told apart before anything is written to FHIR.
+     *
+     * <p>A sender that repeats a message gets the first one back, with whatever has become of it, because
+     * it probably never saw our first answer.
      */
     InboundMessage receive(byte[] payload) {
         InboundMessage saved = messages.save(payload);
         ParsedMessage parsed = parser.parse(payload);
         if (parsed.admission() == null) {
-            return messages.recordReading(saved.id(), parsed.source(), parsed.controlId(), parsed.issues());
+            return answerTo(
+                    messages.recordReading(saved.id(), parsed.source(), parsed.controlId(), parsed.issues()));
         }
         MappedAdmission mapped = AdmissionMapper.map(parsed.admission());
         InboundMessage read =
                 messages.recordReading(saved.id(), parsed.source(), parsed.controlId(), mapped.issues());
-        return read.status() == MessageStatus.RECEIVED ? write(read, mapped.changes()) : read;
+        return read.status() == MessageStatus.RECEIVED ? write(read, mapped.changes()) : answerTo(read);
+    }
+
+    private InboundMessage answerTo(InboundMessage message) {
+        if (message.status() != MessageStatus.DUPLICATE) {
+            return message;
+        }
+        log.info("Message {} repeats message {}", message.id(), message.duplicateOf());
+        return messages.find(message.duplicateOf()).orElseThrow();
     }
 
     private InboundMessage write(InboundMessage message, AdmissionChanges changes) {

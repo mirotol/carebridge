@@ -90,8 +90,8 @@ curl -i http://127.0.0.1:8080/api/messages/hl7 \
   --data-binary @fixtures/hl7/adt-a01-admission.hl7
 ```
 
-The answer is `201`, and the patient and the visit are now on the FHIR server. Send it again and the answer is `409`,
-pointing to the first one. Send `adt-a01-missing-mrn.hl7` to see a rejection:
+The answer is `201`, and the patient and the visit are now on the FHIR server. Send it again and you get the
+same answer, but nothing is written twice. Send `adt-a01-missing-mrn.hl7` to see a rejection:
 
 ```json
 {
@@ -119,7 +119,7 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used. `503`: stored, but could not be written to the FHIR server |
+| `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `503`: stored, but could not be written to the FHIR server. An exact repeat is answered like the first message |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
 

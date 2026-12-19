@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -56,10 +57,14 @@ class MessageIntakeTest {
     }
 
     @Test
-    void doesNotWriteADuplicate() {
-        when(messages.recordReading(any(), any(), any(), any())).thenReturn(message(MessageStatus.DUPLICATE));
+    void answersADuplicateWithTheFirstMessageAndWritesNothing() {
+        var first = new InboundMessage(UUID.randomUUID(), MessageStatus.SUCCEEDED, Instant.EPOCH,
+                "hospital-a", "MSG1", null, List.of(WARNING));
+        when(messages.recordReading(any(), any(), any(), any())).thenReturn(new InboundMessage(
+                ID, MessageStatus.DUPLICATE, Instant.EPOCH, "hospital-a", "MSG1", first.id(), List.of()));
+        when(messages.find(first.id())).thenReturn(Optional.of(first));
 
-        assertThat(intake.receive(PAYLOAD).status()).isEqualTo(MessageStatus.DUPLICATE);
+        assertThat(intake.receive(PAYLOAD)).isEqualTo(first);
         verifyNoInteractions(writer);
     }
 

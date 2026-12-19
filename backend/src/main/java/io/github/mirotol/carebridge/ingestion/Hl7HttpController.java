@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import io.github.mirotol.carebridge.messaging.InboundMessage;
-import io.github.mirotol.carebridge.messaging.MessageStatus;
 
 /** Accepts HL7 v2 messages over HTTP. */
 @RestController
@@ -28,6 +27,7 @@ class Hl7HttpController {
 
     /**
      * Answers with the message record whatever the outcome, because the message is stored either way.
+     * A repeated message is answered like the first one.
      * Reads the raw stream so that the body is kept unchanged and never exceeds the limit in memory.
      */
     @PostMapping(path = "/api/messages/hl7", consumes = "application/hl7-v2")
@@ -41,18 +41,18 @@ class Hl7HttpController {
                     "The message is larger than " + MAX_MESSAGE_BYTES + " bytes");
         }
         InboundMessage message = intake.receive(payload);
-        return ResponseEntity.status(httpStatus(message.status()))
+        return ResponseEntity.status(httpStatus(message))
                 .location(URI.create("/api/messages/" + message.id()))
                 .body(message);
     }
 
-    private static HttpStatus httpStatus(MessageStatus status) {
-        return switch (status) {
+    private static HttpStatus httpStatus(InboundMessage message) {
+        return switch (message.status()) {
             case RECEIVED -> HttpStatus.ACCEPTED;
             case SUCCEEDED -> HttpStatus.CREATED;
-            case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
-            case DUPLICATE -> HttpStatus.CONFLICT;
+            case REJECTED -> message.duplicateOf() == null ? HttpStatus.UNPROCESSABLE_CONTENT : HttpStatus.CONFLICT;
             case FAILED -> HttpStatus.SERVICE_UNAVAILABLE;
+            case DUPLICATE -> throw new IllegalStateException("A duplicate is answered with the first message");
         };
     }
 }
