@@ -2,14 +2,16 @@
 
 This shows what CareBridge does when the FHIR server goes down while a hospital keeps sending. It takes a few minutes.
 
-Start everything [as the README describes](../README.md#run-it). You also need [`jq`](https://jqlang.org/). Run the
-commands from the repository root. Two messages are used, both about the same patient. The second one is a later
-admission with another surname:
+Start everything [as the README describes](../README.md#run-it), and open the operator UI at <http://127.0.0.1:8080>.
+Run the commands from the repository root. They send messages and stop the server. Everything else can be seen in the
+UI, which refreshes itself every few seconds.
 
-| File | Surname | Visit |
-|---|---|---|
-| `adt-a01-admission.hl7` | Example | V9001 |
-| `adt-a01-later-admission.hl7` | Married | V9002 |
+Two messages are used first, both about the same patient. The second one is a later admission with another surname:
+
+| File | Control ID | Surname | Visit |
+|---|---|---|---|
+| `adt-a01-admission.hl7` | MSG00001 | Example | V9001 |
+| `adt-a01-later-admission.hl7` | MSG00003 | Married | V9002 |
 
 Begin with empty databases. If you have sent these messages before, CareBridge recognizes them and only repeats its
 first answer.
@@ -23,43 +25,28 @@ docker compose -f infra/compose.yaml stop fhir-server
 ## 2. Send the first admission
 
 ```bash
-first=$(curl -s http://127.0.0.1:8080/api/messages/hl7 \
+curl -i http://127.0.0.1:8080/api/messages/hl7 \
   -H 'Content-Type: application/hl7-v2' \
-  --data-binary @fixtures/hl7/adt-a01-admission.hl7 | jq -r .id)
-curl -s "http://127.0.0.1:8080/api/messages/$first" | jq '{status, issues}'
+  --data-binary @fixtures/hl7/adt-a01-admission.hl7
 ```
 
-```json
-{
-  "status": "RETRY_PENDING",
-  "issues": [
-    {
-      "severity": "ERROR",
-      "code": "NOT_WRITTEN",
-      "location": null,
-      "description": "The admission could not be written to the FHIR server yet. CareBridge will try again"
-    }
-  ]
-}
-```
+The answer is `202`: the message is stored, and the sender need not do anything. Sending it again does no harm and gives
+the same answer.
 
-The HTTP status was `202`: the message is stored, and the sender need not do anything. Sending it again does no harm
-and gives the same answer.
+In the UI, the message is **Retrying**. Open it. Under **Attempts** you see why the last attempt failed:
+
+> No usable answer from the FHIR server (ConnectException)
 
 ## 3. Send the later admission
 
 ```bash
-second=$(curl -s http://127.0.0.1:8080/api/messages/hl7 \
+curl -i http://127.0.0.1:8080/api/messages/hl7 \
   -H 'Content-Type: application/hl7-v2' \
-  --data-binary @fixtures/hl7/adt-a01-later-admission.hl7 | jq -r .id)
-curl -s "http://127.0.0.1:8080/api/messages/$second" | jq -r .status
+  --data-binary @fixtures/hl7/adt-a01-later-admission.hl7
 ```
 
-```text
-WAITING
-```
-
-It has to wait for the first one. Otherwise a retry of the first message could later bring back the old surname.
+This message is **Waiting**. It has to wait for the first one. Otherwise a retry of the first message could later bring
+back the old surname.
 
 ## 4. Start the FHIR server again
 
@@ -67,55 +54,45 @@ It has to wait for the first one. Otherwise a retry of the first message could l
 docker compose -f infra/compose.yaml up --detach --wait fhir-server
 ```
 
-Now wait for the next attempt. The time between attempts doubles from 10 seconds, so it depends on how long the server
-was down:
-
-```bash
-until [ "$(curl -s "http://127.0.0.1:8080/api/messages/$second" | jq -r .status)" = SUCCEEDED ]; do sleep 2; done
-```
+Watch the list. Both messages become **Succeeded** without anybody doing anything. The time between attempts doubles
+from 10 seconds, so how long it takes depends on how long the server was down.
 
 ## 5. See what happened
 
-```bash
-for id in "$first" "$second"; do
-  curl -s "http://127.0.0.1:8080/api/messages/$id/attempts" | jq -r '.[] | "\(.number) \(.outcome) \(.reason // "")"'
-  echo
-done
-```
+Open both messages and compare their attempts, newest first:
 
-```text
-1 TEMPORARY_FAILURE No usable answer from the FHIR server (ConnectException)
-2 TEMPORARY_FAILURE No usable answer from the FHIR server (NoHttpResponseException)
-3 SUCCEEDED
+| MSG00001 | MSG00003 |
+|---|---|
+| Succeeded | Succeeded |
+| Temporary failure | Postponed |
+| Temporary failure | |
 
-1 POSTPONED
-2 SUCCEEDED
-```
+The number of failed attempts and their reasons depend on the timing. The second message was not tried while it waited.
+It was written right after the first one.
 
-The number of failed attempts and their reasons depend on the timing.
+Now choose **Find patient** in either message, and open the patient. There is one patient, Ada M Married, with the newer
+surname and both visits.
 
-The second message was not tried while it waited. It was written right after the first one.
+## 6. Let CareBridge give up
 
-```bash
-curl -s -G http://127.0.0.1:8080/api/patients \
-  --data-urlencode 'identifier=https://hospital-a.example/mrn|12345' | jq -r '.patients[].name'
-curl -s -G http://127.0.0.1:8090/fhir/Encounter \
-  --data-urlencode 'subject:Patient.identifier=https://hospital-a.example/mrn|12345' | jq .total
-```
-
-```text
-Ada M Married
-2
-```
-
-There is one patient, with the newer surname, and both visits.
-
-## If the outage lasts longer
-
-After 100 attempts, which take about 24 hours, the message becomes `FAILED` and waits for a person. This tries it again:
+After 100 attempts, which take about 24 hours, a message becomes **Failed** and waits for a person. To see this
+sooner, stop CareBridge with Ctrl+C and start it again with less patience:
 
 ```bash
-curl -s -X POST "http://127.0.0.1:8080/api/messages/$first/retry" | jq
+cd backend
+CAREBRIDGE_RETRY_MAXATTEMPTS=2 CAREBRIDGE_RETRY_FIRSTWAIT=2s ./gradlew bootRun
 ```
 
-Here the answer is `409`, because the message has already been written.
+Stop the FHIR server as in step 1. Then send a third admission, made from the second one:
+
+```bash
+sed 's/MSG00003/MSG00004/; s/V9002/V9003/' fixtures/hl7/adt-a01-later-admission.hl7 |
+  curl -i http://127.0.0.1:8080/api/messages/hl7 \
+    -H 'Content-Type: application/hl7-v2' --data-binary @-
+```
+
+A few seconds later it appears under **Needs attention**. Open it, start the FHIR server as in step 4, and choose
+**Try again now**. The retry works, and the message is **Succeeded**.
+
+CareBridge would have refused if a newer message for the same patient had been written in the meantime, because the
+retry could have brought back older data. [ADR 11](adr/0011-keep-messages-for-one-patient-in-order.md) explains this.

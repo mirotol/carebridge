@@ -12,6 +12,8 @@ build/
 out/
 node_modules/
 dist/
+test-results/
+playwright-report/
 /.cache/
 
 # Editors and operating systems

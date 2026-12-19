@@ -46,4 +46,5 @@ do not all return at once. After 100 attempts the message is `FAILED`, and a per
 - One worker handles one message at a time. A large backlog clears slowly, and more workers could share it.
 - Wrong credentials (401, 403) count as permanent. When authentication is added (M7), an expired login would fail every
   message, so this has to be reconsidered.
-- Nobody is told that a message has failed. Until the operator UI (M4) exists, somebody has to ask for its status.
+- Nobody is told that a message has failed. The operator UI lists it under "Needs attention", but somebody has to look
+  there.

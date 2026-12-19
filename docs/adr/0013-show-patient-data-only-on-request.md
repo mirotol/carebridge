@@ -1,0 +1,40 @@
+# 13. Show patient data only when somebody asks
+
+Accepted, December 2026
+
+## Context
+
+Somebody who investigates a failed message often needs to see what the hospital sent and whom it is about. Both are
+patient data. [ADR 4](0004-store-messages-before-processing.md) kept payloads out of every API response, which was safe
+but left the operator with a database client.
+
+Most of the work needs no patient data: the status, the faulty field and the reason are enough.
+
+## Decision
+
+- **The list and the details of a message stay free of patient data.** The problems name fields and never quote them.
+- **The original message has its own endpoint.** The UI calls it only when the operator chooses "Show original".
+- **The patient is looked up on request**, by the record number that CareBridge
+  [stores for the order of messages](0011-keep-messages-for-one-patient-in-order.md). The operator sees the patient as
+  they are on the FHIR server now. Storing the FHIR ID with each message would be more direct, but it would be one more
+  link to a person, and it could be out of date.
+- **No copies stay behind.** These answers carry
+  [`Cache-Control: no-store`](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5). The UI drops the data as soon
+  as it leaves the screen, instead of after the five minutes that its query library would
+  [keep it by default](https://tanstack.com/query/v5/docs/framework/react/reference/useQuery). Names and record numbers
+  are not in the addresses of the screens, in page titles or in browser storage, because the browser history would keep
+  them.
+
+## Consequences
+
+- **This is not access control.** There is no login until M7. Whoever can reach CareBridge can read every message, and
+  only the loopback address limits who that is. Nor does CareBridge record who has looked at what.
+- The search for a patient sends the name or record number as part of an API address. CareBridge does not log it, but a
+  proxy in front of it might.
+- The FHIR server does log it. The HAPI image writes the parameters of every search to its log, names and record numbers
+  included. That is acceptable for synthetic data only.
+- The address of a patient's screen contains the FHIR server's ID for that person, and it stays in the browser history.
+- Some messages have no stored record number, so their patient cannot be looked up: those rejected while they were read,
+  those that repeat a control ID, and those from before CareBridge stored the number (migration `V7`).
+- Several patients can share a record number. The UI then shows all of them and says that something is wrong.
+- After a reload the operator has to search again.

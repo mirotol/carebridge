@@ -352,7 +352,13 @@ main {
 }
 
 .messages .problem {
-  width: 45%;
+  width: 40%;
+}
+
+/* Side by side, they would take the width that the control ID needs. */
+.messages .badges {
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 /* Patients */
@@ -542,6 +548,10 @@ main > section > :last-child {
 
   .records td:empty {
     display: none;
+  }
+
+  .messages .badges {
+    flex-direction: row;
   }
 
   /* The column headings are hidden, and a date alone does not say what it means. */

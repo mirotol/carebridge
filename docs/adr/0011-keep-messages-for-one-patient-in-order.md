@@ -30,5 +30,6 @@ message could stop a whole hospital.
   outdated name needs the event times that M6 will compare.
 - Only `FAILED` messages can be restarted. Most rejected ones never got a place in the queue, so restarting them
   could undo newer data.
-- The message table now holds the record number in a column of its own. It is patient data and stays out of API
-  responses and logs.
+- The message table now holds the record number in a column of its own. It is patient data, so it stays out of the
+  logs, and the message list and details leave it out. CareBridge uses it to
+  [look up the patient of a message](0013-show-patient-data-only-on-request.md) on request.

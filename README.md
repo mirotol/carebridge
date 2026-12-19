@@ -32,9 +32,24 @@ keeps the message and tries again by itself: [see it happen](docs/outage-walkthr
 | Messages for one patient written in order; manual retry that cannot undo newer data | |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits | |
-| Tests against a real FHIR server and databases in containers | |
+| Tests against a real FHIR server and databases in containers, and of the whole path in a real browser | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
+
+## What it looks like
+
+Every message with its status and first problem. Here the FHIR server is down, so one message is tried again and
+another one for the same patient waits for it:
+
+![Message list in the operator UI. Messages are marked Waiting, Retrying, Succeeded, Duplicate and Rejected, and one that succeeded has a warning about field PV1-4.](docs/images/messages.png)
+
+CareBridge gave up on this message, so a person has to decide what to do:
+
+![Details of a failed message. The button "Try again now" is above the time, source, control ID and the problem: the admission could not be written to the FHIR server.](docs/images/failed-message.png)
+
+A patient as the FHIR server knows them, with visits in the hospital's own time, in summer and in winter:
+
+![Patient page for the invented patient Cara M Testcase with two visits. One starts at 09:40 UTC−05:00 in December, the other at 19:30 UTC−04:00 in July.](docs/images/patient.png)
 
 ## Architecture
 
@@ -71,6 +86,9 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Answer a repeat with the first outcome](docs/adr/0009-answer-a-repeat-with-the-first-outcome.md)
 - [Retry from the database, with leases](docs/adr/0010-retry-from-the-database.md)
 - [Keep messages for one patient in order](docs/adr/0011-keep-messages-for-one-patient-in-order.md)
+- [Serve the operator UI from the application](docs/adr/0012-serve-the-ui-from-the-application.md)
+- [Show patient data only when somebody asks](docs/adr/0013-show-patient-data-only-on-request.md)
+- [Page messages with a cursor, and cap patient results](docs/adr/0014-page-messages-with-a-cursor.md)
 
 ## Run it
 
@@ -201,6 +219,22 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run typecheck` | Checks the types |
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
+One more test uses the packaged application in a real browser, from the message to the patient's visit. It needs the
+FHIR server and databases from `./scripts/start.sh`. It starts CareBridge itself, on port 8081. From the repository
+root:
+
+```bash
+cd backend
+./gradlew bootJar
+cd ../frontend
+npx playwright install chromium
+npm run test:browser
+```
+
+The download is needed only once for each version of Playwright. Build the jar again after every change, because the
+test uses whatever jar is there. Each run leaves one more invented patient on the FHIR server. If the test fails,
+`npx playwright show-report` shows each step. Nobody has tried the UI in Safari or Firefox, or with a screen reader.
+
 ## Layout
 
 ```text
@@ -209,7 +243,7 @@ frontend/   operator UI (React, TypeScript)
 infra/      Docker Compose stack
 fixtures/   synthetic data
 scripts/    start, seed, regenerate fixtures
-docs/       roadmap, decision records, mapping table, walkthrough
+docs/       roadmap, decision records, mapping table, walkthrough, screenshots
 ```
 
 ## Security limits

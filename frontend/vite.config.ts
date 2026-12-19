@@ -11,6 +11,8 @@ export default defineConfig({
     proxy: { '/api': 'http://127.0.0.1:8080' },
   },
   test: {
+    // The browser test in e2e/ is for Playwright.
+    dir: 'src',
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
   },
