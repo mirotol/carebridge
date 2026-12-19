@@ -11,7 +11,6 @@ import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.UNSUPPORT
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -50,13 +49,6 @@ public class AdmissionParser {
 
     /** HL7 allows at most 199 characters in the versions with the longest limit. */
     private static final Pattern USABLE_CONTROL_ID = Pattern.compile("[\\x20-\\x7E]{1,199}");
-
-    /** Values of MSH-18. UTF-8 is a safe default, because HL7's own default, ASCII, is a subset of it. */
-    private static final Map<String, Charset> CHARACTER_SETS = Map.of(
-            "", StandardCharsets.UTF_8,
-            "ASCII", StandardCharsets.US_ASCII,
-            "UNICODE UTF-8", StandardCharsets.UTF_8,
-            "8859/1", StandardCharsets.ISO_8859_1);
 
     private final Hl7Properties properties;
 
@@ -123,7 +115,7 @@ public class AdmissionParser {
                 break;
             }
         }
-        Charset characterSet = CHARACTER_SETS.get(header.characterSet());
+        Charset characterSet = header.charset().orElse(null);
         if (characterSet == null) {
             issues.add(MessageIssue.error(UNSUPPORTED, "MSH-18",
                     "The character set must be empty, ASCII, UNICODE UTF-8 or 8859/1"));

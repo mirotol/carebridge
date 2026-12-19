@@ -1,6 +1,8 @@
 package io.github.mirotol.carebridge.hl7;
 
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -19,6 +21,13 @@ record MessageHeader(
 
     private static final int SHORTEST_HEADER = "MSH|^~\\&".length();
 
+    /** Values of MSH-18. UTF-8 is a safe default, because HL7's own default, ASCII, is a subset of it. */
+    private static final Map<String, Charset> CHARACTER_SETS = Map.of(
+            "", StandardCharsets.UTF_8,
+            "ASCII", StandardCharsets.US_ASCII,
+            "UNICODE UTF-8", StandardCharsets.UTF_8,
+            "8859/1", StandardCharsets.ISO_8859_1);
+
     /** Returns nothing if the payload does not start with an MSH segment. */
     static Optional<MessageHeader> read(byte[] payload) {
         // Latin-1 maps every byte to a character, so this cannot fail. The fields we need are ASCII.
@@ -36,6 +45,11 @@ record MessageHeader(
                 component(fields, 10, 1, componentSeparator),
                 component(fields, 12, 1, componentSeparator),
                 component(fields, 18, 1, componentSeparator)));
+    }
+
+    /** Returns nothing if MSH-18 names a character set that CareBridge does not support. */
+    Optional<Charset> charset() {
+        return Optional.ofNullable(CHARACTER_SETS.get(characterSet));
     }
 
     private static String component(String[] fields, int field, int component, String separator) {

@@ -5,6 +5,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -107,8 +111,7 @@ public class MessageStore {
      */
     public Optional<Claim> claimForRestart(UUID id, Duration lease) {
         return transaction.execute(status -> {
-            jdbc.sql("select patient_key from inbound_message where id = :id and patient_key is not null")
-                    .param("id", id).query(String.class).optional().ifPresent(this::lockPatient);
+            findPatientKey(id).ifPresent(this::lockPatient);
             Optional<InboundMessage> message = find(id);
             if (message.isEmpty()) {
                 return Optional.empty();
@@ -252,6 +255,59 @@ public class MessageStore {
                 .param("id", id)
                 .query(this::toMessage)
                 .optional();
+    }
+
+    /**
+     * The newest messages, or those that follow a cursor.
+     *
+     * @param statuses     the statuses to include. If there are none, every status is included.
+     * @param withWarnings whether to leave out messages without a warning
+     * @param after        where an earlier page ended, or null to start with the newest message
+     */
+    public MessagePage findPage(
+            Collection<MessageStatus> statuses, boolean withWarnings, MessageCursor after, int size) {
+        var conditions = new ArrayList<String>();
+        var parameters = new HashMap<String, Object>();
+        if (!statuses.isEmpty()) {
+            conditions.add("status in (:statuses)");
+            parameters.put("statuses", statuses.stream().map(MessageStatus::name).toList());
+        }
+        if (withWarnings) {
+            conditions.add("issues @> '[{\"severity\": \"WARNING\"}]'");
+        }
+        if (after != null) {
+            conditions.add("(received_at, id) < (:receivedAt, :id)");
+            parameters.put("receivedAt", after.receivedAt().atOffset(ZoneOffset.UTC));
+            parameters.put("id", after.id());
+        }
+        String where = conditions.isEmpty() ? "" : " where " + String.join(" and ", conditions);
+        // One more than asked for shows whether there is another page.
+        List<InboundMessage> found = jdbc.sql("select " + COLUMNS + " from inbound_message" + where
+                        + " order by received_at desc, id desc limit :limit")
+                .params(parameters)
+                .param("limit", size + 1)
+                .query(this::toMessage)
+                .list();
+        if (found.size() <= size) {
+            return new MessagePage(found, null);
+        }
+        InboundMessage last = found.get(size - 1);
+        return new MessagePage(found.subList(0, size), new MessageCursor(last.receivedAt(), last.id()).toString());
+    }
+
+    /** The bytes exactly as received. They contain patient data, so they must not reach a log. */
+    public Optional<byte[]> findPayload(UUID id) {
+        return jdbc.sql("select payload from inbound_message where id = :id")
+                .param("id", id).query(byte[].class).optional();
+    }
+
+    /**
+     * The patient as given to {@link #recordReading}. Returns nothing if the message was rejected while it was
+     * read, if it repeats a control ID, or if it does not exist. Patient data, so it must not reach a log.
+     */
+    public Optional<String> findPatientKey(UUID id) {
+        return jdbc.sql("select patient_key from inbound_message where id = :id and patient_key is not null")
+                .param("id", id).query(String.class).optional();
     }
 
     private InboundMessage recordUnusable(

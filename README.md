@@ -126,8 +126,11 @@ curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
+| `GET /api/messages` | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Show a message's status and any problems |
 | `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
+| `GET /api/messages/{id}/payload` | Show the original message as text. It contains patient data, so it is never cached. `�` marks bytes that do not fit the message's character set |
+| `GET /api/messages/{id}/patients` | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
 | `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because a newer message for the same patient has been used |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients |
 
