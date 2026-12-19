@@ -14,6 +14,6 @@ public enum MessageStatus {
     /** Something outside the message went wrong, so trying again may help. */
     FAILED,
 
-    /** The same source has already used this control ID. The earlier message is the one that counts. */
+    /** The same message as an earlier one, byte for byte. The earlier one is the one that counts. */
     DUPLICATE
 }

@@ -93,8 +93,7 @@ class MessageIntakeIntegrationTest {
 
     @Test
     void keepsARejectedMessageAndTheReasons() {
-        byte[] noRecordNumber = new String(admission("REJECT-1"), StandardCharsets.US_ASCII)
-                .replace("12345^^^HOSP_A^MR", "").getBytes(StandardCharsets.US_ASCII);
+        byte[] noRecordNumber = changed(admission("REJECT-1"), "12345^^^HOSP_A^MR", "");
 
         InboundMessage rejected = send(noRecordNumber, HttpStatus.UNPROCESSABLE_CONTENT);
 
@@ -113,15 +112,55 @@ class MessageIntakeIntegrationTest {
     }
 
     @Test
-    void pointsARepeatedControlIdToTheFirstMessage() {
+    void answersARepeatWithTheOutcomeOfTheFirstMessage() {
         InboundMessage first = send(admission("REPEAT-1"), HttpStatus.CREATED);
 
-        InboundMessage second = send(admission("REPEAT-1"), HttpStatus.CONFLICT);
-        InboundMessage third = send(admission("REPEAT-1"), HttpStatus.CONFLICT);
+        assertThat(send(admission("REPEAT-1"), HttpStatus.CREATED)).isEqualTo(first);
+        assertThat(send(admission("REPEAT-1"), HttpStatus.CREATED)).isEqualTo(first);
 
-        assertThat(second.duplicateOf()).isEqualTo(first.id());
-        assertThat(third.duplicateOf()).isEqualTo(first.id());
         assertThat(lookUp(first.id())).isEqualTo(first);
+        assertThat(duplicatesOf(first.id())).isEqualTo(2);
+    }
+
+    @Test
+    void answersARepeatOfARejectedMessageWithTheSameRejection() {
+        byte[] noRecordNumber = changed(admission("REPEAT-2"), "12345^^^HOSP_A^MR", "");
+        InboundMessage first = send(noRecordNumber, HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(send(noRecordNumber, HttpStatus.UNPROCESSABLE_CONTENT)).isEqualTo(first);
+    }
+
+    @Test
+    void rejectsAReusedControlIdWithOtherContent() {
+        InboundMessage first = send(admission("REUSE-1"), HttpStatus.CREATED);
+        byte[] other = changed(admission("REUSE-1"), "12345^^^HOSP_A^MR", "REUSE-OTHER^^^HOSP_A^MR");
+
+        InboundMessage conflict = send(other, HttpStatus.CONFLICT);
+
+        assertThat(conflict.id()).isNotEqualTo(first.id());
+        assertThat(conflict.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(conflict.duplicateOf()).isEqualTo(first.id());
+        assertThat(conflict.issues()).singleElement().satisfies(issue -> {
+            assertThat(issue.code()).isEqualTo(MessageIssue.Code.REUSED_CONTROL_ID);
+            assertThat(issue.location()).isEqualTo("MSH-10");
+        });
+        assertThat(lookUp(conflict.id())).isEqualTo(conflict);
+        assertThat(storedPayload(conflict.id())).isEqualTo(other);
+        // The conflict must not disturb the first message, nor take its place for later repeats.
+        assertThat(send(admission("REUSE-1"), HttpStatus.CREATED)).isEqualTo(first);
+        http.get().uri(uri -> uri.path("/api/patients")
+                        .queryParam("identifier", "https://hospital-a.example/mrn|REUSE-OTHER").build())
+                .exchange().expectStatus().isOk().expectBody().json("[]");
+    }
+
+    @Test
+    void namesEveryProblemOfAReusedControlId() {
+        send(admission("REUSE-2"), HttpStatus.CREATED);
+
+        InboundMessage conflict =
+                send(changed(admission("REUSE-2"), "12345^^^HOSP_A^MR", ""), HttpStatus.CONFLICT);
+
+        assertThat(conflict.issues()).extracting(MessageIssue::location).containsExactly("PID-3", "MSH-10");
     }
 
     @Test
@@ -136,8 +175,11 @@ class MessageIntakeIntegrationTest {
             }
         }
 
-        assertThat(results).filteredOn(message -> message.status() == MessageStatus.SUCCEEDED).hasSize(1);
-        assertThat(results).filteredOn(message -> message.status() == MessageStatus.DUPLICATE).hasSize(23);
+        // Every copy gets the same message back, perhaps before it is finished.
+        assertThat(results).extracting(InboundMessage::id).containsOnly(results.getFirst().id());
+        InboundMessage first = lookUp(results.getFirst().id());
+        assertThat(first.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(duplicatesOf(first.id())).isEqualTo(23);
     }
 
     @Test
@@ -153,6 +195,12 @@ class MessageIntakeIntegrationTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static byte[] changed(byte[] message, String from, String to) {
+        String text = new String(message, StandardCharsets.US_ASCII);
+        assertThat(text).contains(from);
+        return text.replace(from, to).getBytes(StandardCharsets.US_ASCII);
     }
 
     private InboundMessage send(byte[] payload, HttpStatus expected) {
@@ -172,6 +220,11 @@ class MessageIntakeIntegrationTest {
         return http.get().uri("/api/messages/{id}", id).exchange()
                 .expectStatus().isOk()
                 .expectBody(InboundMessage.class).returnResult().getResponseBody();
+    }
+
+    private int duplicatesOf(UUID id) {
+        return jdbc.sql("select count(*) from inbound_message where status = 'DUPLICATE' and duplicate_of = :id")
+                .param("id", id).query(Integer.class).single();
     }
 
     private byte[] storedPayload(UUID id) {

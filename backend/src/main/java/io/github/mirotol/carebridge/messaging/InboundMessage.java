@@ -9,7 +9,8 @@ import java.util.UUID;
  *
  * @param source      the configured source system, or null if it is not known
  * @param controlId   the sender's own ID for the message (MSH-10), or null if it is not usable
- * @param duplicateOf the earlier message with the same source and control ID, or null
+ * @param duplicateOf the earlier message with the same source and control ID, or null. If this message is
+ *                    REJECTED, its content differs from the earlier one.
  */
 public record InboundMessage(
         UUID id,

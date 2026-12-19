@@ -34,7 +34,7 @@ class Hl7HttpControllerTest {
     private MessageIntake intake;
 
     @ParameterizedTest
-    @CsvSource({"RECEIVED, 202", "SUCCEEDED, 201", "REJECTED, 422", "DUPLICATE, 409", "FAILED, 503"})
+    @CsvSource({"RECEIVED, 202", "SUCCEEDED, 201", "REJECTED, 422", "FAILED, 503"})
     void answersAccordingToTheOutcome(MessageStatus outcome, int expectedStatus) throws Exception {
         UUID id = UUID.randomUUID();
         when(intake.receive(any())).thenReturn(message(id, outcome));
@@ -43,6 +43,17 @@ class Hl7HttpControllerTest {
                 .andExpect(status().is(expectedStatus))
                 .andExpect(header().string("Location", "/api/messages/" + id))
                 .andExpect(jsonPath("$.status").value(outcome.name()));
+    }
+
+    @Test
+    void answersAReusedControlIdWithAConflict() throws Exception {
+        UUID first = UUID.randomUUID();
+        when(intake.receive(any())).thenReturn(new InboundMessage(
+                UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, "hospital-a", "MSG1", first, List.of()));
+
+        http.perform(post("/api/messages/hl7").contentType("application/hl7-v2").content("MSH"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.duplicateOf").value(first.toString()));
     }
 
     @Test
