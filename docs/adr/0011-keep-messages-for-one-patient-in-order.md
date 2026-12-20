@@ -22,6 +22,10 @@ message could stop a whole hospital.
 - **A message that was overtaken before it was read is not used**, if the newer message writes the same thing. This
   happens if CareBridge stops right after saving it and the sender goes on to the next one. It becomes `FAILED` with
   the issue `SUPERSEDED`.
+- **If the newer messages have failed, the overtaken one is used, and they get a place behind it.** They arrived later,
+  so a person can still restart them, and they then wait for it. At first they kept their place. A restart was refused,
+  or the older message was written last. Newer messages that are not finished keep their place, because the overtaken one
+  may need what they write.
 - **What "the same thing" is depends on the kind of message.** An admission conflicts with every other admission for the
   patient. A message with lab results conflicts with one for the same patient that has at least one order number in
   common. At first, every newer message for the patient counted. But an admission cannot undo a lab result, and a result

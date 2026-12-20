@@ -190,6 +190,70 @@ class MessageStoreIntegrationTest {
         assertThat(record(claimAgain(unread), "unrelated", ORDER_2).status()).isEqualTo(MessageStatus.RECEIVED);
     }
 
+    @Test
+    void restartsANewerMessageAfterAnOlderOneThatWasReadLate() {
+        Claim older = messages.save(new byte[] {1}, LEASE);
+        UUID newer = fail("read-late", ADMISSION);
+        messages.recordSuccess(readLate(older, "read-late", ADMISSION), List.of());
+
+        Claim restarted = restart(newer).orElseThrow();
+
+        assertThat(record(restarted, "read-late", ADMISSION).status()).isEqualTo(MessageStatus.RETRY_PENDING);
+        messages.recordSuccess(restarted, List.of());
+    }
+
+    /** Otherwise the older one would be written last, and undo the newer one. */
+    @Test
+    void letsARestartedMessageWaitForAnOlderOneThatWasReadLate() {
+        Claim older = messages.save(new byte[] {1}, LEASE);
+        UUID newer = fail("wait-for-late", ADMISSION);
+        Claim late = readLate(older, "wait-for-late", ADMISSION);
+        messages.recordRetry(late, LEASE, "test", List.of());
+
+        Claim restarted = restart(newer).orElseThrow();
+        assertThat(record(restarted, "wait-for-late", ADMISSION).status()).isEqualTo(MessageStatus.WAITING);
+
+        Claim retried = claimAgain(late);
+        assertThat(record(retried, "wait-for-late", ADMISSION).status()).isEqualTo(MessageStatus.RETRY_PENDING);
+        messages.recordSuccess(retried, List.of());
+        Claim next = messages.claimDue(LEASE).orElseThrow();
+        assertThat(next.messageId()).isEqualTo(newer);
+        messages.recordSuccess(next, List.of());
+    }
+
+    @Test
+    void keepsTheOrderOfSeveralMessagesThatAreNewerThanOneReadLate() {
+        Claim oldest = messages.save(new byte[] {1}, LEASE);
+        UUID second = fail("several", ADMISSION);
+        UUID third = fail("several", ADMISSION);
+        messages.recordSuccess(readLate(oldest, "several", ADMISSION), List.of());
+
+        Claim restartedSecond = restart(second).orElseThrow();
+        Claim restartedThird = restart(third).orElseThrow();
+
+        assertThat(record(restartedThird, "several", ADMISSION).status()).isEqualTo(MessageStatus.WAITING);
+        assertThat(record(restartedSecond, "several", ADMISSION).status()).isEqualTo(MessageStatus.RETRY_PENDING);
+        messages.recordSuccess(restartedSecond, List.of());
+        messages.recordSuccess(messages.claimDue(LEASE).orElseThrow(), List.of());
+        assertThat(messages.find(third)).map(InboundMessage::status).contains(MessageStatus.SUCCEEDED);
+    }
+
+    /** The newest one is not finished, so it keeps its place and would be written before the restarted one. */
+    @Test
+    void refusesARestartThatWouldBeWrittenAfterANewerMessage() {
+        Claim oldest = messages.save(new byte[] {1}, LEASE);
+        UUID failed = fail("in-between", ORDER_2, ORDER_3);
+        Claim newest = read("in-between", ORDER_3);
+        messages.recordRetry(newest, LEASE, "test", List.of());
+        assertThat(record(claimAgain(oldest), "in-between", ORDER_2).status()).isEqualTo(MessageStatus.WAITING);
+
+        assertRestartRefused(failed);
+
+        fail(claimAgain(newest));
+        assertThat(restart(failed)).isPresent();
+        fail(claimAgain(oldest));
+    }
+
     /** A result may need the patient that the admission creates. */
     @Test
     void letsAResultWaitForAnEarlierAdmission() {
@@ -209,6 +273,13 @@ class MessageStoreIntegrationTest {
     /** A message that is being written. */
     private static Claim read(String patient, String... writes) {
         Claim claim = messages.save(new byte[] {1}, LEASE);
+        assertThat(record(claim, patient, writes).status()).isEqualTo(MessageStatus.RECEIVED);
+        return claim;
+    }
+
+    /** Reads a message whose first attempt died before it knew the patient. */
+    private static Claim readLate(Claim dead, String patient, String... writes) {
+        Claim claim = claimAgain(dead);
         assertThat(record(claim, patient, writes).status()).isEqualTo(MessageStatus.RECEIVED);
         return claim;
     }
