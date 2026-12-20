@@ -137,7 +137,9 @@ class PatientApiIntegrationTest {
                     result -> result.value().text(), LabReport.Result::flags).contains(
                     tuple("Potassium", "corrected", "4.30 mmol/L", List.of("Normal")));
         });
-        assertThat(output).doesNotContain("Potassium", "4.30", "lab-1^");
+        assertThat(output).doesNotContain("Potassium", "lab-1^")
+                // Not as part of a longer number, such as "Started in 4.307 seconds".
+                .doesNotContainPattern("(?<!\\d)4\\.30(?!\\d)");
     }
 
     @Test
