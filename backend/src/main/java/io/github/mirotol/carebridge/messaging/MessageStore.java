@@ -356,16 +356,39 @@ public class MessageStore {
                 .optional()
                 .orElseThrow(() -> new ClaimLostException(claim));
         // An earlier attempt ended before it knew the patient, so later messages could not wait for this one.
-        if (firstReading && claim.attempt() > 1 && hasNewerArrival(claim.messageId())) {
-            // Its place is before them, should somebody restart it.
-            change(claim, "update inbound_message set patient_order = 0").query(this::toMessage).optional();
-            return recordFailure(claim, false, SUPERSEDED, Stream.concat(issues.stream(), Stream.of(
-                    MessageIssue.error(MessageIssue.Code.SUPERSEDED, null, SUPERSEDED))).toList());
+        if (firstReading && claim.attempt() > 1) {
+            if (hasNewerArrival(claim.messageId())) {
+                // Its place is before them, should somebody restart it.
+                change(claim, "update inbound_message set patient_order = 0").query(this::toMessage).optional();
+                return recordFailure(claim, false, SUPERSEDED, Stream.concat(issues.stream(), Stream.of(
+                        MessageIssue.error(MessageIssue.Code.SUPERSEDED, null, SUPERSEDED))).toList());
+            }
+            moveNewerArrivalsBehind(claim.messageId());
         }
         if (hasEarlierUnfinished(claim.messageId())) {
             return finish(claim, MessageStatus.WAITING, Duration.ZERO, issues, Outcome.POSTPONED, null);
         }
         return read;
+    }
+
+    /**
+     * Gives the finished messages that arrived later a place behind this one, in the order that they had. They
+     * were read first, so they would otherwise count as older, and a restart could not bring back the newest
+     * data. Those that are not finished stay where they are, because this one may need what they write.
+     */
+    private void moveNewerArrivalsBehind(UUID id) {
+        List<UUID> newer = jdbc.sql("""
+                        select other.id from inbound_message message
+                        join inbound_message other on other.patient_key = message.patient_key
+                        where message.id = :id and other.received_at > message.received_at and other.due_at is null
+                        order by other.patient_order
+                        """)
+                .param("id", id).query(UUID.class).list();
+        newer.forEach(other -> jdbc.sql("""
+                        update inbound_message set patient_order = nextval('inbound_message_patient_order')
+                        where id = :id
+                        """)
+                .param("id", other).update());
     }
 
     /** Until the transaction ends. Two patients may share a lock by accident, which only costs time. */
@@ -388,13 +411,14 @@ public class MessageStore {
 
     /**
      * Whether a later message that writes the same has been written, or may be about to be. One that is only
-     * waiting does not count.
+     * waiting does not count, unless its place is before this one. Then it would be written first, and undone.
      */
     private boolean hasNewerInUse(UUID id) {
         return existsForSamePatient(id, """
                 other.writes && message.writes
                 and (other.patient_order > message.patient_order or other.received_at > message.received_at)
                 and (other.status = 'SUCCEEDED'
+                     or other.due_at is not null and other.patient_order < message.patient_order
                      or other.due_at > now() and exists (
                          select 1 from processing_attempt running
                          where running.message_id = other.id and running.number = other.attempt
