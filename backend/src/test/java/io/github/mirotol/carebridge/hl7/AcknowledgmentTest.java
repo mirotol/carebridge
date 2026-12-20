@@ -120,6 +120,16 @@ class AcknowledgmentTest {
     }
 
     @Test
+    void tellsAnUnsupportedProcessingIdFromAMissingOne() {
+        assertThat(answer(MESSAGE.replace("|P|", "|T|"), Code.AR,
+                MessageIssue.error(MessageIssue.Code.UNSUPPORTED, "MSH-11", "Only P")))
+                .contains("|T|2.5.1\r", "\rERR||MSH^1^11|202^Unsupported processing id^HL70357|E|");
+        assertThat(answer(MESSAGE.replace("|P|", "||"), Code.AR,
+                MessageIssue.error(MessageIssue.Code.MISSING_VALUE, "MSH-11", "Missing")))
+                .contains("||2.5.1\r", "\rERR||MSH^1^11|101^Required field missing^HL70357|E|");
+    }
+
+    @Test
     void namesTheSegmentThatAnIssueIsAbout() {
         assertThat(locationOf("OBX[12]-5")).isEqualTo("OBX^12^5");
         assertThat(locationOf("OBX[3]")).isEqualTo("OBX^3");

@@ -172,11 +172,20 @@ class MllpIntegrationTest {
     }
 
     @Test
-    void refusesAnUnsupportedTypeVersionOrAcknowledgmentMode() throws Exception {
+    void refusesWhatTheHeaderRulesOut() throws Exception {
         Message type = send(admission("TYPE", "REFUSED").replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01"));
         assertThat(get(type, "/MSA-1")).isEqualTo("AR");
         assertThat(get(type, "/ERR-3-1")).isEqualTo("201");
         assertThat(get(type, "/ERR-8")).isEqualTo("Only ADT^A01 and ORU^R01 messages are supported");
+
+        Message training = send(admission("TRAINING", "REFUSED").replace("|P|2.5.1", "|T|2.5.1"));
+        assertThat(get(training, "/MSA-1")).isEqualTo("AR");
+        assertThat(get(training, "/MSH-11")).isEqualTo("T");
+        assertThat(get(training, "/ERR-3-1")).isEqualTo("202");
+
+        Message noProcessingId = send(admission("NO-PROCESSING-ID", "REFUSED").replace("|P|2.5.1", "||2.5.1"));
+        assertThat(get(noProcessingId, "/MSA-1")).isEqualTo("AR");
+        assertThat(get(noProcessingId, "/ERR-3-1")).isEqualTo("101");
 
         Message version = send(admission("VERSION", "REFUSED").replace("|2.5.1", "|2.4"));
         assertThat(get(version, "/MSA-1")).isEqualTo("AR");
@@ -187,6 +196,8 @@ class MllpIntegrationTest {
 
         // Stored, so that somebody can see what was sent, but never used.
         assertThat(statuses("TYPE")).containsExactly("REJECTED");
+        assertThat(statuses("TRAINING")).containsExactly("REJECTED");
+        assertThat(statuses("NO-PROCESSING-ID")).containsExactly("REJECTED");
         assertThat(statuses("VERSION")).containsExactly("REJECTED");
         assertThat(statuses("MODE")).containsExactly("REJECTED");
         assertThat(patients("REFUSED")).isZero();

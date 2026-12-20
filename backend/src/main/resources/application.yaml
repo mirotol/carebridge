@@ -57,6 +57,9 @@ carebridge:
     longest-wait: 15m
     max-attempts: 100
   hl7:
+    # The only processing ID (MSH-11) that this installation accepts: P for production, T for training or D for
+    # debugging. Messages with another one are stored, but never used.
+    processing-id: P
     # Each system that may send messages. The example domains stand for URIs agreed with that hospital.
     sources:
       hospital-a:

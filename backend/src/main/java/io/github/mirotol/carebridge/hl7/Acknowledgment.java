@@ -29,7 +29,7 @@ public final class Acknowledgment {
         AA,
         /** There is a problem with the message or its outcome. Sending it again unchanged does not help. */
         AE,
-        /** Refused because of its type, version or acknowledgment mode, or because it could not be stored. */
+        /** Refused because of its type, processing ID, version or acknowledgment mode, or because it was not stored. */
         AR
     }
 
@@ -116,6 +116,7 @@ public final class Acknowledgment {
         TABLE_VALUE("103", "Table value not found"),
         MESSAGE_TYPE("200", "Unsupported message type"),
         EVENT_CODE("201", "Unsupported event code"),
+        PROCESSING_ID("202", "Unsupported processing id"),
         VERSION("203", "Unsupported version id"),
         UNKNOWN_KEY("204", "Unknown key identifier"),
         DUPLICATE_KEY("205", "Duplicate key identifier"),
@@ -139,6 +140,7 @@ public final class Acknowledgment {
             case MISSING_VALUE -> wholeSegment ? ErrorCondition.SEGMENT_SEQUENCE : ErrorCondition.REQUIRED_FIELD;
             case UNSUPPORTED -> switch (location) {
                 case "MSH-9" -> wrongPartOfMessageType() == 2 ? ErrorCondition.EVENT_CODE : ErrorCondition.MESSAGE_TYPE;
+                case "MSH-11" -> ErrorCondition.PROCESSING_ID;
                 case "MSH-12" -> ErrorCondition.VERSION;
                 // The only general code for a rejection.
                 case "MSH-15" -> ErrorCondition.INTERNAL;

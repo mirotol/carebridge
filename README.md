@@ -173,7 +173,7 @@ ERR||PID^1^3|101^Required field missing^HL70357|E|MISSING_VALUE^^L|||There is no
 |---|---|---|
 | `AA` | Written to the FHIR server, perhaps with warnings, or stored and written as soon as possible | `201`, `202` |
 | `AE` | The message has a problem, its control ID was used for other content, or somebody has to look at it. Do not send it again unchanged | `422`, `409`, `500`; `413` if too large |
-| `AR`, with a location in ERR-2 | This type, version or acknowledgment mode is not supported. The message is stored, but never used | `422` |
+| `AR`, with a location in ERR-2 | This type, processing ID, version or acknowledgment mode is not supported. The message is stored, but never used | `422` |
 | `AR`, without a location | CareBridge could not store the message. Send it again later | `500` |
 
 An exact repeat is answered like the first message. Send the next message on a connection after the answer to the one
@@ -182,6 +182,9 @@ MSH-16 must be empty, or `NE` and `AL`. [ADR 17](docs/adr/0017-receive-messages-
 
 `MLLP_PORT` changes the port. The address, the limits for time and the number of connections are under
 `carebridge.mllp` in [`application.yaml`](backend/src/main/resources/application.yaml).
+
+CareBridge accepts only messages for production, with `P` in MSH-11, over MLLP and over HTTP. For an installation that is
+used for training, set `carebridge.hl7.processing-id` to `T`. It then refuses `P`.
 
 ### Look at the result
 

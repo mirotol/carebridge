@@ -5,17 +5,17 @@ Accepted, December 2026
 ## Context
 
 Hospital systems rarely send HL7 v2 over HTTP. They open a TCP connection, keep it open, and send one message after
-another. TCP does not say where a message ends, so the Minimal Lower Layer Protocol (MLLP) marks it:
-[`0x0B`, the message, `0x1C 0x0D`](https://www.hl7.org/documentcenter/public/wg/inm/mllp_transport_specification.PDF). The answer is not a status code
-but another HL7 message, the acknowledgment (ACK). Its code tells the sender whether to go on, to alert somebody or to
-try again.
+another. TCP does not say where a message ends, so the Minimal Lower Layer Protocol (MLLP) marks it: [`0x0B`, the
+message, `0x1C 0x0D`](https://www.hl7.org/documentcenter/public/wg/inm/mllp_transport_specification.PDF). The answer is
+not a status code but another HL7 message, the acknowledgment (ACK). Its code tells the sender whether to go on, to
+alert somebody or to try again.
 
 The HL7 library that CareBridge uses for parsing also has an MLLP server. In version 2.6.0 it
 
 - listens on every network interface, and only the port can be chosen;
 - collects a message without a size limit;
-- decodes it before we see it, as ASCII unless told otherwise, so [the exact bytes](0004-store-messages-before-processing.md)
-  are lost;
+- decodes it before we see it, as ASCII unless told otherwise, so [the exact
+  bytes](0004-store-messages-before-processing.md) are lost;
 - writes whole messages to its log at debug level, and at info level if they look like an unexpected acknowledgment;
 - gives each message to another thread, so a sender that does not wait for the answer can have its messages
   [processed in the wrong order](0011-keep-messages-for-one-patient-in-order.md).
@@ -35,7 +35,7 @@ Several connections work side by side, up to a limit.
 |---|---|---|
 | `AA` | Written, or stored and still to be written | Nothing more. Delivery is our job |
 | `AE` | Rejected because of its content, a control ID reused for other content, too large, or failed for good | Not send it again unchanged. Somebody has to look at it |
-| `AR` | A type, version or acknowledgment mode that we do not support | Not send such messages |
+| `AR` | A type, processing ID, version or acknowledgment mode that we do not support | Not send such messages |
 | `AR` | Our database is down, so the message may not be stored | Send it again later |
 
 The standard uses `AR` for both of the last two. The sender can tell them apart by the ERR segment: only the second has
@@ -59,6 +59,14 @@ message can get two. A message is accepted if both fields are empty, or if they 
 calls equivalent. Anything else is stored as `REJECTED` and answered with `AR`. The rule is part of reading the message,
 so it also applies over HTTP. A rule for MLLP alone would have a gap: a later attempt knows only the stored bytes, so
 after a crash it could use a message that the sender is then told is refused.
+
+**Only one processing ID.** MSH-11 says what a message is for: `P` for production, `T` for training or `D` for debugging
+([table 0103](https://www.hl7.eu/HL7v2x/v251/hl7v251tab0103.htm)). Section 2.9.2.1 wants the receiver to check it, so
+that an exercise does not end up in real records. Each installation accepts one value, `P` unless it is configured
+otherwise. Another value, or none, is stored as `REJECTED` and answered with `AR`. The ERR segment has code 202 for
+another value and 101 for a missing one. Like the rule above, this is part of reading the message, so it applies over
+HTTP and to later attempts too. It is one setting and not one for each source, because it describes the installation and
+not the sender.
 
 **What cannot be answered properly:**
 
@@ -89,6 +97,9 @@ no more.
   more. A sender that waits for less repeats its message, which does no harm.
 - A slow message holds up the ones behind it on the same connection. That is the price of a certain order.
 - If CareBridge cannot use its port, it does not start.
-- CareBridge does not look at the processing ID (MSH-11), so test messages (`T`) are treated like real ones. The standard
-  wants it checked. This has to be decided before production and test systems could share an address.
+- Messages for training need an installation of their own, with its own databases.
+- The second part of MSH-11, the processing mode, is ignored. It marks for example an initial load or messages from an
+  archive ([table 0207](https://www.hl7.eu/HL7v2x/v251/hl7v251tab0207.htm)), and CareBridge treats them like any other.
+- The rules for MSH-11, MSH-15 and MSH-16 are stricter than before, over HTTP too. A message that was stored earlier is
+  rejected if it breaks one of them and is tried again.
 - Batches (`FHS`, `BHS`) and sequence numbers (MSH-13) are not supported.

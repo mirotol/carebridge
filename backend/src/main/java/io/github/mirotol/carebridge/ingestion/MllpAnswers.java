@@ -21,8 +21,11 @@ class MllpAnswers {
 
     private static final Logger log = LoggerFactory.getLogger(MllpAnswers.class);
 
-    /** The header fields that the receiver has to check before anything else: type, version and mode. */
-    private static final Set<String> REFUSED_BY_HEADER = Set.of("MSH-9", "MSH-12", "MSH-15");
+    /**
+     * The header fields that the receiver has to check before anything else: type, processing ID, version and
+     * acknowledgment mode. Any error in one of them refuses the message, also a missing value.
+     */
+    private static final Set<String> REFUSED_BY_HEADER = Set.of("MSH-9", "MSH-11", "MSH-12", "MSH-15");
 
     private static final MessageIssue EMPTY =
             MessageIssue.error(MessageIssue.Code.UNREADABLE, "MSH", "The message is empty");
@@ -75,7 +78,6 @@ class MllpAnswers {
     }
 
     private static boolean refusesTheHeader(MessageIssue issue) {
-        return issue.isError() && issue.code() == MessageIssue.Code.UNSUPPORTED
-                && REFUSED_BY_HEADER.contains(issue.location());
+        return issue.isError() && issue.location() != null && REFUSED_BY_HEADER.contains(issue.location());
     }
 }

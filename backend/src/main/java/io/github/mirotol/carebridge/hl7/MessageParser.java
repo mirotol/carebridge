@@ -76,6 +76,7 @@ public class MessageParser {
         }
 
         MessageType type = readType(header, issues);
+        checkProcessingId(header, issues);
         checkAcknowledgmentMode(header, issues);
         String text = readText(payload, header, issues);
         MessageContent content = null;
@@ -104,6 +105,22 @@ public class MessageParser {
             issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "Only ADT^A01 and ORU^R01 messages are supported"));
         }
         return type;
+    }
+
+    /**
+     * Keeps messages for training or debugging out of the real records, and real ones out of a training system.
+     * Version 2.5.1 requires this check in section 2.9.2.1. Like the one below, it has to hold for later attempts
+     * too, so it is made here.
+     */
+    private void checkProcessingId(MessageHeader header, List<MessageIssue> issues) {
+        String processingId = Fields.value(header.processingId());
+        if (processingId == null) {
+            issues.add(MessageIssue.error(MISSING_VALUE, "MSH-11",
+                    "The processing ID is missing. This installation accepts only " + properties.processingId()));
+        } else if (!processingId.equals(properties.processingId())) {
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-11",
+                    "This installation accepts only the processing ID " + properties.processingId()));
+        }
     }
 
     /**

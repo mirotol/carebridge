@@ -42,10 +42,19 @@ class MllpAnswersTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"MSH-9, AR", "MSH-12, AR", "MSH-15, AR", "MSH-18, AE", "MSH-14, AE", "OBX[1]-6, AE"})
+    @CsvSource({"MSH-9, AR", "MSH-11, AR", "MSH-12, AR", "MSH-15, AR", "MSH-18, AE", "MSH-14, AE", "OBX[1]-6, AE"})
     void refusesOnlyWhatTheHeaderRulesOut(String location, String expected) {
         assertThat(answerTo(MessageStatus.REJECTED, MessageIssue.error(Code.UNSUPPORTED, location, "Not supported")))
                 .contains("\rMSA|" + expected + "|").contains("|Not supported\r");
+    }
+
+    @Test
+    void refusesAMessageWithoutAProcessingId() {
+        assertThat(answerTo(MessageStatus.REJECTED, MessageIssue.error(Code.MISSING_VALUE, "MSH-11", "Missing")))
+                .contains("\rMSA|AR|MSG00001\rERR||MSH^1^11|101^Required field missing^HL70357|E|");
+        // Without a control ID there is still a message that we could have accepted.
+        assertThat(answerTo(MessageStatus.REJECTED, MessageIssue.error(Code.MISSING_VALUE, "MSH-10", "Missing")))
+                .contains("\rMSA|AE|");
     }
 
     @Test
