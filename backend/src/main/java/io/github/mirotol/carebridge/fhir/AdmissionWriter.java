@@ -4,6 +4,7 @@ import static io.github.mirotol.carebridge.fhir.ResourceWriter.identifiedBy;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS_VISIT;
 
 import java.util.List;
+import java.util.Set;
 
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Encounter;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
+import io.github.mirotol.carebridge.mapping.AdmissionPart;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
@@ -34,14 +36,17 @@ public class AdmissionWriter {
     /**
      * Returns the reasons why this admission must not be written, or an empty list once it has been.
      *
+     * @param parts what to write. The others are out of date. What could put the admission into the wrong record is
+     *              checked in any case
      * @throws FhirServerException      if the server gives no usable answer or refuses the admission
      * @throws InvalidResourceException if the result would not be valid FHIR
+     * @throws UnknownPatientException  if only the visit is to be written, but the patient is not on the server
      */
-    public List<MessageIssue> write(AdmissionChanges changes) {
-        return resources.repeatAfterConflict(() -> readMergeWrite(changes));
+    public List<MessageIssue> write(AdmissionChanges changes, Set<AdmissionPart> parts) {
+        return resources.repeatAfterConflict(() -> readMergeWrite(changes, parts));
     }
 
-    private List<MessageIssue> readMergeWrite(AdmissionChanges changes) {
+    private List<MessageIssue> readMergeWrite(AdmissionChanges changes, Set<AdmissionPart> parts) {
         List<Patient> patients = resources.find(Patient.class, Patient.IDENTIFIER, changes.medicalRecordNumber());
         List<Encounter> encounters = resources.find(Encounter.class, Encounter.IDENTIFIER, changes.visitNumber());
         List<MessageIssue> doubts = doubts(changes, patients, encounters);
@@ -50,31 +55,51 @@ public class AdmissionWriter {
         }
 
         var transaction = new Bundle().setType(Bundle.BundleType.TRANSACTION);
-        Reference patientReference;
-        if (patients.isEmpty()) {
-            var patient = new Patient();
-            changes.applyTo(patient);
-            patientReference = resources.addCreate(
-                    transaction, patient, samePerson(patient, changes.medicalRecordNumber()));
-        } else {
-            Patient patient = patients.getFirst();
-            Patient before = patient.copy();
-            changes.applyTo(patient);
-            resources.addUpdateIfChanged(transaction, before, patient);
-            patientReference = new Reference("Patient/" + patient.getIdElement().getIdPart());
-        }
-        if (encounters.isEmpty()) {
-            var encounter = new Encounter();
-            changes.applyTo(encounter, patientReference);
-            resources.addCreate(transaction, encounter, identifiedBy(changes.visitNumber()));
-        } else {
-            Encounter encounter = encounters.getFirst();
-            Encounter before = encounter.copy();
-            changes.applyTo(encounter, before.getSubject());
-            resources.addUpdateIfChanged(transaction, before, encounter);
+        Reference patient = parts.contains(AdmissionPart.PATIENT)
+                ? addPatient(transaction, changes, patients)
+                : patients.stream().findFirst().map(AdmissionWriter::referenceTo).orElse(null);
+        if (parts.contains(AdmissionPart.VISIT)) {
+            if (patient == null) {
+                // A newer message has written the patient, so somebody has removed them since. This message could
+                // only bring back outdated data.
+                throw new UnknownPatientException();
+            }
+            addVisit(transaction, changes, encounters, patient);
         }
         resources.send(transaction);
         return List.of();
+    }
+
+    /** @param known the patient on the server, or nobody */
+    private Reference addPatient(Bundle transaction, AdmissionChanges changes, List<Patient> known) {
+        if (known.isEmpty()) {
+            var patient = new Patient();
+            changes.applyTo(patient);
+            return resources.addCreate(transaction, patient, samePerson(patient, changes.medicalRecordNumber()));
+        }
+        Patient patient = known.getFirst();
+        Patient before = patient.copy();
+        changes.applyTo(patient);
+        resources.addUpdateIfChanged(transaction, before, patient);
+        return referenceTo(patient);
+    }
+
+    private static Reference referenceTo(Patient patient) {
+        return new Reference("Patient/" + patient.getIdElement().getIdPart());
+    }
+
+    /** @param known the visit on the server, or none */
+    private void addVisit(Bundle transaction, AdmissionChanges changes, List<Encounter> known, Reference patient) {
+        if (known.isEmpty()) {
+            var encounter = new Encounter();
+            changes.applyTo(encounter, patient);
+            resources.addCreate(transaction, encounter, identifiedBy(changes.visitNumber()));
+            return;
+        }
+        Encounter encounter = known.getFirst();
+        Encounter before = encounter.copy();
+        changes.applyTo(encounter, before.getSubject());
+        resources.addUpdateIfChanged(transaction, before, encounter);
     }
 
     /** Anything that could put this admission into the wrong person's record. */

@@ -1,14 +1,19 @@
 package io.github.mirotol.carebridge.mapping;
 
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Period;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAmount;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import io.github.mirotol.carebridge.messaging.TimeRange;
 
 /**
  * Converts HL7 v2 times, written as {@code YYYY[MM[DD[HH[MM[SS[.S[S[S[S]]]]]]]]][+/-ZZZZ]}, to FHIR.
@@ -79,6 +84,41 @@ final class Hl7Time {
         }
     }
 
+    /**
+     * Every moment that the text can mean. How long that is depends on its precision: a second, a minute or a day.
+     * If the clocks went back and this local time happened twice, the range includes both.
+     */
+    static TimeRange toRange(String text, ZoneId sourceZone) throws InvalidTimeException {
+        Matcher parts = match(text);
+        date(parts);
+        String fraction = parts.group("fraction");
+        TemporalAmount precision = fraction != null ? Duration.ofSeconds(1).dividedBy((long) Math.pow(10, fraction.length()))
+                : parts.group("second") != null ? Duration.ofSeconds(1)
+                : parts.group("minute") != null ? Duration.ofMinutes(1)
+                : parts.group("hour") != null ? Duration.ofHours(1)
+                : parts.group("day") != null ? Period.ofDays(1)
+                : parts.group("month") != null ? Period.ofMonths(1)
+                : Period.ofYears(1);
+        try {
+            ZoneId zone = parts.group("offset") == null ? sourceZone : ZoneOffset.of(parts.group("offset"));
+            LocalDateTime start = LocalDate.of(
+                            number(parts, "year"), number(parts, "month", 1), number(parts, "day", 1))
+                    .atTime(number(parts, "hour", 0), number(parts, "minute", 0), number(parts, "second", 0));
+            if (fraction != null) {
+                start = start.plus(((Duration) precision).multipliedBy(Integer.parseInt(fraction)));
+            }
+            if (parts.group("hour") != null && zone.getRules().getValidOffsets(start).isEmpty()) {
+                // The clocks went forward and skipped this time.
+                throw new InvalidTimeException();
+            }
+            return new TimeRange(
+                    start.atZone(zone).withEarlierOffsetAtOverlap().toInstant(),
+                    start.plus(precision).atZone(zone).withLaterOffsetAtOverlap().toInstant());
+        } catch (DateTimeException e) {
+            throw new InvalidTimeException();
+        }
+    }
+
     /** Whether the text has seconds. {@link #toDateTime} adds zeros if not, because FHIR needs them in every time. */
     static boolean isPreciseToTheSecond(String text) {
         Matcher parts = FORMAT.matcher(text);
@@ -113,5 +153,9 @@ final class Hl7Time {
 
     private static int number(Matcher parts, String name) {
         return Integer.parseInt(parts.group(name));
+    }
+
+    private static int number(Matcher parts, String name, int ifMissing) {
+        return parts.group(name) == null ? ifMissing : number(parts, name);
     }
 }

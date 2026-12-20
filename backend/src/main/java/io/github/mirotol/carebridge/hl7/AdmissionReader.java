@@ -16,7 +16,7 @@ import ca.uhn.hl7v2.model.v251.segment.PID;
 import ca.uhn.hl7v2.model.v251.segment.PV1;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
-/** Reads what only an ADT^A01 message has: the visit. */
+/** Reads what only an ADT^A01 message has: the visit, and when the event was recorded. */
 final class AdmissionReader {
 
     private AdmissionReader() {
@@ -37,6 +37,7 @@ final class AdmissionReader {
             return null;
         }
         return new Admission(
+                FieldValue.of(message.getEVN().getRecordedDateTime().getTime().getValue()),
                 recordNumber,
                 PatientReader.readName(patient),
                 PatientReader.readBirthDate(patient),

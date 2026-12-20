@@ -3,7 +3,20 @@ package io.github.mirotol.carebridge.messaging;
 /** The kinds of message that CareBridge can use. */
 public enum MessageType {
 
-    ADMISSION,
+    /** The patient and the visit. If a newer message has written one of them, the other is still used. */
+    ADMISSION(true),
 
-    LAB_RESULTS
+    /** One or more orders. They are used together or not at all. */
+    LAB_RESULTS(false);
+
+    private final boolean divisible;
+
+    MessageType(boolean divisible) {
+        this.divisible = divisible;
+    }
+
+    /** Whether a message can be used without the parts that a newer one has written. */
+    boolean isDivisible() {
+        return divisible;
+    }
 }

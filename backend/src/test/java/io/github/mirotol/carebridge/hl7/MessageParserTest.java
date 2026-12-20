@@ -43,6 +43,7 @@ class MessageParserTest {
         assertThat(parsed.source()).isEqualTo("hospital-a");
         assertThat(parsed.controlId()).isEqualTo("MSG00001");
         assertThat(parsed.content()).isEqualTo(new Admission(
+                new FieldValue.Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "12345"),
                 new FieldValue.Present<>(new PersonName("Example", "Ada", "M", null, null)),
                 new FieldValue.Present<>("19700517"),
@@ -68,6 +69,14 @@ class MessageParserTest {
     }
 
     @Test
+    void readsWhenTheEventWasRecorded() {
+        assertThat(admission(MESSAGE.replace(EVN, "EVN||202612190830-0500^M|||||")).recordedAt())
+                .isEqualTo(new FieldValue.Present<>("202612190830-0500"));
+        assertThat(admission(MESSAGE.replace(EVN, "EVN|A01")).recordedAt()).isEqualTo(new FieldValue.Absent<>());
+        assertThat(admission(MESSAGE.replace(EVN + "\r", "")).recordedAt()).isEqualTo(new FieldValue.Absent<>());
+    }
+
+    @Test
     void prefersTheLegalName() {
         Admission admission = admission(MESSAGE.replace("Example^Ada^M^^^^L", "Before^Ada^^^^^M~Example^Ada^^^^^L"));
 
@@ -80,7 +89,8 @@ class MessageParserTest {
                 Arguments.of("no EVN segment", MESSAGE.replace(EVN + "\r", "")),
                 Arguments.of("no structure in MSH-9", MESSAGE.replace("^ADT_A01", "")),
                 Arguments.of("an extra local segment", MESSAGE + "ZPI|1|local\r"),
-                Arguments.of("a bad date in a field we do not read", MESSAGE.replace("EVN||20261219083000", "EVN||soon")),
+                Arguments.of("a recorded time that is not one", MESSAGE.replace("EVN||20261219083000", "EVN||soon")),
+                Arguments.of("a bad date in a field we do not read", MESSAGE.replace("CB|20261219083000", "CB|soon")),
                 Arguments.of("a weight without a type", MESSAGE + "OBX|1||WT||70||||||F\r"),
                 Arguments.of("a weight of a type that does not exist", MESSAGE + "OBX|1|XX|WT||70||||||F\r"),
                 Arguments.of("other kinds of identifier",
