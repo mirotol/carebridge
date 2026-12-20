@@ -85,6 +85,8 @@ class MessageParserTest {
                         MESSAGE.replace("12345^^^HOSP_A^MR", "777^^^ELSEWHERE^MR~12345^^^HOSP_A^MR")),
                 Arguments.of("the same record number twice",
                         MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^HOSP_A^MR~12345^^^HOSP_A^MR")),
+                Arguments.of("the original acknowledgment mode, stated", MESSAGE.replace("2.5.1", "2.5.1|||NE|AL")),
+                Arguments.of("deleted acknowledgment fields", MESSAGE.replace("2.5.1", "2.5.1|||\"\"|\"\"")),
                 Arguments.of("other separators", MESSAGE.replace('|', '#').replace('^', '*')));
     }
 
@@ -109,6 +111,10 @@ class MessageParserTest {
                 Arguments.of("a conflicting structure", MESSAGE.replace("^ADT_A01", "^ADT_A05"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("another version", MESSAGE.replace("2.5.1", "2.3"), Code.UNSUPPORTED, "MSH-12"),
                 Arguments.of("an unsupported character set", MESSAGE.replace("2.5.1", "2.5.1||||||8859/15"), Code.UNSUPPORTED, "MSH-18"),
+                Arguments.of("enhanced acknowledgment mode", MESSAGE.replace("2.5.1", "2.5.1|||AL|NE"), Code.UNSUPPORTED, "MSH-15"),
+                Arguments.of("enhanced mode with both answers", MESSAGE.replace("2.5.1", "2.5.1|||AL|AL"), Code.UNSUPPORTED, "MSH-15"),
+                Arguments.of("only the first acknowledgment field", MESSAGE.replace("2.5.1", "2.5.1|||NE"), Code.UNSUPPORTED, "MSH-15"),
+                Arguments.of("only the second acknowledgment field", MESSAGE.replace("2.5.1", "2.5.1||||AL"), Code.UNSUPPORTED, "MSH-15"),
                 Arguments.of("no control ID", MESSAGE.replace("MSG00001", ""), Code.MISSING_VALUE, "MSH-10"),
                 Arguments.of("an oversized control ID", MESSAGE.replace("MSG00001", "9".repeat(200)), Code.INVALID_VALUE, "MSH-10"),
                 Arguments.of("a control character in the control ID", MESSAGE.replace("MSG00001", "A\0B"), Code.INVALID_VALUE, "MSH-10"),
