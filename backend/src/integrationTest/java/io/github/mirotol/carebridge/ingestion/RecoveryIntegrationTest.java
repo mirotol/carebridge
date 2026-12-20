@@ -58,6 +58,7 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.messaging.MessageType;
+import io.github.mirotol.carebridge.messaging.PatientWrites;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 import io.github.mirotol.carebridge.messaging.RestartRefusedException;
@@ -81,8 +82,8 @@ class RecoveryIntegrationTest {
     }
 
     private static final Duration LEASE = Duration.ofMinutes(5);
-    /** What MessageProcessor says that an admission writes. */
-    private static final List<String> ADMISSION = List.of("admission");
+    /** What MessageProcessor says that an admission writes, apart from the visit. */
+    private static final List<String> PATIENT = List.of("patient");
     private static final int PROXY_PORT = 8666;
     private static final FhirStack FHIR = new FhirStack();
     private static final ToxiproxyContainer TOXIPROXY =
@@ -189,7 +190,8 @@ class RecoveryIntegrationTest {
                 .isThrownBy(() -> messages.recordFailure(slow, false, "too late", List.of()));
         assertThatExceptionOfType(ClaimLostException.class)
                 .isThrownBy(() -> messages.recordReading(
-                        slow, MessageType.ADMISSION, "hospital-a", "SLOW", "patient", ADMISSION, List.of()));
+                        slow, MessageType.ADMISSION, "hospital-a", "SLOW",
+                        new PatientWrites("patient", PATIENT, null), List.of()));
 
         assertThat(messages.find(slow.messageId())).contains(written);
         assertThat(messages.findAttempts(slow.messageId()).getFirst().outcome()).isNull();
@@ -236,8 +238,8 @@ class RecoveryIntegrationTest {
 
     @Test
     void stopsWaitingWhenTheOlderMessageIsGivenUpAndNeverUndoesTheNewerOne() throws IOException {
-        InboundMessage older = receiveDuringOutage(admission("GIVEUP", "GIVEUP-1", "Maiden"));
-        InboundMessage newer = intake.receive(admission("GIVEUP", "GIVEUP-2", "Married"));
+        InboundMessage older = receiveDuringOutage(admissionAt("0900", "GIVEUP", "GIVEUP-1", "V-GIVEUP", "Maiden"));
+        InboundMessage newer = intake.receive(admissionAt("1000", "GIVEUP", "GIVEUP-2", "V-GIVEUP", "Married"));
         assertThat(newer.status()).isEqualTo(MessageStatus.WAITING);
 
         giveUp(older.id());
@@ -255,8 +257,8 @@ class RecoveryIntegrationTest {
         giveUp(older.id());
         Claim newer = messages.save(admission("BUSY", "BUSY-2", "Married"), LEASE);
         messages.recordReading(
-                newer, MessageType.ADMISSION, "hospital-a", "BUSY-2", "https://hospital-a.example/mrn|BUSY", ADMISSION,
-                List.of());
+                newer, MessageType.ADMISSION, "hospital-a", "BUSY-2",
+                new PatientWrites("https://hospital-a.example/mrn|BUSY", PATIENT, null), List.of());
 
         assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older.id()));
 
@@ -281,7 +283,7 @@ class RecoveryIntegrationTest {
     }
 
     @Test
-    void neverUsesAMessageThatWasOvertakenBeforeItWasRead() {
+    void usesOnlyTheVisitOfAMessageThatWasOvertakenBeforeItWasRead() {
         // The attempt died before it knew the patient, so the newer message could not wait for it.
         UUID older = messages.save(admission("UNREAD", "UNREAD-1", "Maiden"), LEASE).messageId();
         assertThat(intake.receive(admission("UNREAD", "UNREAD-2", "Married")).status())
@@ -290,11 +292,154 @@ class RecoveryIntegrationTest {
         makeDue(older);
         worker.processDueMessages();
 
-        InboundMessage overtaken = messages.find(older).orElseThrow();
-        assertThat(overtaken.status()).isEqualTo(MessageStatus.FAILED);
-        assertThat(overtaken.issues()).extracting(MessageIssue::code).containsExactly(MessageIssue.Code.SUPERSEDED);
-        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older));
+        // Both were recorded at the same time, so the order of arrival decides.
+        assertOnlyTheVisitWasUsed(messages.find(older).orElseThrow());
         assertThat(familyNameOf("UNREAD")).isEqualTo("Married");
+        assertThat(visit("V-UNREAD-1").getSubject().getReference())
+                .isEqualTo(visit("V-UNREAD-2").getSubject().getReference());
+    }
+
+    @Test
+    void usesAMessageThatWasReadLateIfItWasRecordedLast() {
+        UUID newer = messages.save(
+                admissionAt("1000", "LATEREAD", "LATEREAD-1", "V-LATEREAD", "Married"), LEASE).messageId();
+        intake.receive(admissionAt("0900", "LATEREAD", "LATEREAD-2", "V-LATEREAD", "Maiden"));
+
+        makeDue(newer);
+        worker.processDueMessages();
+
+        InboundMessage read = messages.find(newer).orElseThrow();
+        assertThat(read.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(read.issues()).isEmpty();
+        assertThat(familyNameOf("LATEREAD")).isEqualTo("Married");
+    }
+
+    /** The example in ADR 18. */
+    @Test
+    void usesTheVisitOfALateAdmissionButNotTheOldName() {
+        intake.receive(admissionAt("1000", "LATE", "LATE-2", "V-LATE-2", "Married"));
+
+        InboundMessage late = intake.receive(admissionAt("0900", "LATE", "LATE-1", "V-LATE-1", "Maiden"));
+
+        assertOnlyTheVisitWasUsed(late);
+        assertThat(late.issues().toString()).doesNotContain("Maiden", "Married", "LATE");
+        assertThat(familyNameOf("LATE")).isEqualTo("Married");
+        assertThat(visit("V-LATE-1").getSubject().getReference())
+                .isEqualTo(visit("V-LATE-2").getSubject().getReference());
+    }
+
+    @Test
+    void changesNothingIfTheVisitOfALateAdmissionIsOutdatedToo() {
+        intake.receive(admissionAt("1000", "UNDO", "UNDO-2", "V-UNDO", "Married"));
+        byte[] emergency = text(admissionAt("0900", "UNDO", "UNDO-1", "V-UNDO", "Maiden"))
+                .replace("PV1|1|I|", "PV1|1|E|").getBytes(StandardCharsets.US_ASCII);
+
+        InboundMessage late = intake.receive(emergency);
+
+        assertThat(late.status()).as("nobody has to do anything").isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        assertThat(familyNameOf("UNDO")).isEqualTo("Married");
+        assertThat(visit("V-UNDO").getClass_().getCode()).isEqualTo("IMP");
+        assertThat(visit("V-UNDO").getMeta().getVersionId()).isEqualTo("1");
+    }
+
+    @Test
+    void usesTheLastOfTwoMessagesThatWereRecordedInTheSameMinute() {
+        intake.receive(admissionAt("1000", "EQUAL", "EQUAL-1", "V-EQUAL", "Maiden"));
+        InboundMessage second = intake.receive(admissionAt("1000", "EQUAL", "EQUAL-2", "V-EQUAL", "Married"));
+
+        assertThat(second.issues()).isEmpty();
+        assertThat(familyNameOf("EQUAL")).isEqualTo("Married");
+    }
+
+    /** The laboratory system stands for any second system, whose clock nobody has compared with the first. */
+    @Test
+    void goesByTheOrderOfArrivalBetweenTwoSources() {
+        intake.receive(admissionAt("1000", "CLOCKS", "CLOCKS-1", "V-CLOCKS", "Maiden"));
+        InboundMessage other = intake.receive(text(
+                admissionAt("0900", "CLOCKS", "CLOCKS-2", "V-CLOCKS", "Married"))
+                .replace("|ADT1|", "|LAB1|").getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(other.source()).isEqualTo("hospital-a-lab");
+        assertThat(other.issues()).isEmpty();
+        assertThat(familyNameOf("CLOCKS")).isEqualTo("Married");
+    }
+
+    /** If it counted, every correct message until that day would look old. */
+    @Test
+    void doesNotLetAClockInTheFutureBlockLaterMessages() {
+        InboundMessage wrong = intake.receive(text(admissionAt("1000", "FUTURE", "FUTURE-1", "V-FUTURE", "Maiden"))
+                .replace("EVN||2026", "EVN||2099").getBytes(StandardCharsets.US_ASCII));
+        assertThat(wrong.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(wrong.issues()).extracting(MessageIssue::location).containsExactly("EVN-2");
+
+        assertThat(intake.receive(admissionAt("1001", "FUTURE", "FUTURE-2", "V-FUTURE", "Married")).issues()).isEmpty();
+        assertThat(familyNameOf("FUTURE")).isEqualTo("Married");
+    }
+
+    @Test
+    void usesAnAdmissionThatDoesNotSayWhenItWasRecorded() {
+        intake.receive(admissionAt("1000", "NOTIME", "NOTIME-1", "V-NOTIME", "Maiden"));
+        InboundMessage second = intake.receive(text(
+                admissionAt("0900", "NOTIME", "NOTIME-2", "V-NOTIME", "Married"))
+                .replaceFirst("EVN[^\r]*\r", "").getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(second.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(second.issues()).extracting(MessageIssue::code).containsExactly(MessageIssue.Code.MISSING_VALUE);
+        assertThat(familyNameOf("NOTIME")).isEqualTo("Married");
+    }
+
+    /** An outdated message can still have the wrong record number. */
+    @Test
+    void rejectsALateAdmissionWithAnotherBirthDate() {
+        intake.receive(admissionAt("1000", "BIRTH", "BIRTH-2", "V-BIRTH-2", "Married"));
+
+        InboundMessage late = intake.receive(text(admissionAt("0900", "BIRTH", "BIRTH-1", "V-BIRTH-1", "Other"))
+                .replace("19700517", "19800101").getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(late.issues().getLast().location()).isEqualTo("PID-7");
+        assertThat(find(Encounter.class, "https://hospital-a.example/visit|V-BIRTH-1")).isEmpty();
+    }
+
+    @Test
+    void decidesAgainAfterAnOutage() throws IOException {
+        InboundMessage newer = receiveDuringOutage(admissionAt("1000", "AGAIN", "AGAIN-2", "V-AGAIN-2", "Married"));
+        InboundMessage late = intake.receive(admissionAt("0900", "AGAIN", "AGAIN-1", "V-AGAIN-1", "Maiden"));
+        assertThat(late.status()).isEqualTo(MessageStatus.WAITING);
+
+        retryUntilWritten(newer.id());
+        worker.processDueMessages();
+
+        assertOnlyTheVisitWasUsed(messages.find(late.id()).orElseThrow());
+        assertThat(familyNameOf("AGAIN")).isEqualTo("Married");
+    }
+
+    @Test
+    void restartsAnAdmissionForItsVisitAfterNewerDataForThePatient() throws IOException {
+        InboundMessage older = receiveDuringOutage(
+                admissionAt("0900", "VISITONLY", "VISITONLY-1", "V-VISITONLY-1", "Maiden"));
+        giveUp(older.id());
+        intake.receive(admissionAt("1000", "VISITONLY", "VISITONLY-2", "V-VISITONLY-2", "Married"));
+
+        assertOnlyTheVisitWasUsed(intake.retry(older.id()).orElseThrow());
+
+        assertThat(familyNameOf("VISITONLY")).isEqualTo("Married");
+        assertThat(visit("V-VISITONLY-1").getSubject().getReference())
+                .isEqualTo(visit("V-VISITONLY-2").getSubject().getReference());
+    }
+
+    @Test
+    void restartsAMessageThatWasRecordedLastAlthoughAnotherArrivedAfterIt() throws IOException {
+        InboundMessage newer = receiveDuringOutage(admissionAt("1000", "NEWEST", "NEWEST-2", "V-NEWEST", "Married"));
+        giveUp(newer.id());
+        intake.receive(admissionAt("0900", "NEWEST", "NEWEST-1", "V-NEWEST", "Maiden"));
+
+        InboundMessage restarted = intake.retry(newer.id()).orElseThrow();
+
+        assertThat(restarted.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(restarted.issues()).isEmpty();
+        assertThat(familyNameOf("NEWEST")).isEqualTo("Married");
     }
 
     @Test
@@ -426,6 +571,21 @@ class RecoveryIntegrationTest {
         assertThat(messages.find(id).orElseThrow().status()).isEqualTo(MessageStatus.FAILED);
     }
 
+    private static void assertOnlyTheVisitWasUsed(InboundMessage message) {
+        assertThat(message.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(message.issues()).singleElement().satisfies(issue -> {
+            assertThat(issue.isError()).isFalse();
+            assertThat(issue.code()).isEqualTo(MessageIssue.Code.SUPERSEDED);
+            assertThat(issue.location()).isEqualTo("PID");
+        });
+    }
+
+    private static Encounter visit(String visitNumber) {
+        List<Encounter> visits = find(Encounter.class, "https://hospital-a.example/visit|" + visitNumber);
+        assertThat(visits).hasSize(1);
+        return visits.getFirst();
+    }
+
     private static String familyNameOf(String recordNumber) {
         List<Patient> patients = find(Patient.class, "https://hospital-a.example/mrn|" + recordNumber);
         assertThat(patients).hasSize(1);
@@ -504,6 +664,19 @@ class RecoveryIntegrationTest {
                 .replace("Example^Ada", familyName + "^Ada")
                 .replace("V9001^^^", "V-" + name + "^^^")
                 .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** @param recordedAt the hour and minute on 18 December, in New York */
+    private static byte[] admissionAt(
+            String recordedAt, String recordNumber, String name, String visitNumber, String familyName) {
+        return text(admission(recordNumber, name, familyName))
+                .replace("EVN||20261219083000", "EVN||20261218" + recordedAt)
+                .replace("V-" + name + "^^^", visitNumber + "^^^")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static String text(byte[] message) {
+        return new String(message, StandardCharsets.US_ASCII);
     }
 
     /** The example results for the patient of {@link #admission(String)}, in an order with the same name. */

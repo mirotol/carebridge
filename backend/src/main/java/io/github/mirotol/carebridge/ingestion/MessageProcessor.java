@@ -1,8 +1,12 @@
 package io.github.mirotol.carebridge.ingestion;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -24,7 +28,9 @@ import io.github.mirotol.carebridge.hl7.LabResults;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.MessageTypes;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
+import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
+import io.github.mirotol.carebridge.mapping.AdmissionPart;
 import io.github.mirotol.carebridge.mapping.LabResultsMapper;
 import io.github.mirotol.carebridge.mapping.MappedAdmission;
 import io.github.mirotol.carebridge.mapping.MappedLabResults;
@@ -35,6 +41,8 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.messaging.MessageType;
+import io.github.mirotol.carebridge.messaging.PatientWrites;
+import io.github.mirotol.carebridge.messaging.Reading;
 
 /**
  * Makes one attempt to take a message from its stored bytes to the FHIR server. The first attempt and
@@ -48,6 +56,16 @@ class MessageProcessor {
     private static final MessageIssue UNKNOWN_PATIENT = MessageIssue.error(
             MessageIssue.Code.UNKNOWN_PATIENT, "PID-3", "No patient on the FHIR server has this medical record number. "
                     + "Check the number, and retry this message once the patient's admission has arrived");
+    private static final MessageIssue MISSING_PATIENT = MessageIssue.error(
+            MessageIssue.Code.UNKNOWN_PATIENT, "PID-3", "A newer message has already written this patient, but the "
+                    + "FHIR server no longer has them. Retry this message once the patient is there again");
+    private static final MessageIssue PATIENT_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PID",
+            "A newer message has already written this patient's data, so the data in this one was not used");
+    private static final MessageIssue VISIT_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1",
+            "A newer message has already written this visit, so the visit data in this one was not used");
+
+    /** Every key starts with its kind, so that different kinds never share one. This one needs nothing else. */
+    private static final String PATIENT_KEY = "patient";
 
     private final MessageStore messages;
     private final MessageParser parser;
@@ -97,23 +115,46 @@ class MessageProcessor {
         ParsedMessage parsed = parser.parse(claim.payload());
         return switch (parsed.content()) {
             case null -> messages.recordReading(claim, MessageTypes.of(claim.payload()).orElse(null),
-                    parsed.source(), parsed.controlId(), null, List.of(), parsed.issues());
+                    parsed.source(), parsed.controlId(), null, parsed.issues()).message();
             case Admission admission -> {
-                MappedAdmission mapped = AdmissionMapper.map(admission);
+                MappedAdmission mapped = AdmissionMapper.map(admission, claim.receivedAt());
+                String visit = "visit " + key(admission.visitNumber());
                 // There are no changes if the mapping found an error. The message is then recorded as rejected
                 // and the writer never runs.
-                yield recordAndWrite(claim, MessageType.ADMISSION, parsed, admission.medicalRecordNumber(),
-                        List.of("admission"), mapped.issues(), () -> admissionWriter.write(mapped.changes()));
+                yield recordAndWrite(claim, MessageType.ADMISSION, parsed,
+                        new PatientWrites(
+                                key(admission.medicalRecordNumber()), List.of(PATIENT_KEY, visit), mapped.recordedAt()),
+                        mapped.issues(),
+                        overtaken -> writeAdmission(mapped.changes(),
+                                overtaken.contains(PATIENT_KEY), overtaken.contains(visit)));
             }
             case LabResults results -> {
                 MappedLabResults mapped = LabResultsMapper.map(results, units::isValid);
                 List<String> orders = results.orders().stream()
                         .map(order -> "order " + key(order.fillerOrderNumber()))
                         .toList();
-                yield recordAndWrite(claim, MessageType.LAB_RESULTS, parsed, results.medicalRecordNumber(), orders,
-                        mapped.issues(), () -> labResultsWriter.write(mapped.changes()));
+                yield recordAndWrite(claim, MessageType.LAB_RESULTS, parsed,
+                        // These messages do not say when they were recorded.
+                        new PatientWrites(key(results.medicalRecordNumber()), orders, null),
+                        mapped.issues(), overtaken -> labResultsWriter.write(mapped.changes()));
             }
         };
+    }
+
+    private List<MessageIssue> writeAdmission(
+            AdmissionChanges changes, boolean patientOvertaken, boolean visitOvertaken) {
+        var parts = EnumSet.allOf(AdmissionPart.class);
+        var warnings = new ArrayList<MessageIssue>();
+        if (patientOvertaken) {
+            parts.remove(AdmissionPart.PATIENT);
+            warnings.add(PATIENT_SUPERSEDED);
+        }
+        if (visitOvertaken) {
+            parts.remove(AdmissionPart.VISIT);
+            warnings.add(VISIT_SUPERSEDED);
+        }
+        // Also if nothing is left to write, because the checks can still find something wrong.
+        return join(warnings, admissionWriter.write(changes, parts));
     }
 
     /** The system is a URI that we configured and has no "|", so two identifiers never give the same key. */
@@ -122,20 +163,19 @@ class MessageProcessor {
     }
 
     /**
-     * @param writes what the message writes, see {@link MessageStore#recordReading}. It starts with the kind,
-     *               so that different kinds never share a key
-     * @param writer returns what somebody should know. Nothing has been written if one of the issues is an error
+     * @param writer gets the keys that it must not write, and returns what somebody should know. Nothing has been
+     *               written if one of the issues is an error
      */
     private InboundMessage recordAndWrite(Claim claim, MessageType type, ParsedMessage parsed,
-            AssignedIdentifier patient, List<String> writes, List<MessageIssue> issues,
-            Supplier<List<MessageIssue>> writer) {
-        InboundMessage read = messages.recordReading(
-                claim, type, parsed.source(), parsed.controlId(), key(patient), writes, issues);
+            PatientWrites writes, List<MessageIssue> issues, Function<Set<String>, List<MessageIssue>> writer) {
+        Reading reading = messages.recordReading(claim, type, parsed.source(), parsed.controlId(), writes, issues);
+        InboundMessage read = reading.message();
         boolean usable = read.status() == MessageStatus.RECEIVED || read.status() == MessageStatus.RETRY_PENDING;
-        return usable ? write(claim, writer, read.issues()) : read;
+        return usable ? write(claim, type, () -> writer.apply(reading.overtaken()), read.issues()) : read;
     }
 
-    private InboundMessage write(Claim claim, Supplier<List<MessageIssue>> writer, List<MessageIssue> warnings) {
+    private InboundMessage write(
+            Claim claim, MessageType type, Supplier<List<MessageIssue>> writer, List<MessageIssue> warnings) {
         try {
             List<MessageIssue> issues = join(warnings, writer.get());
             return issues.stream().anyMatch(MessageIssue::isError)
@@ -153,7 +193,8 @@ class MessageProcessor {
             // admission may be one of them.
             log.warn("Message {} was not written in attempt {}: {}",
                     claim.messageId(), claim.attempt(), e.getMessage());
-            return messages.recordFailure(claim, false, e.getMessage(), join(warnings, List.of(UNKNOWN_PATIENT)));
+            return messages.recordFailure(claim, false, e.getMessage(), join(warnings,
+                    List.of(type == MessageType.ADMISSION ? MISSING_PATIENT : UNKNOWN_PATIENT)));
         }
     }
 

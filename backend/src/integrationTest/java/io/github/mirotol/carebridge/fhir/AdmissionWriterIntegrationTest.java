@@ -3,9 +3,12 @@ package io.github.mirotol.carebridge.fhir;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,6 +36,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.PersonName;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
+import io.github.mirotol.carebridge.mapping.AdmissionPart;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
 
@@ -43,6 +47,11 @@ class AdmissionWriterIntegrationTest {
     private static final FhirContext CONTEXT = FhirContext.forR4();
     private static final String MRN_SYSTEM = "https://a.example/mrn";
     private static final String VISIT_SYSTEM = "https://a.example/visit";
+
+    private static final Set<AdmissionPart> EVERYTHING = EnumSet.allOf(AdmissionPart.class);
+    private static final Set<AdmissionPart> ONLY_THE_VISIT = Set.of(AdmissionPart.VISIT);
+    private static final Set<AdmissionPart> ONLY_THE_PATIENT = Set.of(AdmissionPart.PATIENT);
+    private static final Set<AdmissionPart> NOTHING = Set.of();
 
     private static IGenericClient client;
     private static AdmissionWriter writer;
@@ -61,7 +70,7 @@ class AdmissionWriterIntegrationTest {
 
     @Test
     void createsThePatientAndTheVisit() {
-        assertThat(writer.write(admission("new-1", "new-v1", "Example", "19700517"))).isEmpty();
+        assertThat(writer.write(admission("new-1", "new-v1", "Example", "19700517"), EVERYTHING)).isEmpty();
 
         Patient patient = onlyPatient("new-1");
         Encounter encounter = onlyVisit("new-v1");
@@ -76,7 +85,7 @@ class AdmissionWriterIntegrationTest {
         existing.addTelecom().setSystem(ContactPointSystem.PHONE).setValue("555-0100");
         client.create().resource(existing).execute();
 
-        assertThat(writer.write(admission("merge-1", "merge-v1", "Married", null))).isEmpty();
+        assertThat(writer.write(admission("merge-1", "merge-v1", "Married", null), EVERYTHING)).isEmpty();
 
         Patient patient = onlyPatient("merge-1");
         assertThat(patient.getNameFirstRep().getFamily()).isEqualTo("Married");
@@ -87,8 +96,8 @@ class AdmissionWriterIntegrationTest {
     /** The second write has to see the first one, not a search result that the server remembered. */
     @Test
     void updatesAPatientThatWasCreatedAMomentAgo() {
-        writer.write(admission("twice-1", "twice-v1", "First", "19700517"));
-        writer.write(admission("twice-1", "twice-v2", "Second", "19700517"));
+        writer.write(admission("twice-1", "twice-v1", "First", "19700517"), EVERYTHING);
+        writer.write(admission("twice-1", "twice-v2", "Second", "19700517"), EVERYTHING);
 
         assertThat(onlyPatient("twice-1").getNameFirstRep().getFamily()).isEqualTo("Second");
         assertThat(onlyVisit("twice-v2").getSubject().getReference())
@@ -97,8 +106,8 @@ class AdmissionWriterIntegrationTest {
 
     @Test
     void changesNothingWhenTheSameAdmissionIsWrittenAgain() {
-        writer.write(admission("same-1", "same-v1", "Example", "19700517"));
-        assertThat(writer.write(admission("same-1", "same-v1", "Example", "19700517"))).isEmpty();
+        writer.write(admission("same-1", "same-v1", "Example", "19700517"), EVERYTHING);
+        assertThat(writer.write(admission("same-1", "same-v1", "Example", "19700517"), EVERYTHING)).isEmpty();
 
         assertThat(onlyPatient("same-1").getMeta().getVersionId()).isEqualTo("1");
         assertThat(onlyVisit("same-v1").getMeta().getVersionId()).isEqualTo("1");
@@ -108,7 +117,7 @@ class AdmissionWriterIntegrationTest {
     void refusesAPatientWithAnotherBirthDate() {
         client.create().resource(existingPatient("birth-1")).execute();
 
-        assertThat(writer.write(admission("birth-1", "birth-v1", "Other", "19800101")))
+        assertThat(writer.write(admission("birth-1", "birth-v1", "Other", "19800101"), EVERYTHING))
                 .singleElement().satisfies(issue -> {
                     assertThat(issue.code()).isEqualTo(Code.AMBIGUOUS_PATIENT);
                     assertThat(issue.location()).isEqualTo("PID-7");
@@ -122,20 +131,20 @@ class AdmissionWriterIntegrationTest {
         client.create().resource(existingPatient("double-1")).execute();
         client.create().resource(existingPatient("double-1")).execute();
 
-        assertThat(writer.write(admission("double-1", "double-v1", "Example", "19700517")))
+        assertThat(writer.write(admission("double-1", "double-v1", "Example", "19700517"), EVERYTHING))
                 .singleElement().extracting(MessageIssue::location).isEqualTo("PID-3");
     }
 
     @Test
     void refusesAVisitThatBelongsToAnotherPatient() {
-        writer.write(admission("owner-1", "shared-v1", "Owner", "19700517"));
+        writer.write(admission("owner-1", "shared-v1", "Owner", "19700517"), EVERYTHING);
 
-        assertThat(writer.write(admission("owner-2", "shared-v1", "Intruder", "19800101")))
+        assertThat(writer.write(admission("owner-2", "shared-v1", "Intruder", "19800101"), EVERYTHING))
                 .singleElement().extracting(MessageIssue::code).isEqualTo(Code.AMBIGUOUS_VISIT);
         assertThat(find(Patient.class, MRN_SYSTEM, "owner-2")).isEmpty();
 
         client.create().resource(existingPatient("owner-3")).execute();
-        assertThat(writer.write(admission("owner-3", "shared-v1", "Intruder", "19700517")))
+        assertThat(writer.write(admission("owner-3", "shared-v1", "Intruder", "19700517"), EVERYTHING))
                 .singleElement().extracting(MessageIssue::code).isEqualTo(Code.AMBIGUOUS_VISIT);
         assertThat(onlyPatient("owner-3").getNameFirstRep().getFamily()).isEqualTo("Existing");
     }
@@ -143,8 +152,8 @@ class AdmissionWriterIntegrationTest {
     @Test
     void findsRecordNumbersWithSpecialCharacters() {
         String awkward = "A,1|2$3+4&5 6";
-        writer.write(admission(awkward, "awkward-v1", "First", "19700517"));
-        writer.write(admission(awkward, "awkward-v2", "Second", "19700517"));
+        writer.write(admission(awkward, "awkward-v1", "First", "19700517"), EVERYTHING);
+        writer.write(admission(awkward, "awkward-v2", "Second", "19700517"), EVERYTHING);
 
         assertThat(client.search().forResource(Patient.class).where(Patient.FAMILY.matches().value("Second"))
                 .cacheControl(noCache()).returnBundle(Bundle.class).execute().getEntry())
@@ -159,7 +168,7 @@ class AdmissionWriterIntegrationTest {
         List<Callable<List<MessageIssue>>> writes = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             AdmissionChanges changes = admission("crowd-1", "crowd-v" + i, "Example", "19700517");
-            writes.add(() -> writer.write(changes));
+            writes.add(() -> writer.write(changes, EVERYTHING));
         }
         try (var senders = Executors.newFixedThreadPool(writes.size())) {
             for (var result : senders.invokeAll(writes)) {
@@ -181,7 +190,7 @@ class AdmissionWriterIntegrationTest {
             Patient patient = onlyPatient("changed-1");
             patient.addTelecom().setSystem(ContactPointSystem.PHONE).setValue("555-0100");
             client.update().resource(patient).execute();
-        }).write(admission("changed-1", "changed-v1", "Married", "19700517"));
+        }).write(admission("changed-1", "changed-v1", "Married", "19700517"), EVERYTHING);
 
         assertThat(issues).isEmpty();
         Patient patient = onlyPatient("changed-1");
@@ -192,7 +201,7 @@ class AdmissionWriterIntegrationTest {
     @Test
     void updatesAPatientThatSomebodyCreatedAfterWeLooked() {
         var issues = writerInterruptedBy(() -> client.create().resource(existingPatient("created-1")).execute())
-                .write(admission("created-1", "created-v1", "Married", "19700517"));
+                .write(admission("created-1", "created-v1", "Married", "19700517"), EVERYTHING);
 
         assertThat(issues).isEmpty();
         assertThat(onlyPatient("created-1").getNameFirstRep().getFamily()).isEqualTo("Married");
@@ -203,15 +212,68 @@ class AdmissionWriterIntegrationTest {
     @Test
     void neverAttachesAVisitToSomebodyElseCreatedAfterWeLooked() {
         writerInterruptedBy(() -> client.create().resource(existingPatient("stranger-1")).execute())
-                .write(admission("stranger-1", "stranger-v1", "Example", "19800101"));
+                .write(admission("stranger-1", "stranger-v1", "Example", "19800101"), EVERYTHING);
 
         String owner = onlyVisit("stranger-v1").getSubject().getReferenceElement().getIdPart();
         assertThat(find(Patient.class, MRN_SYSTEM, "stranger-1"))
                 .filteredOn(patient -> idOf(patient).equals(owner))
                 .singleElement().satisfies(patient ->
                         assertThat(patient.getBirthDateElement().getValueAsString()).isEqualTo("1980-01-01"));
-        assertThat(writer.write(admission("stranger-1", "stranger-v2", "Example", "19800101")))
+        assertThat(writer.write(admission("stranger-1", "stranger-v2", "Example", "19800101"), EVERYTHING))
                 .singleElement().extracting(MessageIssue::code).isEqualTo(Code.AMBIGUOUS_PATIENT);
+    }
+
+    @Test
+    void writesOnlyTheVisitIfThePatientIsOutdated() {
+        client.create().resource(existingPatient("visit-only")).execute();
+
+        assertThat(writer.write(admission("visit-only", "visit-only-v1", "Outdated", null), ONLY_THE_VISIT)).isEmpty();
+
+        assertThat(onlyPatient("visit-only").getNameFirstRep().getFamily()).isEqualTo("Existing");
+        assertThat(onlyPatient("visit-only").getMeta().getVersionId()).isEqualTo("1");
+        assertThat(onlyVisit("visit-only-v1").getSubject().getReference())
+                .isEqualTo("Patient/" + idOf(onlyPatient("visit-only")));
+    }
+
+    @Test
+    void writesOnlyThePatientIfTheVisitIsOutdated() {
+        writer.write(admission("patient-only", "patient-only-v1", "Before", "19700517"), EVERYTHING);
+        Encounter ended = onlyVisit("patient-only-v1").setStatus(Encounter.EncounterStatus.FINISHED);
+        client.update().resource(ended).execute();
+
+        assertThat(writer.write(admission("patient-only", "patient-only-v1", "After", "19700517"), ONLY_THE_PATIENT))
+                .isEmpty();
+
+        assertThat(onlyPatient("patient-only").getNameFirstRep().getFamily()).isEqualTo("After");
+        assertThat(onlyVisit("patient-only-v1").getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+    }
+
+    /** An outdated message can still be about the wrong person. */
+    @Test
+    void checksWhomAnAdmissionIsAboutWhateverIsWritten() {
+        client.create().resource(existingPatient("check-1")).execute();
+        writer.write(admission("check-2", "check-v2", "Owner", "19700517"), EVERYTHING);
+
+        for (Set<AdmissionPart> parts : List.of(ONLY_THE_VISIT, ONLY_THE_PATIENT, NOTHING)) {
+            assertThat(writer.write(admission("check-1", "check-v1", "Other", "19800101"), parts))
+                    .singleElement().extracting(MessageIssue::location).isEqualTo("PID-7");
+            assertThat(writer.write(admission("check-1", "check-v2", "Existing", "19700517"), parts))
+                    .singleElement().extracting(MessageIssue::location).isEqualTo("PV1-19");
+        }
+        assertThat(find(Encounter.class, VISIT_SYSTEM, "check-v1")).isEmpty();
+        assertThat(writer.write(admission("check-1", "check-v1", "Outdated", "19700517"), NOTHING)).isEmpty();
+        assertThat(onlyPatient("check-1").getMeta().getVersionId()).isEqualTo("1");
+    }
+
+    /** Somebody has removed the patient that a newer message wrote. */
+    @Test
+    void neverCreatesAPatientFromOutdatedData() {
+        assertThatExceptionOfType(UnknownPatientException.class).isThrownBy(() ->
+                writer.write(admission("removed-1", "removed-v1", "Outdated", "19700517"), ONLY_THE_VISIT));
+        assertThat(writer.write(admission("removed-1", "removed-v1", "Outdated", "19700517"), NOTHING)).isEmpty();
+
+        assertThat(find(Patient.class, MRN_SYSTEM, "removed-1")).isEmpty();
+        assertThat(find(Encounter.class, VISIT_SYSTEM, "removed-v1")).isEmpty();
     }
 
     @Test
@@ -219,7 +281,7 @@ class AdmissionWriterIntegrationTest {
         var nobody = writerUsing(CONTEXT.newRestfulGenericClient("http://127.0.0.1:1/fhir"));
 
         assertThatExceptionOfType(FhirServerException.class)
-                .isThrownBy(() -> nobody.write(admission("secret-1", "v", "Example", "19700517")))
+                .isThrownBy(() -> nobody.write(admission("secret-1", "v", "Example", "19700517"), EVERYTHING))
                 .withMessageNotContaining("secret-1");
     }
 
@@ -250,10 +312,11 @@ class AdmissionWriterIntegrationTest {
     private static AdmissionChanges admission(String recordNumber, String visitNumber, String family, String birthDate) {
         FieldValue<String> birth = birthDate == null ? new Absent<>() : new Present<>(birthDate);
         return AdmissionMapper.map(new Admission(
+                new Present<>("20261219083000"),
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
                 new Present<>(new PersonName(family, "Ada", null, null, null)), birth, new Present<>("F"),
                 new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I", new Present<>("E"),
-                new Present<>("202612190815"), ZoneId.of("America/New_York"))).changes();
+                new Present<>("202612190815"), ZoneId.of("America/New_York")), Instant.parse("2026-12-19T13:30:00Z")).changes();
     }
 
     private static Patient existingPatient(String recordNumber) {

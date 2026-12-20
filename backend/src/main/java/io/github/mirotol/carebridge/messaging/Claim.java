@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.messaging;
 
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -8,8 +9,9 @@ import java.util.UUID;
  *
  * @param attempt               counts every attempt since the message arrived
  * @param attemptsBeforeRestart how many of them were made before somebody last restarted the message
+ * @param receivedAt            when the message arrived, which is the same for every attempt
  */
-public record Claim(UUID messageId, int attempt, int attemptsBeforeRestart, byte[] payload) {
+public record Claim(UUID messageId, int attempt, int attemptsBeforeRestart, Instant receivedAt, byte[] payload) {
 
     /** Counts from 1 again after a restart, so that the message gets all its attempts once more. */
     public int attemptSinceRestart() {

@@ -2,6 +2,7 @@ package io.github.mirotol.carebridge.mapping;
 
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.UNKNOWN_CODE;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -13,6 +14,7 @@ import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.PersonName;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.TimeRange;
 
 /**
  * Maps an admission to FHIR. An unknown code stops the message only where FHIR cannot do without the
@@ -23,8 +25,10 @@ public final class AdmissionMapper {
     private AdmissionMapper() {
     }
 
-    public static MappedAdmission map(Admission admission) {
+    /** @param receivedAt when the message arrived, see {@link RecordedTimes#toRange} */
+    public static MappedAdmission map(Admission admission, Instant receivedAt) {
         var issues = new ArrayList<MessageIssue>();
+        TimeRange recordedAt = RecordedTimes.toRange(admission.recordedAt(), admission.timeZone(), receivedAt, issues);
         var patientClass = PatientClassCodes.toPatientClass(admission.patientClass()).orElse(null);
         if (patientClass == null) {
             issues.add(MessageIssue.error(UNKNOWN_CODE, "PV1-2",
@@ -42,7 +46,7 @@ public final class AdmissionMapper {
                         "The admission type is not in HL7 table 0007, so it was left out"),
                 DateTimes.toDateTime(
                         admission.admittedAt(), admission.timeZone(), "PV1-44", "admission time", issues));
-        return new MappedAdmission(issues.stream().anyMatch(MessageIssue::isError) ? null : changes, issues);
+        return new MappedAdmission(issues.stream().anyMatch(MessageIssue::isError) ? null : changes, recordedAt, issues);
     }
 
     private static FieldValue<HumanName> name(FieldValue<PersonName> field) {

@@ -2,6 +2,7 @@ package io.github.mirotol.carebridge.mapping;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.time.ZoneId;
 
 import org.hl7.fhir.r4.model.ContactPoint;
@@ -23,11 +24,13 @@ import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.PersonName;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.TimeRange;
 
 class AdmissionMapperTest {
 
     private static final AssignedIdentifier MRN = new AssignedIdentifier("https://a.example/mrn", "12345");
     private static final AssignedIdentifier VISIT = new AssignedIdentifier("https://a.example/visit", "V9001");
+    private static final FieldValue<String> RECORDED = text("20261219083000");
     private static final FieldValue<PersonName> ADA =
             new Present<>(new PersonName("Example", "Ada", "M", "Jr", "Dr"));
 
@@ -147,6 +150,15 @@ class AdmissionMapperTest {
         });
     }
 
+    @Test
+    void saysWhenTheAdmissionWasRecorded() {
+        MappedAdmission mapped = map(visit("I", new Absent<>(), new Absent<>()));
+
+        assertThat(mapped.issues()).isEmpty();
+        assertThat(mapped.recordedAt()).isEqualTo(
+                new TimeRange(Instant.parse("2026-12-19T13:30:00Z"), Instant.parse("2026-12-19T13:30:01Z")));
+    }
+
     private static Patient existingPatient() {
         Patient patient = new Patient();
         patient.addIdentifier().setSystem(MRN.system()).setValue(MRN.value());
@@ -164,17 +176,17 @@ class AdmissionMapperTest {
     }
 
     private static MappedAdmission map(Admission admission) {
-        return AdmissionMapper.map(admission);
+        return AdmissionMapper.map(admission, Instant.parse("2026-12-19T13:31:00Z"));
     }
 
     private static Admission admission(
             FieldValue<PersonName> name, FieldValue<String> birthDate, FieldValue<String> sex) {
-        return new Admission(MRN, name, birthDate, sex, VISIT, "I", new Absent<>(), new Absent<>(),
+        return new Admission(RECORDED, MRN, name, birthDate, sex, VISIT, "I", new Absent<>(), new Absent<>(),
                 ZoneId.of("America/New_York"));
     }
 
     private static Admission visit(String patientClass, FieldValue<String> type, FieldValue<String> admittedAt) {
-        return new Admission(MRN, new Absent<>(), new Absent<>(), new Absent<>(), VISIT, patientClass, type, admittedAt,
+        return new Admission(RECORDED, MRN, new Absent<>(), new Absent<>(), new Absent<>(), VISIT, patientClass, type, admittedAt,
                 ZoneId.of("America/New_York"));
     }
 

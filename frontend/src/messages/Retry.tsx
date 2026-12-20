@@ -34,8 +34,8 @@ export function Retry({ details, loadedAt, retry }: Props) {
         <>
           <p>
             First look at the newest attempt below and fix what made it fail. A retry makes one attempt at once. CareBridge
-            refuses if a newer message for the same patient has written the same thing: another admission, or results for
-            the same order. This one could bring back older data.
+            refuses if newer messages have already written what this one contains, because it could bring back older
+            data. If only a part is outdated, such as the name in an admission, the rest is still used.
           </p>
           {/* Not "disabled", which would take the focus away. */}
           <button type="button" aria-disabled={isRunning} onClick={() => retry.start(attempts.length)}>

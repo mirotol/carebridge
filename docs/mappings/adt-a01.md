@@ -8,6 +8,7 @@ The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/
 
 | HL7 v2 | Meaning | FHIR | If missing | If not usable |
 |---|---|---|---|---|
+| EVN-2 | Recorded time | Not written. It shows [which message is newer](#when-only-a-part-of-a-message-is-used) | Warning | Warning |
 | PID-3 | Medical record number (type `MR`) | `Patient.identifier` | Rejected | Rejected |
 | PID-5 | Name | `Patient.name` | Kept | |
 | PID-7 | Birth date | `Patient.birthDate` | Kept | Rejected |
@@ -102,6 +103,10 @@ not understand.
 | `202611010130` | `2026-11-01T01:30:00-04:00` and a warning, because this time happened twice that night |
 | `202603080230` | Rejected, because the clocks skipped this time |
 
+EVN-2 is not converted but read as a range, from the first to the last moment that it can mean. So an hour without
+minutes is usable there, and a time that happened twice stands for both. [ADR
+18](../adr/0018-judge-age-by-the-recorded-time.md) explains why.
+
 A birth date is a calendar day. Any time of day in PID-7 is dropped, and the date is never moved between time zones.
 A less precise date, such as `1970`, does not replace `1970-05-17`.
 
@@ -112,6 +117,26 @@ A less precise date, such as `1970`, does not replace `1970-05-17`.
 | The patient with this record number has another birth date | PID-7 |
 | More than one patient has this record number | PID-3 |
 | The visit number belongs to another patient, or to more than one visit | PV1-19 |
+
+## When only a part of a message is used
+
+A message has two parts: the patient (PID) and the visit (PV1). If a newer message has already written one of them,
+that part is left out as a whole, also the fields that the newer message did not have. The other part is still used.
+Each part that is left out gives a warning with the code `SUPERSEDED`, at `PID` or `PV1`.
+
+Newer is the message that was recorded later according to EVN-2, if both come from the same source. If the times
+overlap, for example because both have the same minute, the one that arrived later is newer. The same holds if one of
+the times cannot be used:
+
+| EVN-2 | Warning at EVN-2 |
+|---|---|
+| Missing or `""`, or there is no EVN segment | `MISSING_VALUE` |
+| Not a valid time, or skipped when the clocks went forward | `INVALID_VALUE` |
+| More than five minutes later than the arrival of the message | `INVALID_VALUE` |
+
+The situations in the table above reject the message even if the part that they are about is outdated. If only the
+visit is left, but the patient is no longer on the FHIR server, the message fails with `UNKNOWN_PATIENT`. [ADR
+18](../adr/0018-judge-age-by-the-recorded-time.md) has the reasons.
 
 ## Example
 
@@ -177,5 +202,9 @@ The FHIR server assigns the resource IDs, so `Patient/1000` will differ.
   CareBridge does not read it, so a visit that has already ended would be marked as in progress.
 - **Time of birth:** the guide keeps it in an extension. CareBridge drops it.
 - **Other identifiers and names:** the guide maps every repetition of PID-3 and PID-5. CareBridge uses one of each.
+- **Recorded time (EVN-2):** the guide maps it to
+  [`Provenance.recorded`](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-evn-to-provenance.html). CareBridge
+  uses it only to compare messages. It ignores the second component, the degree of precision, which HL7 keeps only for
+  old systems.
 - **Other fields:** the ward and bed (PV1-3), address, phone and doctors are not mapped, and
-  neither is any segment other than PID and PV1.
+  neither is any segment other than EVN, PID and PV1.

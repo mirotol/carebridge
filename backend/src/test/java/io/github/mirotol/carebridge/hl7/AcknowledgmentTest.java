@@ -164,6 +164,14 @@ class AcknowledgmentTest {
         assertThat(segments[3]).startsWith("ERR||PV1^1^4|").contains("|W|");
     }
 
+    /** The message was used, so the sender has nothing to do. */
+    @Test
+    void reportsAPartThatWasOutdatedOnlyAsAWarning() {
+        assertThat(answer(MESSAGE, Code.AA, MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1", "Not used")))
+                .contains("\rMSA|AA|MSG00001\r")
+                .endsWith("\rERR||PV1^1|207^Application internal error^HL70357|W|SUPERSEDED^^L|||Not used\r");
+    }
+
     @Test
     void limitsTheNumberOfIssues() {
         byte[] answer = Acknowledgment.of(bytes(MESSAGE), Code.AE, Collections.nCopies(5000, NO_RECORD_NUMBER));
