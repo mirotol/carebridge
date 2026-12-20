@@ -25,10 +25,11 @@ there was a wrong one.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | MLLP transport |
-| Reproducible synthetic dataset | Authentication |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | Authentication |
+| Reproducible synthetic dataset | |
 | Patient search by name or identifier; a patient's visits and lab results | |
-| HL7 v2 admissions and lab results accepted over HTTP, stored unchanged and checked | |
+| HL7 v2 admissions and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
+| HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
@@ -71,7 +72,7 @@ flowchart LR
     fhir["HAPI FHIR R4 server"]
     fhirdb[("PostgreSQL")]
 
-    source -- "HL7 v2 over HTTP" --> ingest
+    source -- "HL7 v2 over MLLP or HTTP" --> ingest
     ui -- "JSON" --> app
     ingest --> client
     ingest --> appdb
@@ -97,6 +98,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Page messages with a cursor, and cap patient results](docs/adr/0014-page-messages-with-a-cursor.md)
 - [Change a final lab result only with a correction](docs/adr/0015-change-a-final-result-only-with-a-correction.md)
 - [Do not create a patient from lab results](docs/adr/0016-do-not-create-a-patient-from-lab-results.md)
+- [Receive messages over MLLP and answer with an ACK](docs/adr/0017-receive-messages-over-mllp.md)
 
 ## Run it
 
@@ -148,6 +150,40 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 ```
 
 Lab results for the same patient are in `oru-r01-electrolytes.hl7`. Send them in the same way, after the admission.
+
+### Send over MLLP
+
+Hospital systems normally send HL7 v2 over MLLP, a thin layer on TCP: the byte `0x0B` comes before each message, and
+`0x1C 0x0D` after it. CareBridge listens for it on `127.0.0.1`, port 2575. Interface engines can send there. So can
+`nc`, if you add the three bytes:
+
+```bash
+{ printf '\013'; cat fixtures/hl7/adt-a01-missing-mrn.hl7; printf '\034\015'; } | nc -w 5 127.0.0.1 2575 | tr '\r' '\n'
+```
+
+The answer is an HL7 message too. MSA-1 says `AE` here, and ERR says why. Some versions of `nc` end only 5 seconds later:
+
+```text
+MSH|^~\&|CAREBRIDGE|CB|ADT1|HOSP_A|20261220080000+0000||ACK^A01^ACK|4N1T9C0Q7ZK2M5X8R3WJ|P|2.5.1
+MSA|AE|MSG00002
+ERR||PID^1^3|101^Required field missing^HL70357|E|MISSING_VALUE^^L|||There is no medical record number (an identifier of type MR)
+```
+
+| MSA-1 | Meaning | The same over HTTP |
+|---|---|---|
+| `AA` | Written to the FHIR server, perhaps with warnings, or stored and written as soon as possible | `201`, `202` |
+| `AE` | The message has a problem, its control ID was used for other content, or somebody has to look at it. Do not send it again unchanged | `422`, `409`, `500`; `413` if too large |
+| `AR`, with a location in ERR-2 | This type, version or acknowledgment mode is not supported. The message is stored, but never used | `422` |
+| `AR`, without a location | CareBridge could not store the message. Send it again later | `500` |
+
+An exact repeat is answered like the first message. Send the next message on a connection after the answer to the one
+before, and wait for the answer for at least 30 seconds. Only the original acknowledgment mode is supported: MSH-15 and
+MSH-16 must be empty, or `NE` and `AL`. [ADR 17](docs/adr/0017-receive-messages-over-mllp.md) has all the rules.
+
+`MLLP_PORT` changes the port. The address, the limits for time and the number of connections are under
+`carebridge.mllp` in [`application.yaml`](backend/src/main/resources/application.yaml).
+
+### Look at the result
 
 To find a patient, choose **Patients** in the operator UI, or open a message and choose **Find patient**. The same over
 HTTP, by name or by identifier:
@@ -224,7 +260,7 @@ Stop the stack from the repository root. Add `--volumes` to delete its data as w
 docker compose -f infra/compose.yaml down
 ```
 
-`FHIR_PORT` and `APP_DB_PORT` change the host ports. CareBridge reads `FHIR_BASE_URL` and `APP_DB_URL`.
+`FHIR_PORT` and `APP_DB_PORT` change the host ports. CareBridge reads `FHIR_BASE_URL`, `APP_DB_URL` and `MLLP_PORT`.
 
 ## Test it
 
@@ -278,8 +314,9 @@ docs/       roadmap, decision records, mapping documents, walkthroughs, screensh
 
 ## Security limits
 
-Nothing here has authentication yet, so every service listens on the loopback interface only. The default database
-passwords are for local use; set `FHIR_DB_PASSWORD` and `APP_DB_PASSWORD` to change them. Do not
+Nothing here has authentication yet, so every service listens on the loopback interface only. That includes MLLP, which
+has neither a login nor encryption (TLS): whoever can reach the port can send messages in the name of any hospital. The
+default database passwords are for local use; set `FHIR_DB_PASSWORD` and `APP_DB_PASSWORD` to change them. Do not
 expose this stack to a network.
 
 ## License

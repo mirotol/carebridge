@@ -75,14 +75,14 @@ class Hl7HttpControllerTest {
         when(intake.receive(any())).thenReturn(message(UUID.randomUUID(), MessageStatus.RECEIVED));
 
         http.perform(post("/api/messages/hl7").contentType("application/hl7-v2")
-                        .content(new byte[Hl7HttpController.MAX_MESSAGE_BYTES]))
+                        .content(new byte[MessageIntake.MAX_MESSAGE_BYTES]))
                 .andExpect(status().isAccepted());
     }
 
     @Test
     void refusesALargerMessageWithoutSavingIt() throws Exception {
         http.perform(post("/api/messages/hl7").contentType("application/hl7-v2")
-                        .content(new byte[Hl7HttpController.MAX_MESSAGE_BYTES + 1]))
+                        .content(new byte[MessageIntake.MAX_MESSAGE_BYTES + 1]))
                 .andExpect(status().isContentTooLarge());
         verifyNoInteractions(intake);
     }

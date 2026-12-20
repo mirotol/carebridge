@@ -16,9 +16,6 @@ import io.github.mirotol.carebridge.messaging.InboundMessage;
 @RestController
 class Hl7HttpController {
 
-    /** Far above a normal message, and low enough that a sender cannot exhaust memory. */
-    static final int MAX_MESSAGE_BYTES = 256 * 1024;
-
     private final MessageIntake intake;
 
     Hl7HttpController(MessageIntake intake) {
@@ -32,13 +29,13 @@ class Hl7HttpController {
      */
     @PostMapping(path = "/api/messages/hl7", consumes = "application/hl7-v2")
     ResponseEntity<InboundMessage> receive(InputStream body) throws IOException {
-        byte[] payload = body.readNBytes(MAX_MESSAGE_BYTES + 1);
+        byte[] payload = body.readNBytes(MessageIntake.MAX_MESSAGE_BYTES + 1);
         if (payload.length == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The message is empty");
         }
-        if (payload.length > MAX_MESSAGE_BYTES) {
+        if (payload.length > MessageIntake.MAX_MESSAGE_BYTES) {
             throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE,
-                    "The message is larger than " + MAX_MESSAGE_BYTES + " bytes");
+                    "The message is larger than " + MessageIntake.MAX_MESSAGE_BYTES + " bytes");
         }
         InboundMessage message = intake.receive(payload);
         return ResponseEntity.status(httpStatus(message))

@@ -25,4 +25,9 @@ public final class MessageTypes {
             default -> null;
         });
     }
+
+    /** Whether any message of this type (MSH-9.1) is supported, whatever its event. */
+    static boolean isKnownType(String messageType) {
+        return messageType.equals("ADT") || messageType.equals("ORU");
+    }
 }

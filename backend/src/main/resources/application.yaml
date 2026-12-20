@@ -31,6 +31,19 @@ carebridge:
     base-url: ${FHIR_BASE_URL:http://127.0.0.1:8090/fhir}
     connect-timeout: 2s
     read-timeout: 10s
+  # The second way in for HL7 messages, next to HTTP.
+  mllp:
+    # Loopback only, for the same reason as above. MLLP itself has neither a login nor encryption.
+    address: 127.0.0.1
+    # Registered for HL7. 0 takes any free port, which the log then names.
+    port: ${MLLP_PORT:2575}
+    # A sender normally keeps one connection open. Further ones are closed at once.
+    max-connections: 10
+    # How long a connection may be silent between two messages. It must not be too short: a sender may
+    # notice only with its next message that the connection is gone.
+    idle-timeout: 15m
+    # How long one message may take to arrive, from its first byte to its last.
+    message-timeout: 30s
   # Messages that could not be written because of a problem that may pass.
   retry:
     poll-interval: 1s
