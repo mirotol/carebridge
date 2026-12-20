@@ -17,7 +17,7 @@ export default defineConfig({
   },
   webServer: {
     command:
-      'java -jar ../backend/build/libs/carebridge-backend-0.1.0-SNAPSHOT.jar --server.port=8081 --logging.level.root=warn',
+      'java -jar ../backend/build/libs/carebridge-backend-0.1.0-SNAPSHOT.jar --server.port=8081 --carebridge.mllp.port=0 --logging.level.root=warn',
     url: address,
     // Spring Boot also writes its errors there.
     stdout: 'pipe',

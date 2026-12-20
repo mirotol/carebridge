@@ -1,6 +1,9 @@
 # Private working notes: study material, drafts, planning
 /notes/
 
+# Local copies of specifications. They are not ours to publish, so the documents link to the originals.
+/docs/specs/
+
 # Local configuration and secrets
 .env
 .env.*

@@ -6,8 +6,18 @@ import java.util.Optional;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+/**
+ * @param processingId the only processing ID (MSH-11) that this installation accepts, such as P for production
+ * @param sources      the systems that may send messages
+ */
 @ConfigurationProperties("carebridge.hl7")
-record Hl7Properties(Map<String, Source> sources) {
+record Hl7Properties(String processingId, Map<String, Source> sources) {
+
+    Hl7Properties {
+        if (processingId == null || processingId.isBlank()) {
+            throw new IllegalArgumentException("carebridge.hl7.processing-id is missing");
+        }
+    }
 
     /**
      * A system that may send messages.

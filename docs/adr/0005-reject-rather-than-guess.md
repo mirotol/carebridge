@@ -15,6 +15,9 @@ CareBridge processes a message only if all of this is certain:
 - The sending application and facility are a configured source.
 - The type is ADT^A01 or ORU^R01 in HL7 version 2.5.1, and the bytes are valid in the character set that the message
   names.
+- The processing ID is the one that this installation accepts, normally
+  [`P` for production](0017-receive-messages-over-mllp.md).
+- The sender does not ask for [another kind of acknowledgment](0017-receive-messages-over-mllp.md) than it will get.
 - There is exactly one medical record number from an assigning authority configured for that source. Numbers from
   other authorities are ignored.
 - An admission has a visit number with a configured authority, and a patient class.

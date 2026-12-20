@@ -26,10 +26,14 @@ class MessageParserTest {
 
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 
-    private final MessageParser parser = new MessageParser(new Hl7Properties(Map.of(
-            "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK,
-                    Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
-                    Map.of("HOSP_A", "https://a.example/visit"), null, null, null))));
+    private final MessageParser parser = parserFor("P");
+
+    private static MessageParser parserFor(String processingId) {
+        return new MessageParser(new Hl7Properties(processingId, Map.of(
+                "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK,
+                        Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
+                        Map.of("HOSP_A", "https://a.example/visit"), null, null, null))));
+    }
 
     @Test
     void readsAnAdmission() {
@@ -85,6 +89,9 @@ class MessageParserTest {
                         MESSAGE.replace("12345^^^HOSP_A^MR", "777^^^ELSEWHERE^MR~12345^^^HOSP_A^MR")),
                 Arguments.of("the same record number twice",
                         MESSAGE.replace("12345^^^HOSP_A^MR", "12345^^^HOSP_A^MR~12345^^^HOSP_A^MR")),
+                Arguments.of("a processing mode, which is not read", MESSAGE.replace("|P|", "|P^I|")),
+                Arguments.of("the original acknowledgment mode, stated", MESSAGE.replace("2.5.1", "2.5.1|||NE|AL")),
+                Arguments.of("deleted acknowledgment fields", MESSAGE.replace("2.5.1", "2.5.1|||\"\"|\"\"")),
                 Arguments.of("other separators", MESSAGE.replace('|', '#').replace('^', '*')));
     }
 
@@ -109,6 +116,16 @@ class MessageParserTest {
                 Arguments.of("a conflicting structure", MESSAGE.replace("^ADT_A01", "^ADT_A05"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("another version", MESSAGE.replace("2.5.1", "2.3"), Code.UNSUPPORTED, "MSH-12"),
                 Arguments.of("an unsupported character set", MESSAGE.replace("2.5.1", "2.5.1||||||8859/15"), Code.UNSUPPORTED, "MSH-18"),
+                Arguments.of("a training message", MESSAGE.replace("|P|", "|T|"), Code.UNSUPPORTED, "MSH-11"),
+                Arguments.of("a debugging message", MESSAGE.replace("|P|", "|D|"), Code.UNSUPPORTED, "MSH-11"),
+                Arguments.of("a processing ID in lower case", MESSAGE.replace("|P|", "|p|"), Code.UNSUPPORTED, "MSH-11"),
+                Arguments.of("no processing ID", MESSAGE.replace("|P|", "||"), Code.MISSING_VALUE, "MSH-11"),
+                Arguments.of("a deleted processing ID", MESSAGE.replace("|P|", "|\"\"|"), Code.MISSING_VALUE, "MSH-11"),
+                Arguments.of("only a processing mode", MESSAGE.replace("|P|", "|^T|"), Code.MISSING_VALUE, "MSH-11"),
+                Arguments.of("enhanced acknowledgment mode", MESSAGE.replace("2.5.1", "2.5.1|||AL|NE"), Code.UNSUPPORTED, "MSH-15"),
+                Arguments.of("enhanced mode with both answers", MESSAGE.replace("2.5.1", "2.5.1|||AL|AL"), Code.UNSUPPORTED, "MSH-15"),
+                Arguments.of("only the first acknowledgment field", MESSAGE.replace("2.5.1", "2.5.1|||NE"), Code.UNSUPPORTED, "MSH-15"),
+                Arguments.of("only the second acknowledgment field", MESSAGE.replace("2.5.1", "2.5.1||||AL"), Code.UNSUPPORTED, "MSH-15"),
                 Arguments.of("no control ID", MESSAGE.replace("MSG00001", ""), Code.MISSING_VALUE, "MSH-10"),
                 Arguments.of("an oversized control ID", MESSAGE.replace("MSG00001", "9".repeat(200)), Code.INVALID_VALUE, "MSH-10"),
                 Arguments.of("a control character in the control ID", MESSAGE.replace("MSG00001", "A\0B"), Code.INVALID_VALUE, "MSH-10"),
@@ -137,6 +154,23 @@ class MessageParserTest {
             assertThat(issue.code()).isEqualTo(code);
             assertThat(issue.location()).isEqualTo(location);
         });
+    }
+
+    /** An installation for training must not use real messages either. */
+    @Test
+    void acceptsOnlyTheConfiguredProcessingId() {
+        MessageParser training = parserFor("T");
+
+        assertThat(training.parse(MESSAGE.replace("|P|", "|T|").getBytes(StandardCharsets.UTF_8)).issues()).isEmpty();
+        assertThat(training.parse(MESSAGE.getBytes(StandardCharsets.UTF_8)).issues()).singleElement()
+                .extracting(MessageIssue::description)
+                .isEqualTo("This installation accepts only the processing ID T");
+    }
+
+    @Test
+    void doesNotQuoteTheProcessingIdOfTheSender() {
+        assertThat(parse(MESSAGE.replace("|P|", "|SECRET|")).issues()).singleElement()
+                .extracting(MessageIssue::description).asString().doesNotContain("SECRET");
     }
 
     @Test

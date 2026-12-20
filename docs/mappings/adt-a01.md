@@ -21,8 +21,10 @@ The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/
 `Encounter.subject` refers to the patient found or created from PID-3.
 
 The header decides whether a message is read at all: the sender (MSH-3 and MSH-4) must be configured, MSH-9 must be
-`ADT^A01`, MSH-10 must hold a control ID, MSH-12 must be `2.5.1`, and MSH-18 must name a supported character set or be
-empty.
+`ADT^A01`, MSH-10 must hold a control ID, MSH-11 must be the configured processing ID (`P` for production unless it is
+changed), MSH-12 must be `2.5.1`, and MSH-18 must name a supported character set or be empty. MSH-15 and MSH-16 must not
+ask for enhanced acknowledgment. [ADR 17](../adr/0017-receive-messages-over-mllp.md) explains the rules for MSH-11,
+MSH-15 and MSH-16.
 
 Every other field is ignored without a warning. The original message is stored unchanged, so nothing is lost.
 

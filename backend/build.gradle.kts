@@ -40,6 +40,8 @@ testing {
                 implementation(project())
                 // For the helpers that build messages.
                 implementation(sourceSets.test.get().output)
+                // Its MLLP client is the sender in a test.
+                implementation("ca.uhn.hapi:hapi-base:$hapiHl7v2Version")
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-structures-r4:$hapiFhirVersion")
                 implementation("org.flywaydb:flyway-core")
@@ -57,6 +59,8 @@ testing {
                     inputs.dir(infra).withPathSensitivity(PathSensitivity.RELATIVE)
                     inputs.dir(fixtures).withPathSensitivity(PathSensitivity.RELATIVE)
                     systemProperty("carebridge.repo-root", layout.projectDirectory.dir("..").asFile.path)
+                    // Any free port, so that tests can run side by side and next to a running CareBridge.
+                    systemProperty("carebridge.mllp.port", "0")
                 }
             }
         }

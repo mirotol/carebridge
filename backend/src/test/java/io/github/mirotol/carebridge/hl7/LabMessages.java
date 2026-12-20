@@ -46,7 +46,7 @@ public final class LabMessages {
     }
 
     static LabResults read(String message, Hl7Properties.Source source, List<MessageIssue> issues) {
-        var parser = new MessageParser(new Hl7Properties(Map.of("laboratory", source)));
+        var parser = new MessageParser(new Hl7Properties("P", Map.of("laboratory", source)));
         ParsedMessage parsed = parser.parse(message.getBytes(StandardCharsets.UTF_8));
         issues.addAll(parsed.issues());
         return (LabResults) parsed.content();

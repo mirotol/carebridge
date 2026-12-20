@@ -143,6 +143,20 @@ class MessageIntakeIntegrationTest {
         assertThat(attempts(rejected.id())).extracting(ProcessingAttempt::outcome).containsExactly(Outcome.REJECTED);
     }
 
+    @Test
+    void neverUsesATrainingMessage() {
+        byte[] training = changed(admissionOf("TRAINING"), "|P|2.5.1", "|T|2.5.1");
+
+        InboundMessage rejected = send(training, HttpStatus.UNPROCESSABLE_CONTENT);
+
+        assertThat(rejected.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(rejected.issues()).singleElement().extracting(MessageIssue::location).isEqualTo("MSH-11");
+        assertThat(storedPayload(rejected.id())).isEqualTo(training);
+        http.get().uri(uri -> uri.path("/api/patients")
+                        .queryParam("identifier", "https://hospital-a.example/mrn|TRAINING").build())
+                .exchange().expectStatus().isOk().expectBody().json("{\"patients\": [], \"hasMore\": false}");
+    }
+
     /** Every field can be read here, but one has a value that means nothing in FHIR. */
     @Test
     void rejectsAMessageThatCannotBeMapped() {

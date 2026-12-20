@@ -16,6 +16,12 @@ import io.github.mirotol.carebridge.messaging.RestartRefusedException;
 @Service
 class MessageIntake {
 
+    /**
+     * Far above a normal message, and low enough that a sender cannot exhaust memory. Each transport
+     * enforces it while reading, so that no more than this is ever in memory.
+     */
+    static final int MAX_MESSAGE_BYTES = 256 * 1024;
+
     private static final Logger log = LoggerFactory.getLogger(MessageIntake.class);
 
     private final MessageStore messages;

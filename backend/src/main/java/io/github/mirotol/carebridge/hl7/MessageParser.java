@@ -76,6 +76,8 @@ public class MessageParser {
         }
 
         MessageType type = readType(header, issues);
+        checkProcessingId(header, issues);
+        checkAcknowledgmentMode(header, issues);
         String text = readText(payload, header, issues);
         MessageContent content = null;
         if (type != null && text != null && source != null) {
@@ -103,6 +105,40 @@ public class MessageParser {
             issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "Only ADT^A01 and ORU^R01 messages are supported"));
         }
         return type;
+    }
+
+    /**
+     * Keeps messages for training or debugging out of the real records, and real ones out of a training system.
+     * Version 2.5.1 requires this check in section 2.9.2.1. Like the one below, it has to hold for later attempts
+     * too, so it is made here.
+     */
+    private void checkProcessingId(MessageHeader header, List<MessageIssue> issues) {
+        String processingId = Fields.value(header.processingId());
+        if (processingId == null) {
+            issues.add(MessageIssue.error(MISSING_VALUE, "MSH-11",
+                    "The processing ID is missing. This installation accepts only " + properties.processingId()));
+        } else if (!processingId.equals(properties.processingId())) {
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-11",
+                    "This installation accepts only the processing ID " + properties.processingId()));
+        }
+    }
+
+    /**
+     * In enhanced mode the sender expects other answers than the ones we give, so it could wait for one that
+     * never comes. NE with AL is the original mode in the words of the enhanced one (v2.5.1, section 2.9.3.3).
+     *
+     * <p>This is checked here and not where messages arrive, because a later attempt starts from the stored
+     * bytes alone. It must not use a message that its sender was told is refused.
+     */
+    private static void checkAcknowledgmentMode(MessageHeader header, List<MessageIssue> issues) {
+        String accept = Fields.value(header.acceptAcknowledgment());
+        String application = Fields.value(header.applicationAcknowledgment());
+        boolean original = accept == null && application == null
+                || "NE".equals(accept) && "AL".equals(application);
+        if (!original) {
+            issues.add(MessageIssue.error(UNSUPPORTED, "MSH-15", "Enhanced acknowledgment mode is not supported. "
+                    + "MSH-15 and MSH-16 must both be empty, or NE and AL"));
+        }
     }
 
     /** Returns the decoded message, or null if it is not one that we can read. */
