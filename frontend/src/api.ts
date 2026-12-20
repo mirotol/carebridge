@@ -17,10 +17,14 @@ export interface MessageIssue {
   description: string
 }
 
+export type MessageType = 'ADMISSION' | 'LAB_RESULTS'
+
 export interface InboundMessage {
   id: string
   status: MessageStatus
   receivedAt: string
+  /** Null if CareBridge does not support the type, could not read it, or did not record it at that time. */
+  type: MessageType | null
   source: string | null
   controlId: string | null
   duplicateOf: string | null
@@ -101,6 +105,52 @@ export interface PatientDetails {
   patient: PatientSummary
   visits: Visit[]
   hasMoreVisits: boolean
+}
+
+/** A moment, or a period that can lack an end. FHIR text, like the times of a visit. */
+export interface TimeOrPeriod {
+  at: string | null
+  start: string | null
+  end: string | null
+}
+
+export interface LabValue {
+  /** The FHIR type, such as "Quantity". */
+  type: string
+  /** The whole value with its comparator and unit, such as "4.30 mmol/L". Never a number, which would lose the 0. */
+  text: string | null
+  /** If this is null as well, CareBridge cannot show the value. */
+  time: TimeOrPeriod | null
+}
+
+export interface LabResult {
+  /** False if the report names a result that the FHIR server did not return. */
+  found: boolean
+  test: string | null
+  /** The FHIR code, which can also be one that FHIR does not define. */
+  status: string | null
+  value: LabValue | null
+  absentReason: string | null
+  flags: string[]
+  referenceRanges: string[]
+  observed: TimeOrPeriod | null
+  hasMoreDetails: boolean
+}
+
+export interface LabReport {
+  resourceId: string
+  orderNumbers: { system: string | null; value: string }[]
+  name: string | null
+  status: string | null
+  observed: TimeOrPeriod | null
+  issued: string | null
+  results: LabResult[]
+  hasMoreDetails: boolean
+}
+
+export interface LabReports {
+  reports: LabReport[]
+  hasMore: boolean
 }
 
 /** A server that hangs must count as a failure. Otherwise old data would look up to date. */
@@ -222,4 +272,8 @@ export async function fetchPatients(
 export async function fetchPatientDetails(id: string, signal: AbortSignal): Promise<PatientDetails | null> {
   const response = await requestPatients(`/api/patients/${encodeURIComponent(id)}`, signal)
   return response.status === 404 || response.status === 400 ? null : patientsFrom(response)
+}
+
+export async function fetchLabReports(patientId: string, signal: AbortSignal): Promise<LabReports> {
+  return patientsFrom(await requestPatients(`/api/patients/${encodeURIComponent(patientId)}/lab-reports`, signal))
 }

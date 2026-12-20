@@ -21,6 +21,9 @@ import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 
 import io.github.mirotol.carebridge.fhir.FhirServerException;
+import io.github.mirotol.carebridge.fhir.LabReport;
+import io.github.mirotol.carebridge.fhir.LabReportDirectory;
+import io.github.mirotol.carebridge.fhir.LabReports;
 import io.github.mirotol.carebridge.fhir.PatientDetails;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
@@ -39,6 +42,9 @@ class PatientControllerTest {
 
     @MockitoBean
     private PatientDirectory patients;
+
+    @MockitoBean
+    private LabReportDirectory labReports;
 
     @Test
     void findsPatientsByIdentifier() throws Exception {
@@ -111,11 +117,57 @@ class PatientControllerTest {
                         """, JsonCompareMode.STRICT));
     }
 
+    /** Numbers are text, because JavaScript would drop the last digit of 4.30. */
     @Test
-    void doesNotKnowAnUnknownPatient() throws Exception {
-        when(patients.find("abc")).thenReturn(Optional.empty());
+    void showsTheLabReportsOfAPatient() throws Exception {
+        var potassium = new LabReport.Result(true, "Potassium", "corrected",
+                new LabReport.Value("Quantity", "4.30 mmol/L", null), null, List.of("Normal"),
+                List.of("3.5 to 5.1 mmol/L"), new LabReport.Time("2026-12-19T09:00:00-05:00", null, null), false);
+        var missing = new LabReport.Result(false, null, null, null, null, List.of(), List.of(), null, false);
+        when(labReports.findByPatient("abc")).thenReturn(Optional.of(new LabReports(List.of(new LabReport("r1",
+                List.of(new LabReport.OrderNumber("https://lab.example/order", "L-1")), "Electrolytes", "corrected",
+                new LabReport.Time(null, "2026-12-19", null), "2026-12-19T11:15:00-05:00",
+                List.of(potassium, missing), true)), true)));
 
-        http.perform(get("/api/patients/abc"))
+        http.perform(get("/api/patients/abc/lab-reports"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("""
+                        {
+                          "reports": [{
+                            "resourceId": "r1",
+                            "orderNumbers": [{"system": "https://lab.example/order", "value": "L-1"}],
+                            "name": "Electrolytes",
+                            "status": "corrected",
+                            "observed": {"at": null, "start": "2026-12-19", "end": null},
+                            "issued": "2026-12-19T11:15:00-05:00",
+                            "results": [
+                              {
+                                "found": true, "test": "Potassium", "status": "corrected",
+                                "value": {"type": "Quantity", "text": "4.30 mmol/L", "time": null},
+                                "absentReason": null, "flags": ["Normal"], "referenceRanges": ["3.5 to 5.1 mmol/L"],
+                                "observed": {"at": "2026-12-19T09:00:00-05:00", "start": null, "end": null},
+                                "hasMoreDetails": false
+                              },
+                              {
+                                "found": false, "test": null, "status": null, "value": null, "absentReason": null,
+                                "flags": [], "referenceRanges": [], "observed": null, "hasMoreDetails": false
+                              }
+                            ],
+                            "hasMoreDetails": true
+                          }],
+                          "hasMore": true
+                        }
+                        """, JsonCompareMode.STRICT));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/patients/abc", "/api/patients/abc/lab-reports"})
+    void doesNotKnowAnUnknownPatient(String url) throws Exception {
+        when(patients.find("abc")).thenReturn(Optional.empty());
+        when(labReports.findByPatient("abc")).thenReturn(Optional.empty());
+
+        http.perform(get(url))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("No patient has this ID"));
     }
@@ -136,8 +188,10 @@ class PatientControllerTest {
         when(failure.getMessage()).thenReturn("Could not reach the FHIR server at http://internal:8080");
         when(patients.findByFamilyName("example")).thenThrow(failure);
         when(patients.find("abc")).thenThrow(failure);
+        when(labReports.findByPatient("abc")).thenThrow(failure);
 
-        for (String url : List.of("/api/patients?family=example", "/api/patients/abc")) {
+        for (String url : List.of(
+                "/api/patients?family=example", "/api/patients/abc", "/api/patients/abc/lab-reports")) {
             http.perform(get(url))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.detail").value("The FHIR server did not complete the request"));

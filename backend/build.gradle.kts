@@ -117,6 +117,8 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.withType<Test>().configureEach {
+    // Gradle's default of 512 MB is not enough for the FHIR definitions that the tests load.
+    maxHeapSize = "1g"
     testLogging { events("passed", "skipped", "failed") }
 }
 

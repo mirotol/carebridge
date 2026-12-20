@@ -34,7 +34,8 @@ export function Retry({ details, loadedAt, retry }: Props) {
         <>
           <p>
             First look at the newest attempt below and fix what made it fail. A retry makes one attempt at once. CareBridge
-            refuses if a newer message for the same patient has been used, because this one could bring back older data.
+            refuses if a newer message for the same patient has written the same thing: another admission, or results for
+            the same order. This one could bring back older data.
           </p>
           {/* Not "disabled", which would take the focus away. */}
           <button type="button" aria-disabled={isRunning} onClick={() => retry.start(attempts.length)}>
@@ -55,11 +56,11 @@ export function Retry({ details, loadedAt, retry }: Props) {
 }
 
 const RESULTS: Record<MessageStatus, { tone: 'good' | 'busy' | 'warning' | 'error'; text: ReactNode }> = {
-  SUCCEEDED: { tone: 'good', text: 'The retry worked. The admission has been written to the FHIR server.' },
+  SUCCEEDED: { tone: 'good', text: 'The retry worked. The message has been written to the FHIR server.' },
   FAILED: { tone: 'error', text: 'The retry failed as well. The newest attempt below says why.' },
   RETRY_PENDING: {
     tone: 'busy',
-    text: 'The admission has not been written yet. CareBridge goes on trying by itself, and this page follows it.',
+    text: 'The message has not been written yet. CareBridge goes on trying by itself, and this page follows it.',
   },
   WAITING: {
     tone: 'busy',

@@ -40,6 +40,7 @@ import io.github.mirotol.carebridge.messaging.MessageCursor;
 import io.github.mirotol.carebridge.messaging.MessagePage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 @WebMvcTest(MessageController.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -48,7 +49,7 @@ class MessageControllerTest {
     private static final UUID ID = UUID.fromString("3f0c1a52-7c1e-4b7a-9f0e-2d6b8a1c4e5f");
     private static final Instant RECEIVED_AT = Instant.parse("2026-12-19T08:30:00.123456Z");
     private static final InboundMessage MESSAGE = new InboundMessage(
-            ID, MessageStatus.SUCCEEDED, RECEIVED_AT, "hospital-a", "MSG00001", null, List.of());
+            ID, MessageStatus.SUCCEEDED, RECEIVED_AT, MessageType.ADMISSION, "hospital-a", "MSG00001", null, List.of());
     private static final PatientIdentifier MRN = new PatientIdentifier("https://hospital-a.example/mrn", "12345");
 
     @Autowired
@@ -68,6 +69,7 @@ class MessageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.messages[0].id").value(ID.toString()))
                 .andExpect(jsonPath("$.messages[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.messages[0].type").value("ADMISSION"))
                 // Present and null, so that a client can tell the last page from a missing field.
                 .andExpect(content().string(containsString("\"nextCursor\":null")));
     }

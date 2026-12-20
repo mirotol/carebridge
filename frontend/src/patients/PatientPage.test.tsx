@@ -32,7 +32,11 @@ const ADMISSION: Visit = {
 }
 
 function open(changes: Partial<PatientDetails> = {}) {
-  return openApp(ADDRESS, () => ({ patient: aPatient(), visits: [], hasMoreVisits: false, ...changes }))
+  return openApp(ADDRESS, (path) =>
+    path.endsWith('/lab-reports')
+      ? { reports: [], hasMore: false }
+      : { patient: aPatient(), visits: [], hasMoreVisits: false, ...changes },
+  )
 }
 
 async function cellsOf(visit: Visit) {

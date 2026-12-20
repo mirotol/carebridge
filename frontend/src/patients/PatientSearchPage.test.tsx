@@ -5,10 +5,16 @@ import { type Answer, aPatient, cached, openApp } from '../test/app'
 
 const ADA = { patients: [aPatient()], hasMore: false }
 
-/** Finds these patients, and shows the first one of them without visits. */
+/** Finds these patients, and shows the first one of them without visits and lab results. */
 function serve(matches: { patients: ReturnType<typeof aPatient>[]; hasMore: boolean }): Answer {
-  return (path) =>
-    path.startsWith('/api/patients?') ? matches : { patient: matches.patients[0], visits: [], hasMoreVisits: false }
+  return (path) => {
+    if (path.endsWith('/lab-reports')) {
+      return { reports: [], hasMore: false }
+    }
+    return path.startsWith('/api/patients?')
+      ? matches
+      : { patient: matches.patients[0], visits: [], hasMoreVisits: false }
+  }
 }
 
 async function searchByName(app: ReturnType<typeof openApp>, name: string) {

@@ -34,7 +34,7 @@ class RetryControllerTest {
     @Test
     void showsHowTheAttemptWent() throws Exception {
         when(intake.retry(ID)).thenReturn(Optional.of(new InboundMessage(
-                ID, MessageStatus.RETRY_PENDING, Instant.EPOCH, "hospital-a", "MSG1", null, List.of())));
+                ID, MessageStatus.RETRY_PENDING, Instant.EPOCH, null, "hospital-a", "MSG1", null, List.of())));
 
         http.perform(post("/api/messages/{id}/retry", ID))
                 .andExpect(status().isOk())

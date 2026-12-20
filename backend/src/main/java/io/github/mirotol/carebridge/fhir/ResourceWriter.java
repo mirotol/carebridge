@@ -95,18 +95,22 @@ class ResourceWriter {
      */
     <T extends Resource> List<T> findAll(
             Class<T> type, TokenClientParam parameter, Collection<AssignedIdentifier> identifiers) {
-        return searchInParts(type, identifiers, part -> parameter.exactly().codings(part.stream()
+        return searchInParts(client, type, identifiers, part -> parameter.exactly().codings(part.stream()
                 .map(identifier -> new Coding(identifier.system(), identifier.value(), null))
                 .toArray(Coding[]::new)));
     }
 
     /** Like {@link #findAll}, with the IDs that the server gave the resources. */
     <T extends Resource> List<T> findAllById(Class<T> type, Collection<String> ids) {
-        return searchInParts(type, ids, part -> IAnyResource.RES_ID.exactly().codes(part));
+        return findAllById(client, type, ids);
     }
 
-    private <T extends Resource, K> List<T> searchInParts(
-            Class<T> type, Collection<K> keys, Function<List<K>, ICriterion<?>> criterion) {
+    static <T extends Resource> List<T> findAllById(IGenericClient client, Class<T> type, Collection<String> ids) {
+        return searchInParts(client, type, ids, part -> IAnyResource.RES_ID.exactly().codes(part));
+    }
+
+    private static <T extends Resource, K> List<T> searchInParts(
+            IGenericClient client, Class<T> type, Collection<K> keys, Function<List<K>, ICriterion<?>> criterion) {
         var all = List.copyOf(keys);
         // By ID, because a resource with two of the identifiers can be found twice.
         var found = new LinkedHashMap<String, T>();

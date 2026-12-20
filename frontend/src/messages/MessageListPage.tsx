@@ -4,7 +4,7 @@ import type { InboundMessage } from '../api'
 import { Loading, NotReachable, OutOfDate } from '../Refreshing'
 import { Time } from '../time'
 import { addressOf, ALL, type Filter, findFilter, MAIN_FILTERS, STATUS_FILTERS } from './filters'
-import { bySeverity } from './status'
+import { bySeverity, TYPES } from './status'
 import { StatusBadge } from './StatusBadge'
 import { useMessages } from './useMessages'
 
@@ -89,6 +89,7 @@ function MessageTable({ messages }: { messages: InboundMessage[] }) {
         <tr>
           <th scope="col">Status</th>
           <th scope="col">Received</th>
+          <th scope="col">Type</th>
           <th scope="col">Source</th>
           <th scope="col">Control ID</th>
           <th scope="col">First problem</th>
@@ -103,6 +104,7 @@ function MessageTable({ messages }: { messages: InboundMessage[] }) {
             <td className="received">
               <Time value={message.receivedAt} />
             </td>
+            <td>{message.type ? TYPES[message.type] : <span className="unknown">Unknown type</span>}</td>
             <td>{message.source ?? <span className="unknown">Unknown source</span>}</td>
             <td>
               <Link to={`/messages/${message.id}`}>{message.controlId ?? 'No control ID'}</Link>

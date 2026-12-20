@@ -10,7 +10,7 @@ import { Time } from '../time'
 import { MessagePatients } from './MessagePatients'
 import { OriginalMessage } from './OriginalMessage'
 import { Retry } from './Retry'
-import { bySeverity, isUnfinished, OUTCOMES, STATUSES, warningsOf } from './status'
+import { bySeverity, isUnfinished, OUTCOMES, STATUSES, TYPES, warningsOf } from './status'
 import { StatusBadge } from './StatusBadge'
 import { mayChange, useRetry } from './useRetry'
 
@@ -65,6 +65,8 @@ function MessageDetail({ id }: { id: string }) {
         <dd>
           <Time value={message.receivedAt} />
         </dd>
+        <dt>Type</dt>
+        <dd>{message.type ? TYPES[message.type] : 'Unknown'}</dd>
         <dt>Source</dt>
         <dd>{message.source ?? 'Unknown'}</dd>
         <dt>Control ID</dt>

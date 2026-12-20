@@ -23,15 +23,16 @@ message as long as it can still change. Patient data is never refreshed by itsel
 WebSockets would be faster, but it needs open connections, reconnecting and a way to catch up. Seconds do not matter
 here.
 
-**Test the packaged application once in a real browser.** One Playwright test follows an admission from the message to
-the visit. The many variations are in component tests, which need neither Docker nor a browser.
+**Test the packaged application in a real browser, but only its main paths.** One Playwright test follows an admission
+from the message to the visit, and another one a lab result and its correction to the page of the patient. The many
+variations are in component tests, which need neither Docker nor a browser.
 
 ## Consequences
 
 - Building the jar and `bootRun` now need Node. The backend tests do not.
 - A new screen needs its address in two places, `routes.tsx` and `OperatorUiRoutes`. If the second is forgotten, the
-  screen works until somebody reloads it. The browser test covers this for the message screen only.
+  screen works until somebody reloads it. The browser tests cover this for the screens of a message and of a patient.
 - The UI and the API are always released together, so they cannot be scaled or updated separately.
 - A change can take five seconds to appear. Every open list costs one request in that time, more if the operator has
   loaded older messages, because all loaded pages are refreshed.
-- The browser test runs in Chromium. Nobody has tried the UI in Safari or Firefox, or with a screen reader.
+- The browser tests run in Chromium. Nobody has tried the UI in Safari or Firefox, or with a screen reader.

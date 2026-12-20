@@ -29,6 +29,9 @@ without a class, so CareBridge checks them against base FHIR R4 itself.
 
 ## Consequences
 
+- Lab results are written in the same way: all reports and results of a message in one transaction, or none. The patient
+  and the visit are only looked up. [ADR 15](0015-change-a-final-result-only-with-a-correction.md) and
+  [ADR 16](0016-do-not-create-a-patient-from-lab-results.md) have what is different.
 - Writing the same admission again changes nothing, so CareBridge can retry after a timeout without first finding
   out what happened.
 - If somebody creates a patient with the same record number but another birth date between our search and our write,

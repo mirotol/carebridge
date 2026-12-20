@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test'
 // Not 8080, so that the test never talks to a CareBridge that somebody is working with.
 const address = 'http://127.0.0.1:8081'
 
-/** One browser test of the packaged application. It needs the jar and the databases: see "Test it" in the README. */
+/** Browser tests of the packaged application. They need the jar and the databases: see "Test it" in the README. */
 export default defineConfig({
   testDir: './e2e',
   forbidOnly: true,

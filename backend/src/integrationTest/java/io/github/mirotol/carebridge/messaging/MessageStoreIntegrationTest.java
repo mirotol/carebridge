@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -58,6 +59,21 @@ class MessageStoreIntegrationTest {
                         """)
                 .query(UUID.class).single();
         jdbc.sql("insert into inbound_message (payload, status) values ('x', 'REJECTED')").update();
+        Flyway.configure().dataSource(dataSource).target("9").load().migrate();
+        // The source tells the rows apart.
+        jdbc.sql("""
+                        insert into inbound_message (payload, status, source, patient_key, patient_order, writes) values
+                            ('x', 'SUCCEEDED', 'old admission', null, null, null),
+                            ('x', 'FAILED', 'admission', 'old', 1, array['admission']),
+                            ('x', 'FAILED', 'lab results', 'old', 2, array['order https://a.example/order|1']),
+                            ('x', 'REJECTED', 'rejected', null, null, null),
+                            ('x', 'FAILED', 'not read', null, null, null)
+                        """).update();
+        jdbc.sql("""
+                        insert into inbound_message (payload, status, source, duplicate_of)
+                        select 'x', 'DUPLICATE', 'duplicate of ' || source, id from inbound_message
+                        where source in ('lab results', 'rejected')
+                        """).update();
         Flyway.configure().dataSource(dataSource).load().migrate();
     }
 
@@ -73,6 +89,23 @@ class MessageStoreIntegrationTest {
 
         succeed("migrated", ADMISSION);
         assertRestartRefused(oldAdmission);
+    }
+
+    @Test
+    void recordsTheTypeOfOlderMessagesOnlyWhereItIsCertain() {
+        var types = new HashMap<String, String>();
+        jdbc.sql("select source, type from inbound_message where source is not null and source not like 'https:%'")
+                .query(row -> {
+                    types.put(row.getString("source"), row.getString("type"));
+                });
+
+        assertThat(types).containsEntry("old admission", "ADMISSION")
+                .containsEntry("admission", "ADMISSION")
+                .containsEntry("lab results", "LAB_RESULTS")
+                .containsEntry("duplicate of lab results", "LAB_RESULTS")
+                .containsEntry("rejected", null)
+                .containsEntry("not read", null)
+                .containsEntry("duplicate of rejected", null);
     }
 
     @Test
@@ -170,7 +203,7 @@ class MessageStoreIntegrationTest {
 
     private static InboundMessage record(Claim claim, String patient, String... writes) {
         return messages.recordReading(
-                claim, "source", claim.messageId().toString(), patient, List.of(writes), List.of());
+                claim, writes[0].equals(ADMISSION) ? MessageType.ADMISSION : MessageType.LAB_RESULTS, "source", claim.messageId().toString(), patient, List.of(writes), List.of());
     }
 
     /** A message that is being written. */

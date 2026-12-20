@@ -57,6 +57,7 @@ import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.MessageType;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 import io.github.mirotol.carebridge.messaging.RestartRefusedException;
@@ -187,7 +188,8 @@ class RecoveryIntegrationTest {
         assertThatExceptionOfType(ClaimLostException.class)
                 .isThrownBy(() -> messages.recordFailure(slow, false, "too late", List.of()));
         assertThatExceptionOfType(ClaimLostException.class)
-                .isThrownBy(() -> messages.recordReading(slow, "hospital-a", "SLOW", "patient", ADMISSION, List.of()));
+                .isThrownBy(() -> messages.recordReading(
+                        slow, MessageType.ADMISSION, "hospital-a", "SLOW", "patient", ADMISSION, List.of()));
 
         assertThat(messages.find(slow.messageId())).contains(written);
         assertThat(messages.findAttempts(slow.messageId()).getFirst().outcome()).isNull();
@@ -253,7 +255,8 @@ class RecoveryIntegrationTest {
         giveUp(older.id());
         Claim newer = messages.save(admission("BUSY", "BUSY-2", "Married"), LEASE);
         messages.recordReading(
-                newer, "hospital-a", "BUSY-2", "https://hospital-a.example/mrn|BUSY", ADMISSION, List.of());
+                newer, MessageType.ADMISSION, "hospital-a", "BUSY-2", "https://hospital-a.example/mrn|BUSY", ADMISSION,
+                List.of());
 
         assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older.id()));
 

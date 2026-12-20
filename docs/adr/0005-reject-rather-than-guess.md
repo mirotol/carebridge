@@ -13,10 +13,14 @@ person's record, which is harder to find and repair than a message that was refu
 CareBridge processes a message only if all of this is certain:
 
 - The sending application and facility are a configured source.
-- The type is ADT^A01 in HL7 version 2.5.1, and the bytes are valid in the character set that the message names.
+- The type is ADT^A01 or ORU^R01 in HL7 version 2.5.1, and the bytes are valid in the character set that the message
+  names.
 - There is exactly one medical record number from an assigning authority configured for that source. Numbers from
   other authorities are ignored.
-- The visit number has a configured authority, and the patient class is present.
+- An admission has a visit number with a configured authority, and a patient class.
+- Lab results have an order number with a configured authority, and each result names its test and its status.
+  [One that cannot be used](../mappings/oru-r01.md) rejects the whole message, because a report that silently lacks a
+  result could mislead a doctor.
 
 Otherwise the message is stored as `REJECTED`, with every problem listed rather than only the first. Each problem
 names a field and never quotes its value.

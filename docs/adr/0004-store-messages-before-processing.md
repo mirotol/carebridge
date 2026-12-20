@@ -5,7 +5,7 @@ Accepted, December 2026
 ## Context
 
 A hospital system treats a message as delivered once we accept it, and may not send it again. If CareBridge then
-fails while reading it, the admission is lost. Failures also need the original message to be diagnosed or replayed.
+fails while reading it, what it says is lost. Failures also need the original message to be diagnosed or replayed.
 
 ## Decision
 

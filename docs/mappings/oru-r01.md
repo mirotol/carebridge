@@ -372,7 +372,7 @@ and the second result becomes:
 }
 ```
 
-The FHIR server will assign the resource IDs, so `Patient/1000` and the others stand for any ID.
+The FHIR server assigns the resource IDs, so `Patient/1000` and the others stand for any ID.
 [`oru-r01-other-value-types.hl7`](../../fixtures/hl7/oru-r01-other-value-types.hl7) shows a titer, a value with a
 comparator, a coded value and a text over two segments.
 
@@ -397,6 +397,9 @@ to 4.30. That result and the report become `corrected`, and the other three resu
 
 ## Known limits
 
+- If a withdrawn result is replaced by a preliminary one (`P`), and that one becomes final (`F`), the result ends as
+  `final`. Only its history on the FHIR server then shows that there was a wrong one. The same is true for a report that
+  was withdrawn as a whole, if OBR-25 is `P` and then `F`.
 - The HL7 library drops a backslash that is not part of an escape sequence, so `c:\temp` becomes `c:temp`.
 - Orders that belong to another result (OBR-26 and OBR-29), such as a test of resistance after a culture, are not
   linked to it.

@@ -25,13 +25,15 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class MessageStore {
 
-    private static final String COLUMNS = "id, status, received_at, source, control_id, duplicate_of, issues";
+    private static final String COLUMNS = "id, status, received_at, type, source, control_id, duplicate_of, issues";
 
     private static final MessageIssue REUSED_CONTROL_ID = MessageIssue.error(
             MessageIssue.Code.REUSED_CONTROL_ID, "MSH-10",
             "An earlier message from this source has the same control ID but other content");
 
-    private static final String SUPERSEDED = "A newer message for the same patient has been used already";
+    private static final String WRITES_THE_SAME = "It is another admission, or it has results for the same order";
+    private static final String SUPERSEDED =
+            "A newer message for the same patient has been used already. " + WRITES_THE_SAME;
 
     /** The message that used a control ID first, compared with a later one. */
     private record Original(UUID id, boolean sameContent) {
@@ -120,8 +122,8 @@ public class MessageStore {
                 throw new RestartRefusedException("Only a message with the status FAILED can be retried");
             }
             if (hasNewerInUse(id)) {
-                throw new RestartRefusedException(
-                        "A newer message for the same patient has been used already, or is being processed now");
+                throw new RestartRefusedException("A newer message for the same patient has been used already, or is "
+                        + "being processed now. " + WRITES_THE_SAME);
             }
             return jdbc.sql("""
                             update inbound_message
@@ -145,20 +147,21 @@ public class MessageStore {
      * is the same, and REJECTED when it is not. It becomes WAITING if an earlier message for the same
      * patient is not finished. Otherwise, it can be written now.
      *
+     * @param type       null if the message does not say, or if CareBridge does not support it
      * @param patientKey identifies the patient, or null if the message is rejected
      * @param writes     what the message writes for that patient, at least one key if it is not rejected. Two
      *                   messages that share a key could undo each other. Patient data, like the patient key
      * @throws ClaimLostException if a newer attempt has replaced this one, as for every result
      */
-    public InboundMessage recordReading(Claim claim, String source, String controlId, String patientKey,
-            Collection<String> writes, List<MessageIssue> issues) {
+    public InboundMessage recordReading(Claim claim, MessageType type, String source, String controlId,
+            String patientKey, Collection<String> writes, List<MessageIssue> issues) {
         try {
             return transaction.execute(status -> issues.stream().anyMatch(MessageIssue::isError)
-                    ? recordUnusable(claim, source, controlId, issues)
-                    : recordUsable(claim, source, controlId, patientKey, writes, issues));
+                    ? recordUnusable(claim, type, source, controlId, issues)
+                    : recordUsable(claim, type, source, controlId, patientKey, writes, issues));
         } catch (DuplicateKeyException e) {
             // PostgreSQL refuses further statements in a failed transaction, so this needs its own.
-            return transaction.execute(status -> recordRepeat(claim, source, controlId, issues));
+            return transaction.execute(status -> recordRepeat(claim, type, source, controlId, issues));
         }
     }
 
@@ -313,13 +316,14 @@ public class MessageStore {
     }
 
     private InboundMessage recordUnusable(
-            Claim claim, String source, String controlId, List<MessageIssue> issues) {
+            Claim claim, MessageType type, String source, String controlId, List<MessageIssue> issues) {
         finishAttempt(claim, Outcome.REJECTED, null);
         return change(claim, """
                         update inbound_message
                         set status = 'REJECTED', due_at = null,
-                            source = :source, control_id = :controlId, issues = cast(:issues as jsonb)
+                            type = :type, source = :source, control_id = :controlId, issues = cast(:issues as jsonb)
                         """)
+                .param("type", nameOf(type))
                 .param("source", source)
                 .param("controlId", controlId)
                 .param("issues", json.writeValueAsString(issues))
@@ -329,18 +333,19 @@ public class MessageStore {
     }
 
     /** Decides about the messages for one patient one at a time, so that no two of them miss each other. */
-    private InboundMessage recordUsable(Claim claim, String source, String controlId, String patientKey,
-            Collection<String> writes, List<MessageIssue> issues) {
+    private InboundMessage recordUsable(Claim claim, MessageType type, String source, String controlId,
+            String patientKey, Collection<String> writes, List<MessageIssue> issues) {
         lockPatient(patientKey);
         boolean firstReading = jdbc.sql("select patient_order is null from inbound_message where id = :id")
                 .param("id", claim.messageId()).query(Boolean.class).single();
         InboundMessage read = change(claim, """
                         update inbound_message
                         set status = case status when 'WAITING' then 'RECEIVED' else status end,
-                            source = :source, control_id = :controlId, issues = cast(:issues as jsonb),
-                            patient_key = :patientKey, writes = :writes,
+                            type = :type, source = :source, control_id = :controlId,
+                            issues = cast(:issues as jsonb), patient_key = :patientKey, writes = :writes,
                             patient_order = coalesce(patient_order, nextval('inbound_message_patient_order'))
                         """)
+                .param("type", nameOf(type))
                 .param("source", source)
                 .param("controlId", controlId)
                 .param("patientKey", patientKey)
@@ -406,7 +411,8 @@ public class MessageStore {
                 .param("id", id).query(Boolean.class).single();
     }
 
-    private InboundMessage recordRepeat(Claim claim, String source, String controlId, List<MessageIssue> issues) {
+    private InboundMessage recordRepeat(
+            Claim claim, MessageType type, String source, String controlId, List<MessageIssue> issues) {
         Original original = jdbc.sql("""
                         select original.id, original.payload = repeat.payload as same_content
                         from inbound_message original, inbound_message repeat
@@ -427,10 +433,12 @@ public class MessageStore {
                 : Stream.concat(issues.stream(), Stream.of(REUSED_CONTROL_ID)).toList();
         return change(claim, """
                         update inbound_message
-                        set status = :status, due_at = null, source = :source, control_id = :controlId,
+                        set status = :status, due_at = null,
+                            type = :type, source = :source, control_id = :controlId,
                             duplicate_of = :original, issues = cast(:issues as jsonb)
                         """)
                 .param("status", (original.sameContent() ? MessageStatus.DUPLICATE : MessageStatus.REJECTED).name())
+                .param("type", nameOf(type))
                 .param("source", source)
                 .param("controlId", controlId)
                 .param("original", original.id())
@@ -451,11 +459,17 @@ public class MessageStore {
                 row.getString("reason"));
     }
 
+    private static String nameOf(MessageType type) {
+        return type == null ? null : type.name();
+    }
+
     private InboundMessage toMessage(ResultSet row, int rowNumber) throws SQLException {
+        String type = row.getString("type");
         return new InboundMessage(
                 row.getObject("id", UUID.class),
                 MessageStatus.valueOf(row.getString("status")),
                 row.getObject("received_at", OffsetDateTime.class).toInstant(),
+                type == null ? null : MessageType.valueOf(type),
                 row.getString("source"),
                 row.getString("control_id"),
                 row.getObject("duplicate_of", UUID.class),

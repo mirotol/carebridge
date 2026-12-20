@@ -22,7 +22,7 @@ import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.LabResults;
 import io.github.mirotol.carebridge.hl7.MessageParser;
-import io.github.mirotol.carebridge.hl7.MessageType;
+import io.github.mirotol.carebridge.hl7.MessageTypes;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
 import io.github.mirotol.carebridge.mapping.LabResultsMapper;
@@ -34,6 +34,7 @@ import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 /**
  * Makes one attempt to take a message from its stored bytes to the FHIR server. The first attempt and
@@ -95,21 +96,21 @@ class MessageProcessor {
     private InboundMessage readAndWrite(Claim claim) {
         ParsedMessage parsed = parser.parse(claim.payload());
         return switch (parsed.content()) {
-            case null -> messages.recordReading(
-                    claim, parsed.source(), parsed.controlId(), null, List.of(), parsed.issues());
+            case null -> messages.recordReading(claim, MessageTypes.of(claim.payload()).orElse(null),
+                    parsed.source(), parsed.controlId(), null, List.of(), parsed.issues());
             case Admission admission -> {
                 MappedAdmission mapped = AdmissionMapper.map(admission);
                 // There are no changes if the mapping found an error. The message is then recorded as rejected
                 // and the writer never runs.
-                yield recordAndWrite(claim, parsed, admission.medicalRecordNumber(), List.of("admission"),
-                        mapped.issues(), () -> admissionWriter.write(mapped.changes()));
+                yield recordAndWrite(claim, MessageType.ADMISSION, parsed, admission.medicalRecordNumber(),
+                        List.of("admission"), mapped.issues(), () -> admissionWriter.write(mapped.changes()));
             }
             case LabResults results -> {
                 MappedLabResults mapped = LabResultsMapper.map(results, units::isValid);
                 List<String> orders = results.orders().stream()
                         .map(order -> "order " + key(order.fillerOrderNumber()))
                         .toList();
-                yield recordAndWrite(claim, parsed, results.medicalRecordNumber(), orders,
+                yield recordAndWrite(claim, MessageType.LAB_RESULTS, parsed, results.medicalRecordNumber(), orders,
                         mapped.issues(), () -> labResultsWriter.write(mapped.changes()));
             }
         };
@@ -125,10 +126,11 @@ class MessageProcessor {
      *               so that different kinds never share a key
      * @param writer returns what somebody should know. Nothing has been written if one of the issues is an error
      */
-    private InboundMessage recordAndWrite(Claim claim, ParsedMessage parsed, AssignedIdentifier patient,
-            List<String> writes, List<MessageIssue> issues, Supplier<List<MessageIssue>> writer) {
+    private InboundMessage recordAndWrite(Claim claim, MessageType type, ParsedMessage parsed,
+            AssignedIdentifier patient, List<String> writes, List<MessageIssue> issues,
+            Supplier<List<MessageIssue>> writer) {
         InboundMessage read = messages.recordReading(
-                claim, parsed.source(), parsed.controlId(), key(patient), writes, issues);
+                claim, type, parsed.source(), parsed.controlId(), key(patient), writes, issues);
         boolean usable = read.status() == MessageStatus.RECEIVED || read.status() == MessageStatus.RETRY_PENDING;
         return usable ? write(claim, writer, read.issues()) : read;
     }
@@ -180,7 +182,7 @@ class MessageProcessor {
      * needed when reading the rest is what went wrong.
      */
     private static String nameOf(Claim claim) {
-        return switch (MessageType.of(claim.payload()).orElse(null)) {
+        return switch (MessageTypes.of(claim.payload()).orElse(null)) {
             case null -> "The message";
             case ADMISSION -> "The admission";
             case LAB_RESULTS -> "The lab results";
