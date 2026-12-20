@@ -50,14 +50,18 @@ public class PatientDirectory {
      * unknown patient, but a wrong server address does too, and that must not look like a missing patient.
      */
     public Optional<PatientDetails> find(String resourceId) {
+        return findPatient(resourceId).map(this::withVisits);
+    }
+
+    /** Like {@link #find}, without the visits. */
+    Optional<Patient> findPatient(String resourceId) {
         if (!RESOURCE_ID.matcher(resourceId).matches()) {
             return Optional.empty();
         }
         return search(Patient.class, client.search()
                 .forResource(Patient.class)
                 .where(Patient.RES_ID.exactly().code(resourceId)))
-                .resources().stream().findFirst()
-                .map(this::withVisits);
+                .resources().stream().findFirst();
     }
 
     private PatientDetails withVisits(Patient patient) {
@@ -78,13 +82,16 @@ public class PatientDirectory {
                 patients.resources().stream().map(PatientSummaryMapper::toSummary).toList(), patients.hasMore());
     }
 
-    private record Results<T>(List<T> resources, boolean hasMore) {
+    record Results<T>(List<T> resources, boolean hasMore) {
     }
 
     private static <T extends Resource> Results<T> search(Class<T> type, IQuery<IBaseBundle> query) {
-        Bundle bundle;
+        return resultsOf(type, execute(query));
+    }
+
+    static Bundle execute(IQuery<IBaseBundle> query) {
         try {
-            bundle = query
+            return query
                     // One more than is shown, to find out whether there are more.
                     .count(MAX_RESULTS + 1)
                     .cacheControl(fresh())
@@ -93,21 +100,28 @@ public class PatientDirectory {
         } catch (BaseServerResponseException e) {
             throw FhirServerException.from(e);
         }
-        List<T> found = bundle.getEntry().stream()
-                .map(Bundle.BundleEntryComponent::getResource)
-                // A search Bundle may also contain an OperationOutcome with warnings.
-                .filter(type::isInstance)
-                .map(type::cast)
-                .toList();
+    }
+
+    static <T extends Resource> Results<T> resultsOf(Class<T> type, Bundle bundle) {
+        List<T> found = resources(type, bundle);
         // A server may return fewer than we asked for. Then only the link to the next page shows that
         // there are more.
         boolean hasMore = found.size() > MAX_RESULTS || bundle.getLink(IBaseBundle.LINK_NEXT) != null;
         return new Results<>(found.stream().limit(MAX_RESULTS).toList(), hasMore);
     }
 
+    static <T extends Resource> List<T> resources(Class<T> type, Bundle bundle) {
+        return bundle.getEntry().stream()
+                .map(Bundle.BundleEntryComponent::getResource)
+                // A search Bundle may also contain an OperationOutcome with warnings.
+                .filter(type::isInstance)
+                .map(type::cast)
+                .toList();
+    }
+
     /**
-     * HAPI may otherwise repeat the result of the same search from up to a minute ago, and not show a
-     * patient or a visit that has just been written.
+     * HAPI may otherwise repeat the result of the same search from up to a minute ago, and not show
+     * something that has just been written.
      */
     private static CacheControlDirective fresh() {
         return new CacheControlDirective().setNoCache(true);

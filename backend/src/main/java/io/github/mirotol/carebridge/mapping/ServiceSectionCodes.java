@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.mapping;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -12,7 +13,7 @@ import org.hl7.fhir.r4.model.Coding;
  *
  * @see <a href="https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70074-to-v2-0074.html">official map</a>
  */
-final class ServiceSectionCodes {
+public final class ServiceSectionCodes {
 
     private static final String SYSTEM = "http://terminology.hl7.org/CodeSystem/v2-0074";
 
@@ -78,6 +79,11 @@ final class ServiceSectionCodes {
     /** What a report is about if the message does not say: it comes from a laboratory. */
     static Coding laboratory() {
         return toCoding("LAB").orElseThrow();
+    }
+
+    /** The categories of a report that comes from a laboratory. */
+    public static List<Coding> laboratorySections() {
+        return LABORATORY.stream().sorted().map(code -> toCoding(code).orElseThrow()).toList();
     }
 
     static boolean isLaboratory(Coding section) {

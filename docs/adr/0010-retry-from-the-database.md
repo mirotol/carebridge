@@ -42,10 +42,11 @@ do not all return at once. After 100 attempts the message is `FAILED`, and a per
 ## Consequences
 
 - The lease must be longer than the slowest attempt, or an old attempt could still write after a newer message. An
-  admission takes three requests, and a message with 1,000 lab results nine. With five tries after conflicts and 12
-  seconds for each request, that is nine minutes. If the timeouts for the FHIR server grow, so must the lease.
-- A message with more than about 2,000 results could take longer than its lease, but only if nearly every request takes
-  as long as it may.
+  admission takes three requests. A message with 1,000 lab results takes nine, or ten if its reports already have up to
+  200 other results. With five tries after conflicts and 12 seconds for each request, that is ten minutes. If the timeouts
+  for the FHIR server grow, so must the lease.
+- With more than about 2,000 results, counting those that the reports already have, a message could take longer than its
+  lease. But that needs a conflict in every try, and nearly every request to take as long as it may.
 - After a crash, a message can wait for up to 15 minutes, and so can the later messages for that patient. It was five
   minutes before lab results came.
 - One worker handles one message at a time. A large backlog clears slowly, and more workers could share it.

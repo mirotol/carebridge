@@ -14,6 +14,8 @@ Most of the work needs no patient data: the status, the faulty field and the rea
 
 - **The list and the details of a message stay free of patient data.** The problems name fields and never quote them.
 - **The original message has its own endpoint.** The UI calls it only when the operator chooses "Show original".
+- **Lab results are shown only on the page of the patient**, together with the visits. The list of messages says that a
+  message has lab results, but not which.
 - **The patient is looked up on request**, by the record number that CareBridge
   [stores for the order of messages](0011-keep-messages-for-one-patient-in-order.md). The operator sees the patient as
   they are on the FHIR server now. Storing the FHIR ID with each message would be more direct, but it would be one more

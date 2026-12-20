@@ -7,6 +7,8 @@ import java.util.UUID;
 /**
  * What we know about a message. Leaves out the payload, which contains patient data.
  *
+ * @param type        what kind of message it is, or null if that is not known: it has not been read yet, its header
+ *                    cannot be read or names a kind that CareBridge does not support, or it is too old
  * @param source      the configured source system, or null if it is not known
  * @param controlId   the sender's own ID for the message (MSH-10), or null if it is not usable
  * @param duplicateOf the earlier message with the same source and control ID, or null. If this message is
@@ -16,6 +18,7 @@ public record InboundMessage(
         UUID id,
         MessageStatus status,
         Instant receivedAt,
+        MessageType type,
         String source,
         String controlId,
         UUID duplicateOf,

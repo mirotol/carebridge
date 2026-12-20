@@ -1,6 +1,11 @@
-import type { AttemptOutcome, InboundMessage, MessageIssue, MessageStatus } from '../api'
+import type { AttemptOutcome, InboundMessage, MessageIssue, MessageStatus, MessageType } from '../api'
 
 type Tone = 'good' | 'bad' | 'busy' | 'neutral'
+
+export const TYPES: Record<MessageType, string> = {
+  ADMISSION: 'Admission',
+  LAB_RESULTS: 'Lab results',
+}
 
 export const STATUSES: Record<MessageStatus, { label: string; tone: Tone; explanation: string }> = {
   RECEIVED: {
@@ -17,7 +22,7 @@ export const STATUSES: Record<MessageStatus, { label: string; tone: Tone; explan
   SUCCEEDED: {
     label: 'Succeeded',
     tone: 'good',
-    explanation: 'The admission has been written to the FHIR server.',
+    explanation: 'The message has been written to the FHIR server.',
   },
   REJECTED: {
     label: 'Rejected',
@@ -29,7 +34,7 @@ export const STATUSES: Record<MessageStatus, { label: string; tone: Tone; explan
     label: 'Retrying',
     tone: 'busy',
     explanation:
-      'The admission could not be written yet, for a reason that may pass. CareBridge tries again by itself, and the sender need not do anything.',
+      'The message could not be written yet, for a reason that may pass. CareBridge tries again by itself, and the sender need not do anything.',
   },
   FAILED: {
     label: 'Failed',

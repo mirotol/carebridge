@@ -30,7 +30,9 @@ import ca.uhn.fhir.rest.client.api.IGenericClient;
 import io.github.mirotol.carebridge.ComposeFile;
 
 /** Runs the real client against a real FHIR server that holds the committed synthetic patients. */
-@SpringBootTest(classes = {FhirClientConfiguration.class, PatientDirectory.class}, webEnvironment = WebEnvironment.NONE)
+@SpringBootTest(
+        classes = {FhirClientConfiguration.class, PatientDirectory.class, LabReportDirectory.class},
+        webEnvironment = WebEnvironment.NONE)
 class PatientDirectoryIntegrationTest {
 
     private static final FhirStack STACK = new FhirStack();
@@ -44,6 +46,9 @@ class PatientDirectoryIntegrationTest {
 
     @Autowired
     private PatientDirectory directory;
+
+    @Autowired
+    private LabReportDirectory labReports;
 
     @Autowired
     private IGenericClient client;
@@ -102,6 +107,23 @@ class PatientDirectoryIntegrationTest {
                     assertThat(visit.visitClass().code()).isNotBlank();
                     assertThat(visit.visitClass().display()).isNull();
                 });
+    }
+
+    /** This data also has reports for the notes of doctors and for questionnaires: 91 for this patient in all. */
+    @Test
+    void showsOnlyTheLaboratoryReportsOfAPatient() {
+        LabReports found = labReports.findByPatient(PATIENT_ID).orElseThrow();
+
+        // The patient has 54 laboratory reports.
+        assertThat(found.reports()).hasSize(PatientDirectory.MAX_RESULTS)
+                .isSortedAccordingTo(Comparator.comparing(
+                        (LabReport report) -> OffsetDateTime.parse(report.observed().at()).toInstant()).reversed())
+                .allSatisfy(report -> assertThat(report.results()).isNotEmpty().allSatisfy(result -> {
+                    assertThat(result.found()).isTrue();
+                    assertThat(result.test()).isNotBlank();
+                    assertThat(result.value().text()).isNotBlank();
+                }));
+        assertThat(found.hasMore()).isTrue();
     }
 
     @Test

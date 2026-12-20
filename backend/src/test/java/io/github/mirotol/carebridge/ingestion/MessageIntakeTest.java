@@ -48,6 +48,6 @@ class MessageIntakeTest {
     }
 
     private static InboundMessage message(UUID id, MessageStatus status, UUID duplicateOf) {
-        return new InboundMessage(id, status, Instant.EPOCH, "hospital-a", "MSG1", duplicateOf, List.of());
+        return new InboundMessage(id, status, Instant.EPOCH, null, "hospital-a", "MSG1", duplicateOf, List.of());
     }
 }

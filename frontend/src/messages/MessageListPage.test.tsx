@@ -46,6 +46,16 @@ async function findRow(controlId: string) {
   return link.closest('tr')!
 }
 
+test('says what kind of message each one is', async () => {
+  const types = ['ADMISSION', 'LAB_RESULTS', null] as const
+  const messages = types.map((type) => aMessage({ id: `${type}`, controlId: `${type}`, type }))
+  openApp('/messages', () => ({ messages, nextCursor: null }))
+
+  expect(await findRow('ADMISSION')).toHaveTextContent('Admission')
+  expect(await findRow('LAB_RESULTS')).toHaveTextContent('Lab results')
+  expect(await findRow('null')).toHaveTextContent('Unknown type')
+})
+
 describe('states', () => {
   test('says that it is loading, and then that nothing has arrived', async () => {
     const answer = Promise.withResolvers<MessagePage>()

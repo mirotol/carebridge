@@ -94,5 +94,5 @@ sed 's/MSG00003/MSG00004/; s/V9002/V9003/' fixtures/hl7/adt-a01-later-admission.
 A few seconds later it appears under **Needs attention**. Open it, start the FHIR server as in step 4, and choose
 **Try again now**. The retry works, and the message is **Succeeded**.
 
-CareBridge would have refused if a newer message for the same patient had been written in the meantime, because the
+CareBridge would have refused if a newer admission for the same patient had been written in the meantime, because the
 retry could have brought back older data. [ADR 11](adr/0011-keep-messages-for-one-patient-in-order.md) explains this.

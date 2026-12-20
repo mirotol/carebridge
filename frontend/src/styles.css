@@ -410,6 +410,44 @@ main {
   overflow-wrap: anywhere;
 }
 
+.report {
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.report summary {
+  cursor: pointer;
+}
+
+.report h3 {
+  display: inline;
+  margin-right: 0.35rem;
+  font-size: 1rem;
+}
+
+.report > :not(summary) {
+  margin: 0.75rem 0 0;
+}
+
+.report .facts {
+  padding: 0;
+  border: 0;
+}
+
+.results .test {
+  font-weight: 600;
+}
+
+/* A text result can have several lines. */
+.results .value {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.results .value p {
+  margin: 0.25rem 0 0;
+}
+
 /* Message detail */
 
 main > section,

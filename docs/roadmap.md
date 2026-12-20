@@ -9,7 +9,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M2 Admissions** | An ADT^A01 message sent over HTTP is stored, mapped, validated and written in one transaction; bad input is rejected with a useful explanation | Done |
 | **M3 Reliability** | Tests prove recovery from duplicates, outages and a timeout after a write | Done |
 | **M4 Operator UI** | Message list and detail, retry button, patient view | Done |
-| **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections | Planned |
+| **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Planned |
 | **M7 Secured demo** | Login, audit trail and a guided demo | Planned |
 
@@ -21,7 +21,19 @@ Ideas for the operator UI that the first version does not need. None of them has
 - A page for each connected system, with its settings and when it last sent something.
 - A validator: paste a message and see what CareBridge would make of it, without storing it.
 - The raw FHIR JSON of a patient or visit.
-- Conditions and observations in the patient view. The synthetic dataset already has both.
+- Conditions in the patient view. The synthetic dataset already has them.
+
+## Left out of M5
+
+The [mapping document](mappings/oru-r01.md#what-is-ignored) says what happens to these today. None of them has a milestone
+yet:
+
+- Comments on results (NTE). They can change how a result should be read, so CareBridge warns about them.
+- Documents and images, such as a report as a PDF.
+- Microbiology: tests that belong to the result of another test, such as resistance after a culture.
+- Specimens.
+- The doctors who ordered the test or are responsible for the result.
+- Earlier values of a corrected result in the operator UI. The FHIR server has them.
 
 ## Open design questions
 

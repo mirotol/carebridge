@@ -15,42 +15,47 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-HL7 v2 admissions work from end to end: a message is stored, checked, mapped to FHIR and written to the FHIR server.
-The [mapping table](docs/mappings/adt-a01.md) shows how each field is translated. If the FHIR server is down, CareBridge
-keeps the message and tries again by itself: [see it happen](docs/outage-walkthrough.md).
+HL7 v2 admissions and lab results work from end to end: a message is stored, checked, mapped to FHIR and written to the
+FHIR server. The mapping documents for [admissions](docs/mappings/adt-a01.md) and
+[lab results](docs/mappings/oru-r01.md) show how each field is translated.
+
+Two walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the messages
+and tries again by itself. When [a laboratory corrects a result](docs/correction-walkthrough.md), the record shows that
+there was a wrong one.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | Lab results in the operator UI |
-| Reproducible synthetic dataset | MLLP transport, authentication |
-| Patient search by name or identifier; a patient's visits | |
-| HL7 v2 admissions accepted over HTTP, stored unchanged and checked | |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | MLLP transport |
+| Reproducible synthetic dataset | Authentication |
+| Patient search by name or identifier; a patient's visits and lab results | |
+| HL7 v2 admissions and lab results accepted over HTTP, stored unchanged and checked | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
-| HL7 v2 lab results written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) | |
+| Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) | |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
 | Messages for one patient written in order; manual retry that cannot undo newer data | |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |
-| Operator UI: retry a failed message, find the patient of a message, search patients and see their visits | |
-| Tests against a real FHIR server and databases in containers, and of the whole path in a real browser | |
+| Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results | |
+| Tests against a real FHIR server and databases in containers, and of the main paths in a real browser | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
 
 ## What it looks like
 
-Every message with its status and first problem. Here the FHIR server is down, so one message is tried again and
-another one for the same patient waits for it:
+Every message with its status, its type and its first problem. Here the FHIR server is down, so an admission is tried
+again, and lab results for the same patient wait for it:
 
-![Message list in the operator UI. Messages are marked Waiting, Retrying, Succeeded, Duplicate and Rejected, and one that succeeded has a warning about field PV1-4.](docs/images/messages.png)
+![Message list in the operator UI. Messages are marked Waiting, Retrying, Succeeded, Duplicate and Rejected, and one that succeeded has a warning about field PV1-4. They are admissions and lab results.](docs/images/messages.png)
 
-CareBridge gave up on this message, so a person has to decide what to do:
+These lab results arrived before the admission of their patient, so a person has to decide what to do:
 
-![Details of a failed message. The button "Try again now" is above the time, source, control ID and the problem: the admission could not be written to the FHIR server.](docs/images/failed-message.png)
+![Details of a failed message. The button "Try again now" is above the time, type, source, control ID and the problem: no patient on the FHIR server has the record number.](docs/images/failed-message.png)
 
-A patient as the FHIR server knows them, with visits in the hospital's own time, in summer and in winter:
+A patient as the FHIR server knows them, with visits and lab results in the hospital's own time. The laboratory has
+corrected the potassium:
 
-![Patient page for the invented patient Cara M Testcase with two visits. One starts at 09:40 UTC−05:00 in December, the other at 19:30 UTC−04:00 in July.](docs/images/patient.png)
+![Patient page for the invented patient Cara M Testcase with two visits. One starts at 09:40 UTC−05:00 in December, the other at 19:30 UTC−04:00 in July. Below are three laboratory reports. In the newest one, potassium is 4.30 mmol/L and marked Corrected.](docs/images/patient.png)
 
 ## Architecture
 
@@ -90,6 +95,8 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Serve the operator UI from the application](docs/adr/0012-serve-the-ui-from-the-application.md)
 - [Show patient data only when somebody asks](docs/adr/0013-show-patient-data-only-on-request.md)
 - [Page messages with a cursor, and cap patient results](docs/adr/0014-page-messages-with-a-cursor.md)
+- [Change a final lab result only with a correction](docs/adr/0015-change-a-final-result-only-with-a-correction.md)
+- [Do not create a patient from lab results](docs/adr/0016-do-not-create-a-patient-from-lab-results.md)
 
 ## Run it
 
@@ -126,6 +133,7 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 ```json
 {
   "status": "REJECTED",
+  "type": "ADMISSION",
   "source": "hospital-a",
   "controlId": "MSG00002",
   "issues": [
@@ -138,6 +146,8 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
   ]
 }
 ```
+
+Lab results for the same patient are in `oru-r01-electrolytes.hl7`. Send them in the same way, after the admission.
 
 To find a patient, choose **Patients** in the operator UI, or open a message and choose **Find patient**. The same over
 HTTP, by name or by identifier:
@@ -172,6 +182,23 @@ This is the visit from the admission message above, when you look up that patien
 }
 ```
 
+Add `/lab-reports` for the patient's lab results. This is one of them, after the example above. Values are text, because
+JavaScript and other languages would turn the number 5.30 into 5.3:
+
+```json
+{
+  "found": true,
+  "test": "Potassium",
+  "status": "final",
+  "value": { "type": "Quantity", "text": "5.30 mmol/L", "time": null },
+  "absentReason": null,
+  "flags": ["High"],
+  "referenceRanges": ["3.50-5.10"],
+  "observed": { "at": "2026-12-19T09:05:00-05:00", "start": null, "end": null },
+  "hasMoreDetails": false
+}
+```
+
 Times are shown as they were recorded, with the hospital's own offset. Anything the FHIR server does not know is `null`
 or an empty list. A code without a `display` has none on the server, and CareBridge does not make one up.
 
@@ -179,13 +206,14 @@ or an empty list. A code without a `display` has none on the server, and CareBri
 |---|---|
 | `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
-| `GET /api/messages/{id}` | Show a message's status and any problems |
+| `GET /api/messages/{id}` | Show a message's status, type and any problems. `type` is `ADMISSION`, `LAB_RESULTS`, or null if it is not known or not supported |
 | `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
 | `GET /api/messages/{id}/payload` | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
-| `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because a newer message for the same patient has been used |
+| `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because a newer message for the same patient has written the same thing: another admission, or results for the same order |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
 | `GET /api/patients/{id}` | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
+| `GET /api/patients/{id}/lab-reports` | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
 
 Answers with patient data (the original message and everything about patients) carry `Cache-Control: no-store`, so that
 no browser or proxy keeps a copy.
@@ -220,8 +248,9 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run typecheck` | Checks the types |
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
-One more test uses the packaged application in a real browser, from the message to the patient's visit. It needs the
-FHIR server and databases from `./scripts/start.sh`. It starts CareBridge itself, on port 8081. From the repository
+Two more tests use the packaged application in a real browser: from an admission to the patient's visit, and from a lab
+result to its correction. They need the FHIR server and databases from `./scripts/start.sh`. They start CareBridge
+themselves, on port 8081. From the repository
 root:
 
 ```bash
@@ -233,7 +262,7 @@ npm run test:browser
 ```
 
 The download is needed only once for each version of Playwright. Build the jar again after every change, because the
-test uses whatever jar is there. Each run leaves one more invented patient on the FHIR server. If the test fails,
+tests use whatever jar is there. Each run leaves two more invented patients on the FHIR server. If a test fails,
 `npx playwright show-report` shows each step. Nobody has tried the UI in Safari or Firefox, or with a screen reader.
 
 ## Layout
@@ -244,7 +273,7 @@ frontend/   operator UI (React, TypeScript)
 infra/      Docker Compose stack
 fixtures/   synthetic data
 scripts/    start, seed, regenerate fixtures
-docs/       roadmap, decision records, mapping table, walkthrough, screenshots
+docs/       roadmap, decision records, mapping documents, walkthroughs, screenshots
 ```
 
 ## Security limits

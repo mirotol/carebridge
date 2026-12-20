@@ -23,6 +23,7 @@ import ca.uhn.hl7v2.model.Message;
 import ca.uhn.hl7v2.parser.PipeParser;
 import ca.uhn.hl7v2.validation.impl.ValidationContextFactory;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 /**
  * Reads messages in HL7 version 2.5.1. This class does what is the same for every kind of message, and
@@ -97,7 +98,7 @@ public class MessageParser {
     }
 
     private static MessageType readType(MessageHeader header, List<MessageIssue> issues) {
-        MessageType type = MessageType.of(header).orElse(null);
+        MessageType type = MessageTypes.of(header).orElse(null);
         if (type == null) {
             issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "Only ADT^A01 and ORU^R01 messages are supported"));
         }

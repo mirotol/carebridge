@@ -6,6 +6,7 @@ import { type Code, fetchPatientDetails, type PatientDetails, type Visit, type V
 import { NotFound } from '../NotFound'
 import { Loading } from '../Refreshing'
 import { RecordedTime } from '../time'
+import { LabReports } from './LabReports'
 import { LookupFailed } from './LookupFailed'
 import { Numbers } from './Numbers'
 import { NotRecorded } from './PatientTable'
@@ -86,6 +87,7 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
           </>
         )}
       </section>
+      <LabReports patientId={patient.resourceId} />
     </>
   )
 }

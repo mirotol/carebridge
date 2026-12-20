@@ -48,6 +48,7 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 class MessageProcessorTest {
 
@@ -79,13 +80,13 @@ class MessageProcessorTest {
     @Test
     void rejectsWhatCannotBeMappedAndNamesEveryFaultyField() {
         parses(admission("no such class", new Present<>("20260230")));
-        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.REJECTED));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.REJECTED);
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages).recordReading(eq(FIRST), eq("hospital-a"), eq("MSG1"), any(), any(), issues.capture());
+        verify(messages).recordReading(eq(FIRST), eq(MessageType.ADMISSION), eq("hospital-a"), eq("MSG1"), any(), any(), issues.capture());
         assertThat(issues.getValue()).filteredOn(MessageIssue::isError).extracting(MessageIssue::location)
                 .containsExactly("PV1-2", "PV1-44");
         verify(messages, never()).recordFailure(any(), anyBoolean(), any(), any());
@@ -94,7 +95,7 @@ class MessageProcessorTest {
 
     @Test
     void writesNothingIfTheMessageIsFinishedAfterReading() {
-        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.DUPLICATE));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.DUPLICATE);
@@ -104,7 +105,7 @@ class MessageProcessorTest {
     @Test
     void writesNothingWhileAnEarlierMessageForThePatientIsUnfinished() {
         when(messages.recordReading(
-                eq(FIRST), eq("hospital-a"), eq("MSG1"), eq("https://a.example/mrn|1"),
+                eq(FIRST), eq(MessageType.ADMISSION), eq("hospital-a"), eq("MSG1"), eq("https://a.example/mrn|1"),
                 eq(List.of("admission")), any()))
                 .thenReturn(message(MessageStatus.WAITING));
 
@@ -114,7 +115,7 @@ class MessageProcessorTest {
 
     @Test
     void writesAMessageThatIsWaitingForARetry() {
-        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.RETRY_PENDING));
         when(writer.write(any())).thenReturn(List.of());
 
@@ -288,7 +289,7 @@ class MessageProcessorTest {
 
         processor.process(FIRST);
 
-        verify(messages).recordReading(eq(FIRST), eq("hospital-a"), eq("MSG1"),
+        verify(messages).recordReading(eq(FIRST), eq(MessageType.LAB_RESULTS), eq("hospital-a"), eq("MSG1"),
                 eq("https://hospital-a.example/mrn|12345"),
                 eq(List.of("order https://hospital-a.example/lab1/order|L1",
                         "order https://hospital-a.example/lab1/order|L2")), any());
@@ -299,7 +300,7 @@ class MessageProcessorTest {
     @Test
     void rejectsLabResultsThatCannotBeMapped() {
         parses(labResults("no such status"));
-        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.REJECTED));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.REJECTED);
@@ -351,11 +352,11 @@ class MessageProcessorTest {
     }
 
     private void isReadable() {
-        when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+        when(messages.recordReading(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(message(MessageStatus.RECEIVED, WARNING));
     }
 
     private static InboundMessage message(MessageStatus status, MessageIssue... issues) {
-        return new InboundMessage(ID, status, Instant.EPOCH, null, null, null, List.of(issues));
+        return new InboundMessage(ID, status, Instant.EPOCH, null, null, null, null, List.of(issues));
     }
 }

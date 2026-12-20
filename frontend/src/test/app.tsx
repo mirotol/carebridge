@@ -50,6 +50,7 @@ export function aMessage(changes: Partial<InboundMessage> = {}): InboundMessage 
     id: '3f0c1a52-7c1e-4b7a-9f0e-2d6b8a1c4e5f',
     status: 'SUCCEEDED',
     receivedAt: '2026-12-19T08:30:00.123456Z',
+    type: 'ADMISSION',
     source: 'hospital-a',
     controlId: 'MSG00001',
     duplicateOf: null,

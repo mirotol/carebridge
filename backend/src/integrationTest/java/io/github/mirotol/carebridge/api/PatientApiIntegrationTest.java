@@ -1,8 +1,10 @@
 package io.github.mirotol.carebridge.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.List;
@@ -11,6 +13,7 @@ import java.util.stream.IntStream;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.HTTPVerb;
 import org.hl7.fhir.r4.model.DateTimeType;
+import org.hl7.fhir.r4.model.DiagnosticReport;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
@@ -38,13 +41,15 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
 import io.github.mirotol.carebridge.ComposeFile;
 import io.github.mirotol.carebridge.fhir.FhirStack;
+import io.github.mirotol.carebridge.fhir.LabReport;
+import io.github.mirotol.carebridge.fhir.LabReports;
 import io.github.mirotol.carebridge.fhir.PatientDetails;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.fhir.Visit;
 
 /**
- * Looks up patients and their visits over HTTP, with a real FHIR server. Each test uses its own patients,
+ * Looks up patients, their visits and their lab results over HTTP, with a real FHIR server. Each test uses its own patients,
  * so that they can share the server.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "carebridge.retry.poll-interval=1h")
@@ -107,6 +112,61 @@ class PatientApiIntegrationTest {
                 "2026-12-19T08:15:00-05:00",
                 null)));
         assertThat(output).doesNotContain("Ada", "12345", "V9001");
+    }
+
+    @Test
+    void showsACorrectedLabResult(CapturedOutput output) throws IOException {
+        for (String file : List.of(
+                "adt-a01-admission.hl7", "oru-r01-electrolytes.hl7", "oru-r01-electrolytes-correction.hl7")) {
+            String message = Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/" + file))
+                    // Not the patient of the other tests.
+                    .replace("12345^", "lab-1^").replace("V9001^", "V-lab-1^").replace("MSG00001", "MSG-lab-1");
+            http.post().uri("/api/messages/hl7")
+                    .contentType(MediaType.valueOf("application/hl7-v2")).body(message.getBytes(StandardCharsets.UTF_8))
+                    .exchange().expectStatus().isCreated();
+        }
+        String patient = search("identifier", "https://hospital-a.example/mrn|lab-1").patients().getFirst().resourceId();
+
+        LabReports found = findLabReports(patient);
+
+        assertThat(found.hasMore()).isFalse();
+        assertThat(found.reports()).singleElement().satisfies(report -> {
+            assertThat(report.name()).isEqualTo("Electrolytes panel");
+            assertThat(report.status()).isEqualTo("corrected");
+            assertThat(report.results()).extracting(LabReport.Result::test, LabReport.Result::status,
+                    result -> result.value().text(), LabReport.Result::flags).contains(
+                    tuple("Potassium", "corrected", "4.30 mmol/L", List.of("Normal")));
+        });
+        assertThat(output).doesNotContain("Potassium", "4.30", "lab-1^");
+    }
+
+    @Test
+    void listsLabReportsNewestFirstAndSaysWhenThereAreMore() {
+        String patient = create(new Patient());
+        LocalDate first = LocalDate.parse("2026-01-01");
+        createAll(IntStream.range(0, LIMIT).mapToObj(day -> labReport(patient, first.plusDays(day).toString())).toList());
+        // Only laboratory reports count.
+        var note = labReport(patient, "2026-12-19");
+        note.getCategoryFirstRep().getCodingFirstRep().setCode("RAD");
+        create(note);
+
+        LabReports full = findLabReports(patient);
+        create(labReport(patient, first.minusDays(1).toString()));
+        LabReports tooMany = findLabReports(patient);
+
+        assertThat(full.reports()).hasSize(LIMIT).extracting(report -> report.observed().at())
+                .startsWith("2026-02-19", "2026-02-18").endsWith("2026-01-01");
+        assertThat(full.hasMore()).isFalse();
+        assertThat(tooMany.reports()).isEqualTo(full.reports());
+        assertThat(tooMany.hasMore()).isTrue();
+    }
+
+    @Test
+    void doesNotShowTheLabReportsOfAnotherPatient() {
+        String patient = create(new Patient());
+        create(labReport(create(new Patient()), "2026-12-19"));
+
+        assertThat(findLabReports(patient)).isEqualTo(new LabReports(List.of(), false));
     }
 
     @Test
@@ -207,9 +267,11 @@ class PatientApiIntegrationTest {
         String notAPatient = create(visit(create(new Patient()), "2026-12-19", null));
 
         for (String id : List.of("no-such-patient", deleted, notAPatient)) {
-            http.get().uri("/api/patients/{id}", id).exchange()
-                    .expectStatus().isNotFound()
-                    .expectBody().jsonPath("$.detail").isEqualTo("No patient has this ID");
+            for (String path : List.of("/api/patients/{id}", "/api/patients/{id}/lab-reports")) {
+                http.get().uri(path, id).exchange()
+                        .expectStatus().isNotFound()
+                        .expectBody().jsonPath("$.detail").isEqualTo("No patient has this ID");
+            }
         }
     }
 
@@ -241,6 +303,16 @@ class PatientApiIntegrationTest {
         return encounter;
     }
 
+    private static DiagnosticReport labReport(String patient, String observed) {
+        var report = new DiagnosticReport();
+        report.setStatus(DiagnosticReport.DiagnosticReportStatus.FINAL);
+        report.addCategory().addCoding().setSystem("http://terminology.hl7.org/CodeSystem/v2-0074").setCode("CH");
+        report.getCode().setText("Electrolytes");
+        report.getSubject().setReference("Patient/" + patient);
+        report.setEffective(new DateTimeType(observed));
+        return report;
+    }
+
     private String create(Resource resource) {
         return fhir.create().resource(resource).execute().getId().getIdPart();
     }
@@ -259,6 +331,13 @@ class PatientApiIntegrationTest {
                 .expectStatus().isOk()
                 .expectHeader().valueEquals("Cache-Control", "no-store")
                 .expectBody(PatientDetails.class).returnResult().getResponseBody();
+    }
+
+    private LabReports findLabReports(String patient) {
+        return http.get().uri("/api/patients/{id}/lab-reports", patient).exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody(LabReports.class).returnResult().getResponseBody();
     }
 
     private PatientMatches search(String parameter, String value) {

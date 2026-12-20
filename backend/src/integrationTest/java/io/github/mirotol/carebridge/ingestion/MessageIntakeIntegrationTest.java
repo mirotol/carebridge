@@ -48,6 +48,7 @@ import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.MessageType;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 
@@ -103,6 +104,7 @@ class MessageIntakeIntegrationTest {
         InboundMessage accepted = send(admission, HttpStatus.CREATED);
 
         assertThat(accepted.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(accepted.type()).isEqualTo(MessageType.ADMISSION);
         assertThat(accepted.source()).isEqualTo("hospital-a");
         assertThat(accepted.controlId()).isEqualTo("LOOKUP-1");
         assertThat(lookUp(accepted.id())).isEqualTo(accepted);
@@ -161,6 +163,7 @@ class MessageIntakeIntegrationTest {
 
         InboundMessage original = send(fixture("oru-r01-electrolytes.hl7"), HttpStatus.CREATED);
         assertThat(original.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(original.type()).isEqualTo(MessageType.LAB_RESULTS);
         assertThat(original.source()).isEqualTo("hospital-a-lab");
         assertThat(original.issues()).isEmpty();
         assertThat(potassium("L26-1001")).isEqualTo("final 5.30");
@@ -233,7 +236,8 @@ class MessageIntakeIntegrationTest {
     void acceptsResultsThatHaveToWaitForAnEarlierMessage() {
         send(admissionOf("LAB-WAIT"), HttpStatus.CREATED);
         Claim earlier = messages.save(admission("LAB-WAIT-2"), Duration.ofMinutes(5));
-        messages.recordReading(earlier, "hospital-a", "LAB-WAIT-2", "https://hospital-a.example/mrn|LAB-WAIT",
+        messages.recordReading(earlier, MessageType.ADMISSION, "hospital-a", "LAB-WAIT-2",
+                "https://hospital-a.example/mrn|LAB-WAIT",
                 List.of("admission"), List.of());
 
         InboundMessage waiting = send(labResults("LAB-WAIT", "LAB-WAIT-1"), HttpStatus.ACCEPTED);

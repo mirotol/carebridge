@@ -54,6 +54,16 @@ describe('states', () => {
   })
 })
 
+test.each([
+  ['ADMISSION', 'Admission'],
+  ['LAB_RESULTS', 'Lab results'],
+  [null, 'Unknown'],
+] as const)('shows the type %s as %s', async (type, shown) => {
+  openApp(`/messages/${ID}`, serve(aMessage({ type })))
+
+  expect((await screen.findByText('Type')).nextElementSibling).toHaveTextContent(shown)
+})
+
 describe('polling', () => {
   test.each(['RECEIVED', 'WAITING', 'RETRY_PENDING'] as const)('follows a %s message until it is finished', async (status) => {
     const app = openApp(`/messages/${ID}`, serve(aMessage({ status })))

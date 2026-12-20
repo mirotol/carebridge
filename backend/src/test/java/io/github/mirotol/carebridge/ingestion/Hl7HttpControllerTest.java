@@ -51,7 +51,7 @@ class Hl7HttpControllerTest {
     void answersAReusedControlIdWithAConflict() throws Exception {
         UUID first = UUID.randomUUID();
         when(intake.receive(any())).thenReturn(new InboundMessage(
-                UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, "hospital-a", "MSG1", first, List.of()));
+                UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, null, "hospital-a", "MSG1", first, List.of()));
 
         http.perform(post("/api/messages/hl7").contentType("application/hl7-v2").content("MSH"))
                 .andExpect(status().isConflict())
@@ -62,7 +62,7 @@ class Hl7HttpControllerTest {
     void describesEachIssueOnce() throws Exception {
         var issue = MessageIssue.error(MessageIssue.Code.MISSING_VALUE, "PID-3", "There is no medical record number");
         when(intake.receive(any())).thenReturn(new InboundMessage(
-                UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, null, null, null, List.of(issue)));
+                UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, null, null, null, null, List.of(issue)));
 
         http.perform(post("/api/messages/hl7").contentType("application/hl7-v2").content("MSH"))
                 .andExpect(jsonPath("$.issues[0].severity").value("ERROR"))
@@ -102,6 +102,6 @@ class Hl7HttpControllerTest {
     }
 
     private static InboundMessage message(UUID id, MessageStatus status) {
-        return new InboundMessage(id, status, Instant.EPOCH, null, null, null, List.of());
+        return new InboundMessage(id, status, Instant.EPOCH, null, null, null, null, List.of());
     }
 }

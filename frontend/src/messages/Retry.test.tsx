@@ -82,7 +82,8 @@ test('that leaves the message unfinished starts polling again', async () => {
 })
 
 test('that is refused shows the reason', async () => {
-  const detail = 'A newer message for the same patient has been used already, or is being processed now'
+  const detail =
+    'A newer message for the same patient has been used already, or is being processed now. It is another admission, or it has results for the same order'
   const app = open(() => Response.json({ status: 409, detail }, { status: 409 }))
 
   await app.user.click(await button())
