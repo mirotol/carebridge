@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.DiagnosticReport;
 import org.hl7.fhir.r4.model.DiagnosticReport.DiagnosticReportStatus;
+import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Observation;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
@@ -198,6 +199,25 @@ class MessageIntakeIntegrationTest {
         assertThat(send(fixture("oru-r01-other-value-types.hl7"), HttpStatus.CREATED).issues()).isEmpty();
     }
 
+    /** The example messages in the order of their events, for a patient of their own. */
+    @Test
+    void writesAnAdmissionADischargeAndAnUpdate() {
+        send(admissionOf("EVENTS"), HttpStatus.CREATED);
+
+        InboundMessage discharge = send(exampleOf("adt-a03-discharge.hl7", "EVENTS"), HttpStatus.CREATED);
+        assertThat(discharge.type()).isEqualTo(MessageType.DISCHARGE);
+        assertThat(discharge.issues()).isEmpty();
+
+        InboundMessage update = send(exampleOf("adt-a08-new-name.hl7", "EVENTS"), HttpStatus.CREATED);
+        assertThat(update.type()).isEqualTo(MessageType.PATIENT_UPDATE);
+        assertThat(update.issues()).isEmpty();
+        assertThat(lookUp(update.id())).isEqualTo(update);
+
+        Encounter visit = only(Encounter.class, "https://hospital-a.example/visit", "EVENTS");
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+        assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
     @Test
     void refusesToReplaceAFinalResultWithoutACorrection() {
         send(admissionOf("SILENT"), HttpStatus.CREATED);
@@ -362,7 +382,11 @@ class MessageIntakeIntegrationTest {
 
     /** The example admission for a patient and a visit of their own. */
     private static byte[] admissionOf(String patient) {
-        return changed(changed(admission(patient), "12345^^^", patient + "^^^"), "V9001^^^", patient + "^^^");
+        return changed(exampleOf("adt-a01-admission.hl7", patient), "MSG00001", patient);
+    }
+
+    private static byte[] exampleOf(String fixture, String patient) {
+        return changed(changed(fixture(fixture), "12345^^^", patient + "^^^"), "V9001^^^", patient + "^^^");
     }
 
     /** The example results for that patient. The order has the same name. */

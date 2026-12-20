@@ -1,6 +1,6 @@
 package io.github.mirotol.carebridge.mapping;
 
-/** What an admission writes. Each part can be out of date without the other. */
+/** What an admission, an update or a discharge writes. Each part can be out of date without the other. */
 public enum AdmissionPart {
 
     /** The patient's own data, from PID. */

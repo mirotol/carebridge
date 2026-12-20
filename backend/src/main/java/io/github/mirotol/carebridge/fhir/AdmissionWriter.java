@@ -15,11 +15,12 @@ import org.springframework.stereotype.Service;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
+import io.github.mirotol.carebridge.mapping.VisitChanges;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
- * Writes an admission to the FHIR server: reads what is there, applies the changes, and sends the
- * patient and the visit in one transaction, so that the server never holds half an admission.
+ * Writes an admission, an update or a discharge to the FHIR server: reads what is there, applies the changes, and
+ * sends the patient and the visit in one transaction, so that the server never holds half of a message.
  *
  * <p>Writing the same admission again changes nothing, so it is safe to repeat after a timeout, when
  * we cannot know whether the first attempt arrived.
@@ -34,7 +35,7 @@ public class AdmissionWriter {
     }
 
     /**
-     * Returns the reasons why this admission must not be written, or an empty list once it has been.
+     * Returns what somebody should know. If one of the issues is an error, nothing has been written.
      *
      * @param parts what to write. The others are out of date. What could put the admission into the wrong record is
      *              checked in any case
@@ -48,7 +49,10 @@ public class AdmissionWriter {
 
     private List<MessageIssue> readMergeWrite(AdmissionChanges changes, Set<AdmissionPart> parts) {
         List<Patient> patients = resources.find(Patient.class, Patient.IDENTIFIER, changes.medicalRecordNumber());
-        List<Encounter> encounters = resources.find(Encounter.class, Encounter.IDENTIFIER, changes.visitNumber());
+        VisitChanges visit = changes.visit();
+        List<Encounter> encounters = visit == null
+                ? List.of()
+                : resources.find(Encounter.class, Encounter.IDENTIFIER, visit.visitNumber());
         List<MessageIssue> doubts = doubts(changes, patients, encounters);
         if (!doubts.isEmpty()) {
             return doubts;
@@ -58,16 +62,19 @@ public class AdmissionWriter {
         Reference patient = parts.contains(AdmissionPart.PATIENT)
                 ? addPatient(transaction, changes, patients)
                 : patients.stream().findFirst().map(AdmissionWriter::referenceTo).orElse(null);
-        if (parts.contains(AdmissionPart.VISIT)) {
+        List<MessageIssue> issues = List.of();
+        if (visit != null && parts.contains(AdmissionPart.VISIT)) {
             if (patient == null) {
                 // A newer message has written the patient, so somebody has removed them since. This message could
                 // only bring back outdated data.
                 throw new UnknownPatientException();
             }
-            addVisit(transaction, changes, encounters, patient);
+            issues = addVisit(transaction, visit, encounters, patient);
         }
-        resources.send(transaction);
-        return List.of();
+        if (issues.stream().noneMatch(MessageIssue::isError)) {
+            resources.send(transaction);
+        }
+        return issues;
     }
 
     /** @param known the patient on the server, or nobody */
@@ -88,18 +95,24 @@ public class AdmissionWriter {
         return new Reference("Patient/" + patient.getIdElement().getIdPart());
     }
 
-    /** @param known the visit on the server, or none */
-    private void addVisit(Bundle transaction, AdmissionChanges changes, List<Encounter> known, Reference patient) {
-        if (known.isEmpty()) {
-            var encounter = new Encounter();
-            changes.applyTo(encounter, patient);
-            resources.addCreate(transaction, encounter, identifiedBy(changes.visitNumber()));
-            return;
-        }
-        Encounter encounter = known.getFirst();
+    /**
+     * @param known the visit on the server, or none
+     * @return what somebody should know. If it is an error, nothing was added
+     */
+    private List<MessageIssue> addVisit(
+            Bundle transaction, VisitChanges changes, List<Encounter> known, Reference patient) {
+        Encounter encounter = known.isEmpty() ? new Encounter() : known.getFirst();
         Encounter before = encounter.copy();
-        changes.applyTo(encounter, before.getSubject());
-        resources.addUpdateIfChanged(transaction, before, encounter);
+        List<MessageIssue> issues = changes.applyTo(encounter, known.isEmpty() ? patient : before.getSubject());
+        if (issues.stream().anyMatch(MessageIssue::isError)) {
+            return issues;
+        }
+        if (known.isEmpty()) {
+            resources.addCreate(transaction, encounter, identifiedBy(changes.visitNumber()));
+        } else {
+            resources.addUpdateIfChanged(transaction, before, encounter);
+        }
+        return issues;
     }
 
     /** Anything that could put this admission into the wrong person's record. */

@@ -24,6 +24,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.PersonName;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.MessageType;
 import io.github.mirotol.carebridge.messaging.TimeRange;
 
 class AdmissionMapperTest {
@@ -50,7 +51,8 @@ class AdmissionMapperTest {
     @Test
     void mapsANewEncounter() {
         Encounter encounter = new Encounter();
-        map(visit("I", text("E"), text("202612190815"))).changes().applyTo(encounter, new Reference("Patient/1"));
+        map(visit("I", text("E"), text("202612190815"))).changes().visit()
+                .applyTo(encounter, new Reference("Patient/1"));
 
         assertThat(encounter.getIdentifierFirstRep().getSystem()).isEqualTo(VISIT.system());
         assertThat(encounter.getIdentifierFirstRep().getValue()).isEqualTo(VISIT.value());
@@ -181,13 +183,13 @@ class AdmissionMapperTest {
 
     private static Admission admission(
             FieldValue<PersonName> name, FieldValue<String> birthDate, FieldValue<String> sex) {
-        return new Admission(RECORDED, MRN, name, birthDate, sex, VISIT, "I", new Absent<>(), new Absent<>(),
-                ZoneId.of("America/New_York"));
+        return new Admission(MessageType.ADMISSION, RECORDED, MRN, name, birthDate, sex, VISIT, "I",
+                new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static Admission visit(String patientClass, FieldValue<String> type, FieldValue<String> admittedAt) {
-        return new Admission(RECORDED, MRN, new Absent<>(), new Absent<>(), new Absent<>(), VISIT, patientClass, type, admittedAt,
-                ZoneId.of("America/New_York"));
+        return new Admission(MessageType.ADMISSION, RECORDED, MRN, new Absent<>(), new Absent<>(), new Absent<>(),
+                VISIT, patientClass, type, admittedAt, new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static FieldValue<String> text(String value) {

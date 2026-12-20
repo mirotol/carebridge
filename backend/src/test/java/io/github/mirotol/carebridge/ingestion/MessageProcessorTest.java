@@ -24,6 +24,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 
@@ -61,6 +63,10 @@ class MessageProcessorTest {
     private static final UUID ID = UUID.randomUUID();
     private static final byte[] PAYLOAD =
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] UPDATE_PAYLOAD =
+            "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A08|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] DISCHARGE_PAYLOAD =
+            "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A03|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] LAB_PAYLOAD =
             "MSH|^~\\&|LAB1|HOSP_A|||||ORU^R01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final Instant RECEIVED = Instant.parse("2026-12-19T13:30:00Z");
@@ -231,13 +237,17 @@ class MessageProcessorTest {
     @Test
     void namesAMessageThatWasNeverRead() {
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, UPDATE_PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, DISCHARGE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, LAB_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, new byte[] {1}));
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages, times(3)).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        verify(messages, times(5)).recordFailure(any(), anyBoolean(), any(), issues.capture());
         assertThat(issues.getAllValues()).extracting(all -> all.getFirst().description()).containsExactly(
                 "The admission could not be written to the FHIR server",
+                "The patient update could not be written to the FHIR server",
+                "The discharge could not be written to the FHIR server",
                 "The lab results could not be written to the FHIR server",
                 "The message could not be written to the FHIR server");
     }
@@ -363,8 +373,22 @@ class MessageProcessorTest {
         assertWarningsAbout("PID", "PV1");
     }
 
+    /** An update about the patient only. It must not stand in the way of any visit. */
     @Test
-    void tellsTheOperatorIfAPatientHasDisappeared() {
+    void comparesOnlyThePatientIfThereIsNoVisit() {
+        parses(patientUpdate());
+
+        partsWrittenAfter(PATIENT);
+
+        assertWarningsAbout("PID");
+        verify(messages).recordReading(eq(FIRST), eq(MessageType.PATIENT_UPDATE), eq("hospital-a"), eq("MSG1"),
+                eq(new PatientWrites("https://a.example/mrn|1", List.of(PATIENT), RECORDED)), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"ADMISSION", "PATIENT_UPDATE", "DISCHARGE"})
+    void tellsTheOperatorIfAPatientHasDisappeared(MessageType type) {
+        parses(admission(type, "I", new Absent<>()));
         isReadable();
         UnknownPatientException problem = mock();
         when(problem.getMessage()).thenReturn("no patient");
@@ -410,12 +434,25 @@ class MessageProcessorTest {
         return LabMessages.readOrder(order.formatted("L1"), result, order.formatted("L2"), result);
     }
 
-    private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
+    private static Admission patientUpdate() {
         return new Admission(
+                MessageType.PATIENT_UPDATE,
+                new Present<>("202612190830"),
+                new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
+                null, null, new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
+    }
+
+    private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
+        return admission(MessageType.ADMISSION, patientClass, admittedAt);
+    }
+
+    private static Admission admission(MessageType type, String patientClass, FieldValue<String> admittedAt) {
+        return new Admission(
+                type,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
                 new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
-                ZoneId.of("America/New_York"));
+                new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private void failsWith(boolean temporary) {

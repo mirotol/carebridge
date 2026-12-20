@@ -21,6 +21,8 @@ public final class MessageTypes {
     static Optional<MessageType> of(MessageHeader header) {
         return Optional.ofNullable(switch (header.messageType() + "^" + header.triggerEvent()) {
             case "ADT^A01" -> MessageType.ADMISSION;
+            case "ADT^A03" -> MessageType.DISCHARGE;
+            case "ADT^A08" -> MessageType.PATIENT_UPDATE;
             case "ORU^R01" -> MessageType.LAB_RESULTS;
             default -> null;
         });

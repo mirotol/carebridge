@@ -15,9 +15,9 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-HL7 v2 admissions and lab results work from end to end: a message is stored, checked, mapped to FHIR and written to the
-FHIR server. The mapping documents for [admissions](docs/mappings/adt-a01.md) and
-[lab results](docs/mappings/oru-r01.md) show how each field is translated.
+HL7 v2 admissions, updates, discharges and lab results work from end to end: a message is stored, checked, mapped to
+FHIR and written to the FHIR server. The mapping documents for [admissions, updates and
+discharges](docs/mappings/adt-a01.md) and for [lab results](docs/mappings/oru-r01.md) show how each field is translated.
 
 Two walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the messages
 and tries again by itself. When [a laboratory corrects a result](docs/correction-walkthrough.md), the record shows that
@@ -32,11 +32,12 @@ there was a wrong one.
 | HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
+| Updates and discharges (ADT^A08 and ADT^A03); [a visit that has ended is not reopened by accident](docs/adr/0019-reopen-a-visit-only-when-told.md) | |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) | |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
 | Messages for one patient written in order; manual retry that cannot undo newer data | |
-| Admissions that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) | |
+| Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) | |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results | |
 | Tests against a real FHIR server and databases in containers, and of the main paths in a real browser | |
@@ -101,6 +102,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Do not create a patient from lab results](docs/adr/0016-do-not-create-a-patient-from-lab-results.md)
 - [Receive messages over MLLP and answer with an ACK](docs/adr/0017-receive-messages-over-mllp.md)
 - [Judge by the recorded time whether an admission is outdated](docs/adr/0018-judge-age-by-the-recorded-time.md)
+- [End a visit, and reopen it only when told](docs/adr/0019-reopen-a-visit-only-when-told.md)
 
 ## Run it
 
@@ -152,6 +154,7 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 ```
 
 Lab results for the same patient are in `oru-r01-electrolytes.hl7`. Send them in the same way, after the admission.
+`adt-a03-discharge.hl7` ends the visit, and `adt-a08-new-name.hl7` changes the patient's surname on the next morning.
 
 ### Send over MLLP
 
@@ -247,11 +250,11 @@ or an empty list. A code without a `display` has none on the server, and CareBri
 |---|---|
 | `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
-| `GET /api/messages/{id}` | Show a message's status, type and any problems. `type` is `ADMISSION`, `LAB_RESULTS`, or null if it is not known or not supported |
+| `GET /api/messages/{id}` | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported |
 | `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
 | `GET /api/messages/{id}/payload` | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
-| `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
+| `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, an update or a discharge, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
 | `GET /api/patients/{id}` | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
 | `GET /api/patients/{id}/lab-reports` | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |

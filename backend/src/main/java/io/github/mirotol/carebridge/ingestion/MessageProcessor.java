@@ -118,15 +118,14 @@ class MessageProcessor {
                     parsed.source(), parsed.controlId(), null, parsed.issues()).message();
             case Admission admission -> {
                 MappedAdmission mapped = AdmissionMapper.map(admission, claim.receivedAt());
-                String visit = "visit " + key(admission.visitNumber());
+                List<String> keys = admission.visitNumber() == null
+                        ? List.of(PATIENT_KEY)
+                        : List.of(PATIENT_KEY, visitKey(admission.visitNumber()));
                 // There are no changes if the mapping found an error. The message is then recorded as rejected
                 // and the writer never runs.
-                yield recordAndWrite(claim, MessageType.ADMISSION, parsed,
-                        new PatientWrites(
-                                key(admission.medicalRecordNumber()), List.of(PATIENT_KEY, visit), mapped.recordedAt()),
-                        mapped.issues(),
-                        overtaken -> writeAdmission(mapped.changes(),
-                                overtaken.contains(PATIENT_KEY), overtaken.contains(visit)));
+                yield recordAndWrite(claim, admission.type(), parsed,
+                        new PatientWrites(key(admission.medicalRecordNumber()), keys, mapped.recordedAt()),
+                        mapped.issues(), overtaken -> writeAdmission(mapped.changes(), overtaken));
             }
             case LabResults results -> {
                 MappedLabResults mapped = LabResultsMapper.map(results, units::isValid);
@@ -141,20 +140,23 @@ class MessageProcessor {
         };
     }
 
-    private List<MessageIssue> writeAdmission(
-            AdmissionChanges changes, boolean patientOvertaken, boolean visitOvertaken) {
+    private List<MessageIssue> writeAdmission(AdmissionChanges changes, Set<String> overtaken) {
         var parts = EnumSet.allOf(AdmissionPart.class);
         var warnings = new ArrayList<MessageIssue>();
-        if (patientOvertaken) {
+        if (overtaken.contains(PATIENT_KEY)) {
             parts.remove(AdmissionPart.PATIENT);
             warnings.add(PATIENT_SUPERSEDED);
         }
-        if (visitOvertaken) {
+        if (changes.visit() != null && overtaken.contains(visitKey(changes.visit().visitNumber()))) {
             parts.remove(AdmissionPart.VISIT);
             warnings.add(VISIT_SUPERSEDED);
         }
         // Also if nothing is left to write, because the checks can still find something wrong.
         return join(warnings, admissionWriter.write(changes, parts));
+    }
+
+    private static String visitKey(AssignedIdentifier visitNumber) {
+        return "visit " + key(visitNumber);
     }
 
     /** The system is a URI that we configured and has no "|", so two identifiers never give the same key. */
@@ -194,7 +196,7 @@ class MessageProcessor {
             log.warn("Message {} was not written in attempt {}: {}",
                     claim.messageId(), claim.attempt(), e.getMessage());
             return messages.recordFailure(claim, false, e.getMessage(), join(warnings,
-                    List.of(type == MessageType.ADMISSION ? MISSING_PATIENT : UNKNOWN_PATIENT)));
+                    List.of(type == MessageType.LAB_RESULTS ? UNKNOWN_PATIENT : MISSING_PATIENT)));
         }
     }
 
@@ -226,6 +228,8 @@ class MessageProcessor {
         return switch (MessageTypes.of(claim.payload()).orElse(null)) {
             case null -> "The message";
             case ADMISSION -> "The admission";
+            case PATIENT_UPDATE -> "The patient update";
+            case DISCHARGE -> "The discharge";
             case LAB_RESULTS -> "The lab results";
         };
     }

@@ -41,6 +41,8 @@ without a class, so CareBridge checks them against base FHIR R4 itself.
   created moments ago.
 - The sender waits for the FHIR server. If it is slow or down, the message is kept and
   [tried again later](0010-retry-from-the-database.md).
-- A late admission message could reopen a visit that has ended. [ADR 18](0018-judge-age-by-the-recorded-time.md) prevents
-  this if the newer message came through CareBridge too. If another system ended the visit directly on the FHIR server,
-  CareBridge cannot tell that the admission is outdated.
+- A late admission message could reopen a visit that has ended. At first, [only the recorded
+  time](0018-judge-age-by-the-recorded-time.md) prevented this. Now [a visit stays
+  ended](0019-reopen-a-visit-only-when-told.md) unless a message removes the end, also if another system ended it
+  directly on the FHIR server.
+- Updates and discharges are written in the same way. An update without a visit writes only the patient.
