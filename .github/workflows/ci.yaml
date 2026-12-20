@@ -66,6 +66,8 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+          # This job needs no test libraries. If it saved the cache, the backend job would miss them.
+          cache-read-only: true
       - uses: actions/setup-node@v7
         with:
           node-version-file: frontend/package.json
