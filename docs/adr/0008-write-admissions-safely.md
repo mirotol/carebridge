@@ -41,4 +41,6 @@ without a class, so CareBridge checks them against base FHIR R4 itself.
   created moments ago.
 - The sender waits for the FHIR server. If it is slow or down, the message is kept and
   [tried again later](0010-retry-from-the-database.md).
-- A late admission message can reopen a visit that has ended. M6 covers updates that arrive out of order.
+- A late admission message could reopen a visit that has ended. [ADR 18](0018-judge-age-by-the-recorded-time.md) prevents
+  this if the newer message came through CareBridge too. If another system ended the visit directly on the FHIR server,
+  CareBridge cannot tell that the admission is outdated.
