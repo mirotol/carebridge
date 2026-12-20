@@ -79,9 +79,9 @@ can be retried once the patient is back.
   [time zone](0007-time-zone-per-source.md) in the configuration.
 - Only messages that came through CareBridge are compared. If another system changes a patient or ends a visit
   directly on the FHIR server, a late admission can still undo that.
-- For admissions from before this decision, nobody recorded the time or the visit. They are compared by arrival, and
-  their visit counts as if it could be any. So an old one can never undo a newer one, but a failed one stays refused
-  as soon as there is a newer admission, even for another visit. The sender has to send it again.
+- Admissions from before this decision keep the single key that they had, and newer ones are not compared with them. So a
+  late message could undo what one of them wrote. That is accepted, because there is only test data. An installation
+  with real messages would need a conversion.
 - The message table now also holds visit numbers and recorded times. Like record numbers, they stay out of the logs, the
   message list and the details.
 - A message about the patient alone, without a visit, fits in: it writes one part instead of two.

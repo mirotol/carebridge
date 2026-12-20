@@ -17,12 +17,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 final class PatientQueue {
 
     /**
-     * Stands for parts that nobody recorded, see migration V11. It matches every part of a message for the same
-     * patient that has another key in common with it.
-     */
-    private static final String UNKNOWN_PART = "*";
-
-    /**
      * Whether {@code other} is newer than {@code message}. The sender's clock decides if both messages come from
      * the same source and one was certainly recorded first. {@code <<} and {@code >>} are true only for ranges that
      * do not overlap, and null if a time is not known. In every other case the order of arrival decides.
@@ -63,15 +57,13 @@ final class PatientQueue {
                         select part, exists (
                             select 1 from inbound_message other
                             where other.patient_key = message.patient_key and other.id <> message.id
-                              and other.writes && message.writes
-                              and (part = :unknown or other.writes && array[part, :unknown])
+                              and part = any (other.writes)
                               and other.status = 'SUCCEEDED'
                               and %s) as overtaken
                         from inbound_message message, unnest(message.writes) part
                         where message.id = :id
                         """.formatted(IS_NEWER))
                 .param("id", id)
-                .param("unknown", UNKNOWN_PART)
                 .query(row -> {
                     parts.put(row.getString("part"), row.getBoolean("overtaken"));
                 });

@@ -51,8 +51,6 @@ class MessageStoreIntegrationTest {
 
     private static JdbcClient jdbc;
     private static MessageStore messages;
-    /** Read and given up before the store recorded what a message writes. */
-    private static UUID oldAdmission;
 
     @BeforeAll
     static void start() {
@@ -64,12 +62,11 @@ class MessageStoreIntegrationTest {
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
 
         Flyway.configure().dataSource(dataSource).target("8").load().migrate();
-        oldAdmission = jdbc.sql("""
+        // Read and given up before the store recorded what a message writes.
+        jdbc.sql("""
                         insert into inbound_message (payload, status, patient_key, patient_order)
                         values ('x', 'FAILED', 'migrated', nextval('inbound_message_patient_order'))
-                        returning id
-                        """)
-                .query(UUID.class).single();
+                        """).update();
         jdbc.sql("insert into inbound_message (payload, status) values ('x', 'REJECTED')").update();
         Flyway.configure().dataSource(dataSource).target("9").load().migrate();
         // The source tells the rows apart.
@@ -79,8 +76,7 @@ class MessageStoreIntegrationTest {
                             ('x', 'FAILED', 'admission', 'old', 1, array['admission']),
                             ('x', 'FAILED', 'lab results', 'old', 2, array['order https://a.example/order|1']),
                             ('x', 'REJECTED', 'rejected', null, null, null),
-                            ('x', 'FAILED', 'not read', null, null, null),
-                            ('x', 'SUCCEEDED', 'hospital-a', 'old visit', 3, array['admission'])
+                            ('x', 'FAILED', 'not read', null, null, null)
                         """).update();
         jdbc.sql("""
                         insert into inbound_message (payload, status, source, duplicate_of)
@@ -93,27 +89,6 @@ class MessageStoreIntegrationTest {
     @AfterAll
     static void stop() {
         DATABASE.stop();
-    }
-
-    @Test
-    void treatsMessagesFromBeforeTheMigrationAsAdmissions() {
-        succeed("migrated", ORDER_1);
-        fail(restart(oldAdmission).orElseThrow());
-
-        succeed("migrated", PATIENT, VISIT_1);
-        assertRestartRefused(oldAdmission);
-    }
-
-    /** Nobody recorded which visit the newer one wrote, so it may be the same. */
-    @Test
-    void neverUndoesAnAdmissionFromBeforeTheMigration() {
-        Claim older = messages.save(new byte[] {1}, LEASE);
-        jdbc.sql("update inbound_message set received_at = received_at - interval '1 day' where id = :id")
-                .param("id", older.messageId()).update();
-
-        assertThat(overtaken(older, "old visit", AT_10, PATIENT, VISIT_1)).containsOnly(PATIENT, VISIT_1);
-        fail(older);
-        assertThat(overtaken(messages.save(new byte[] {1}, LEASE), "old visit", AT_8, PATIENT, VISIT_1)).isEmpty();
     }
 
     @Test

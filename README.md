@@ -265,6 +265,16 @@ Stop the stack from the repository root. Add `--volumes` to delete its data as w
 docker compose -f infra/compose.yaml down
 ```
 
+Messages that were stored by a version without [ADR 18](docs/adr/0018-judge-age-by-the-recorded-time.md) are not compared
+with newer ones. To start again with an empty message database, stop CareBridge and delete only that database. The FHIR
+server keeps its patients:
+
+```bash
+docker compose -f infra/compose.yaml rm --stop --force app-db
+docker volume rm carebridge_app-db-data
+./scripts/start.sh
+```
+
 `FHIR_PORT` and `APP_DB_PORT` change the host ports. CareBridge reads `FHIR_BASE_URL`, `APP_DB_URL` and `MLLP_PORT`.
 
 ## Test it
