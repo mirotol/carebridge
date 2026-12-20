@@ -111,9 +111,11 @@ final class Hl7Time {
                 // The clocks went forward and skipped this time.
                 throw new InvalidTimeException();
             }
+            // Not the start of what comes next: 01:00 can happen twice although 00:59 happened only once.
+            LocalDateTime last = start.plus(precision).minusNanos(1);
             return new TimeRange(
                     start.atZone(zone).withEarlierOffsetAtOverlap().toInstant(),
-                    start.plus(precision).atZone(zone).withLaterOffsetAtOverlap().toInstant());
+                    last.atZone(zone).withLaterOffsetAtOverlap().toInstant().plusNanos(1));
         } catch (DateTimeException e) {
             throw new InvalidTimeException();
         }
