@@ -12,7 +12,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Finds the messages in the bytes of one connection. TCP delivers a stream without boundaries: a message can
  * arrive in pieces, or together with the next one. The Minimal Lower Layer Protocol (MLLP) therefore puts
- * <a href="https://www.hl7.eu/refactored/transport01mllp.html">0x0B before a message, and 0x1C 0x0D after it</a>.
+ * <a href="https://www.hl7.org/documentcenter/public/wg/inm/mllp_transport_specification.PDF">0x0B before a
+ * message, and 0x1C 0x0D after it</a>.
  *
  * <p>Does not decode anything, because the message itself names its character set.
  */

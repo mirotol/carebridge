@@ -6,7 +6,7 @@ Accepted, December 2026
 
 Hospital systems rarely send HL7 v2 over HTTP. They open a TCP connection, keep it open, and send one message after
 another. TCP does not say where a message ends, so the Minimal Lower Layer Protocol (MLLP) marks it:
-[`0x0B`, the message, `0x1C 0x0D`](https://www.hl7.eu/refactored/transport01mllp.html). The answer is not a status code
+[`0x0B`, the message, `0x1C 0x0D`](https://www.hl7.org/documentcenter/public/wg/inm/mllp_transport_specification.PDF). The answer is not a status code
 but another HL7 message, the acknowledgment (ACK). Its code tells the sender whether to go on, to alert somebody or to
 try again.
 
@@ -68,7 +68,7 @@ after a crash it could use a message that the sender is then told is refused.
 | Larger than 256 KiB, the same limit as for HTTP | Not stored. The rest is read and thrown away, and the answer is `AE` |
 | An empty message | Not stored, answered with `AE` |
 | The connection ends, or 30 seconds pass, inside a message | Dropped without an answer, and the connection is closed. It was never acknowledged, so it is still the sender's |
-| A new message begins inside another one | The incomplete one is dropped. Joining them could mix two patients |
+| A new message begins inside another one | The incomplete one is dropped. MLLP does not allow the start byte in a message, and joining the two could mix two patients |
 | Bytes outside a message | Ignored |
 
 **A connection may be silent for 15 minutes**, then CareBridge closes it. IHE allows this, and the sender has to connect
@@ -81,8 +81,8 @@ no more.
 
 - There is no encryption and no login, and MLLP has neither. It listens on the loopback address only. Before it could be
   used in a network, it would need TLS with certificates for both sides, or a VPN.
-- HL7's own MLLP specification could not be opened. The bytes come from the page of HL7 Europe linked above, which calls
-  itself a demo site, and the library uses the same ones.
+- MLLP works only with character sets that never use the framing bytes for anything else. UTF-16 is ruled out, but every
+  character set that CareBridge accepts is safe.
 - An ACK with an empty MSA-2 breaks the standard, which requires the field. Saying nothing would be worse: the sender
   would repeat the same message for ever.
 - The answer comes after the first attempt to write to the FHIR server. If that server hangs, this takes 10 seconds or
