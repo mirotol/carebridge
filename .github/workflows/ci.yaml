@@ -106,3 +106,16 @@ jobs:
           test "$actual" -eq "${#patients[@]}"
       - if: failure()
         run: docker compose -f infra/compose.yaml logs --tail 200
+
+  # CareBridge in its container, as a visitor starts it, and the guided demo against it. Runs the commands of the jar
+  # inside the container, not with the runner's Java.
+  app-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/start.sh --app
+      # The demo prints the passwords of the users that it makes. Only whether it succeeds counts here.
+      - run: ./scripts/demo.sh > /dev/null
+      - if: failure()
+        run: docker compose -f infra/compose.yaml --profile app logs --tail 200

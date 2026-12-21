@@ -1,5 +1,5 @@
-# Local development stack: a FHIR R4 server with its database, and CareBridge's own database. For one walkthrough,
-# also an interface engine, which starts only with --profile engine.
+# Local development stack: a FHIR R4 server with its database, and CareBridge's own database. CareBridge itself starts
+# only with --profile app, and the interface engine for one walkthrough only with --profile engine.
 # Synthetic data only. Nothing here is hardened for a shared or public host.
 name: carebridge
 
@@ -60,6 +60,38 @@ services:
       timeout: 3s
       retries: 30
 
+  # CareBridge itself, built from the Dockerfile in the repository root. The profile keeps it out of ./scripts/start.sh
+  # and CI, which run it with ./gradlew instead: start it with ./scripts/start.sh --app. See ADR 24.
+  app:
+    profiles: [app]
+    build: ..
+    depends_on:
+      app-db:
+        condition: service_healthy
+      fhir-server:
+        condition: service_healthy
+    environment:
+      APP_DB_URL: jdbc:postgresql://app-db:5432/carebridge
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-local-dev-only}
+      FHIR_BASE_URL: http://fhir-server:8080/fhir
+      # application.yaml listens on loopback only, which inside a container nobody else can reach. So the container
+      # listens on all of its own interfaces, and the ports below are published on the host's loopback only.
+      SERVER_ADDRESS: 0.0.0.0
+      CAREBRIDGE_MLLP_ADDRESS: 0.0.0.0
+      # Passed on only if set where Compose runs, for the outage walkthrough. Otherwise application.yaml decides.
+      CAREBRIDGE_RETRY_MAXATTEMPTS:
+      CAREBRIDGE_RETRY_FIRSTWAIT:
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "127.0.0.1:${APP_MLLP_PORT:-2575}:2575"
+    healthcheck:
+      # The page of the operator UI, which needs no login.
+      test: ["CMD", "curl", "--silent", "--fail", "--output", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
   # An interface engine, Open Integration Engine, for docs/engine-walkthrough.md only. The profile keeps it out of
   # ./scripts/start.sh and CI: start it with --profile engine. It sends HL7 v2 to CareBridge over MLLP.
   engine:
@@ -71,8 +103,9 @@ services:
       # asks for at least 15 characters. A local value like the database passwords above, not a secret.
       _MP_SERVER_INITIALADMINPASSWORD: ${ENGINE_ADMIN_PASSWORD:-local-dev-only-engine}
     extra_hosts:
-      # CareBridge runs on the host, not in this stack. Docker Desktop and OrbStack know this name already; Docker
-      # Engine on Linux needs the entry. See the walkthrough for the address that CareBridge listens on.
+      # For CareBridge on the host, with ./gradlew bootRun. Docker Desktop and OrbStack know this name already; Docker
+      # Engine on Linux needs the entry. See the walkthrough for the address that CareBridge listens on. The service
+      # app above is reached as app:2575 instead.
       - "host.docker.internal:host-gateway"
     volumes:
       - engine-appdata:/opt/engine/appdata

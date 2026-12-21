@@ -24,7 +24,7 @@ flowchart LR
 Start everything [as the README describes](../README.md#run-it), with a supervisor among the users, and open the
 operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this walkthrough looks at a patient.
 Run the commands from the repository root, all in the same terminal, because the later ones use shell variables from the
-earlier ones.
+earlier ones. CareBridge can run in its container or with `bootRun`. Steps 1, 2 and 6 say where the two differ.
 
 Begin with empty databases. If you have sent these messages before, CareBridge recognizes them and only repeats its
 first answer.
@@ -53,7 +53,12 @@ start.
 
 ### How the engine reaches CareBridge
 
-CareBridge runs on your computer, the engine in a container. The channel sends to `host.docker.internal`, the name of
+**With CareBridge in its container**, there is nothing to do. Both containers are in the same Compose network, so the
+engine reaches CareBridge as `app:2575`, on every kind of Docker. Inside its container, CareBridge listens on all
+interfaces; [ADR 24](adr/0024-run-carebridge-in-a-container-as-an-option.md) explains what that allows. Go on with
+step 2.
+
+**With `bootRun`**, CareBridge runs on your computer, the engine in a container. The channel sends to `host.docker.internal`, the name of
 your computer as the container sees it. But CareBridge listens for MLLP only on `127.0.0.1`, the loopback address,
 because MLLP has neither a login nor encryption. Whether a container gets through to a loopback address depends on
 Docker:
@@ -111,7 +116,19 @@ curl -sk -b "$jar" -H 'X-Requested-With: OpenAPI' -H 'Content-Type: application/
 curl -sk -b "$jar" -H 'X-Requested-With: OpenAPI' -X POST "$engine/channels/$channel/_deploy?returnErrors=true"
 ```
 
-The first answers `{"boolean":true}`, the second nothing. The engine describes its whole API at
+The first answers `{"boolean":true}`, the second nothing.
+
+The channel file sends to `host.docker.internal`, for CareBridge with `bootRun`. **With CareBridge in its container**,
+store it with the address `app` by this command instead of the first one, and then start it with the second one. If
+you have stored it already, this replaces it:
+
+```bash
+sed 's|<remoteAddress>host.docker.internal</remoteAddress>|<remoteAddress>app</remoteAddress>|' \
+  infra/engine/carebridge-adt-channel.xml |
+  curl -sk -b "$jar" -H 'X-Requested-With: OpenAPI' -H 'Content-Type: application/xml' \
+    -X PUT --data-binary @- "$engine/channels/$channel?override=true"
+```
+ The engine describes its whole API at
 <https://127.0.0.1:8443/api>.
 
 ### What the engine does by default, and what the channel changes
@@ -126,7 +143,7 @@ Three defaults of the engine do not fit, and the channel changes them:
 | Setting | Default | In the channel | Why |
 |---|---|---|---|
 | Answer of the source | An ACK that the engine writes itself, which says only that the engine could read the message | The answer of the destination, CareBridge's ACK | Otherwise the hospital would get `AA` for a message that CareBridge rejects |
-| Address of the destination | `127.0.0.1:6660` | `host.docker.internal:2575` | CareBridge is outside the container |
+| Address of the destination | `127.0.0.1:6660` | `host.docker.internal:2575`, or `app:2575` | CareBridge is outside the engine's container |
 | Response timeout | 5 seconds | 30 seconds | CareBridge answers after its first attempt to write to the FHIR server, which can take 10 seconds or more ([ADR 17](adr/0017-receive-messages-over-mllp.md)) |
 
 The rest stays as the engine has it. It works on one message at a time and opens a new connection for each, so the
@@ -327,7 +344,8 @@ curl -sk -b "$jar" -H 'X-Requested-With: OpenAPI' -H 'Accept: application/json' 
 
 ## 6. When CareBridge does not answer
 
-Stop CareBridge with Ctrl+C, and send one more admission:
+Stop CareBridge: `bootRun` with Ctrl+C, or its container with
+`docker compose -f infra/compose.yaml stop app`. Then send one more admission:
 
 ```bash
 sed 's/MSG00001/MSG00013/' fixtures/hl7/adt-a01-admission.hl7 > /tmp/adt-a01-down.hl7
@@ -341,10 +359,10 @@ send /tmp/adt-a01-down.hl7 | od -c
 
 The engine answers with an empty frame: the start byte, nothing, and the end, whose `\r` the function has made a
 `\n`. There is no ACK at all. A hospital system treats that as a failure and has to send the message again later. The
-engine marks it as an error, with `Connection refused`, and does not try again by itself, because the channel has no
-queue. With a queue the engine would keep the message and send it as soon as CareBridge is back, but then it could only
+engine marks it as an error. With `bootRun` the error is `Connection refused`; with the container stopped, the engine
+cannot even find the name `app`. It does not try again by itself, because the channel has no queue. With a queue the engine would keep the message and send it as soon as CareBridge is back, but then it could only
 answer the hospital with its own ACK, before CareBridge has seen the message. A real installation would choose one of
-the two. Start CareBridge again with `./gradlew bootRun` in `backend/`.
+the two. Start CareBridge again: `./gradlew bootRun` in `backend/`, or `./scripts/start.sh --app`.
 
 ## 7. Stop the engine
 

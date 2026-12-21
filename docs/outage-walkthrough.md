@@ -7,7 +7,8 @@ operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this w
 Messages over HTTP need a sender token for `hospital-a` and `hospital-a-lab`. Create one as the README shows, in the
 terminal where you run the commands, so that `$sender_header` names the file with it.
 Run the commands from the repository root. They send messages and stop the server. Everything else can be seen in the
-UI, which refreshes itself every few seconds.
+UI, which refreshes itself every few seconds. The commands are the same whether CareBridge runs in its container or with
+`bootRun`; only step 6 differs. Stopping the FHIR server leaves CareBridge's container running.
 
 Two messages are used first, both about the same patient. The second one is a later admission with another surname:
 
@@ -81,12 +82,24 @@ surname and both visits.
 ## 6. Let CareBridge give up
 
 After 100 attempts, which take about 24 hours, a message becomes **Failed** and waits for a person. To see this
-sooner, stop CareBridge with Ctrl+C and start it again with less patience:
+sooner, start CareBridge again with less patience. This logs you out, because sessions are kept in memory, so log in
+again afterwards.
+
+With `bootRun`, stop CareBridge with Ctrl+C and start it again:
 
 ```bash
 cd backend
 CAREBRIDGE_RETRY_MAXATTEMPTS=2 CAREBRIDGE_RETRY_FIRSTWAIT=2s ./gradlew bootRun
 ```
+
+In the container, Compose passes these two variables on when they are set, and makes the container again with them:
+
+```bash
+CAREBRIDGE_RETRY_MAXATTEMPTS=2 CAREBRIDGE_RETRY_FIRSTWAIT=2s \
+  docker compose -f infra/compose.yaml --profile app up --detach --wait app
+```
+
+When you are done, run `./scripts/start.sh --app` without them, for the usual patience.
 
 Stop the FHIR server as in step 1. Then send a third admission, made from the second one:
 
