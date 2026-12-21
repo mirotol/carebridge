@@ -31,7 +31,7 @@ class MessageIntakeTest {
     @Test
     void answersWithTheResultOfTheFirstAttempt() {
         InboundMessage written = message(CLAIM.messageId(), MessageStatus.SUCCEEDED, null);
-        when(messages.save(PAYLOAD, LEASE)).thenReturn(CLAIM);
+        when(messages.save(PAYLOAD, null, LEASE)).thenReturn(CLAIM);
         when(processor.process(CLAIM)).thenReturn(written);
 
         assertThat(intake.receive(PAYLOAD)).isEqualTo(written);
@@ -40,7 +40,7 @@ class MessageIntakeTest {
     @Test
     void answersADuplicateWithTheFirstMessage() {
         InboundMessage first = message(UUID.randomUUID(), MessageStatus.RETRY_PENDING, null);
-        when(messages.save(PAYLOAD, LEASE)).thenReturn(CLAIM);
+        when(messages.save(PAYLOAD, null, LEASE)).thenReturn(CLAIM);
         when(processor.process(CLAIM)).thenReturn(message(CLAIM.messageId(), MessageStatus.DUPLICATE, first.id()));
         when(messages.find(first.id())).thenReturn(Optional.of(first));
 

@@ -1,5 +1,6 @@
 import { Navigate, type RouteObject } from 'react-router'
 
+import { AuditPage } from './audit/AuditPage'
 import { Layout } from './Layout'
 import { MessageDetailPage } from './messages/MessageDetailPage'
 import { MessageListPage } from './messages/MessageListPage'
@@ -39,6 +40,13 @@ export const routes: RouteObject[] = [
                 ],
               },
             ],
+          },
+          {
+            path: 'audit',
+            element: (
+              <SupervisorOnly explanation="The audit trail is shown only to supervisors. You are logged in as an operator." />
+            ),
+            children: [{ index: true, Component: AuditPage }],
           },
           { path: '*', element: <NotFound title="Page not found">There is nothing at this address.</NotFound> },
         ],

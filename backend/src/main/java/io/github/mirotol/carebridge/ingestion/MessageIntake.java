@@ -42,7 +42,12 @@ class MessageIntake {
      * it probably never saw our first answer.
      */
     InboundMessage receive(byte[] payload) {
-        InboundMessage message = processor.process(messages.save(payload, retry.lease()));
+        return receive(payload, null);
+    }
+
+    /** @param sentBy the name of the sender token that the message came with, or null if it came without one */
+    InboundMessage receive(byte[] payload, String sentBy) {
+        InboundMessage message = processor.process(messages.save(payload, sentBy, retry.lease()));
         if (message.status() != MessageStatus.DUPLICATE) {
             return message;
         }

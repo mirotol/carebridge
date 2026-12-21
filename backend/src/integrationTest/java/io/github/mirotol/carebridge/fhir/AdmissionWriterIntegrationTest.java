@@ -376,7 +376,7 @@ class AdmissionWriterIntegrationTest {
         slowClient.registerInterceptor(new IClientInterceptor() {
             @Override
             public void interceptRequest(IHttpRequest request) {
-                if (request.getHttpVerbName().equals("POST") && interrupted.compareAndSet(false, true)) {
+                if (FhirRequests.isWrite(request) && interrupted.compareAndSet(false, true)) {
                     interruption.run();
                 }
             }
@@ -389,11 +389,11 @@ class AdmissionWriterIntegrationTest {
         return writerUsing(slowClient);
     }
 
-    private static AdmissionWriter writerUsing(IGenericClient client) {
+    static AdmissionWriter writerUsing(IGenericClient client) {
         return new AdmissionWriter(new ResourceWriter(client, new ResourceValidator(CONTEXT)));
     }
 
-    private static AdmissionChanges admission(String recordNumber, String visitNumber, String family, String birthDate) {
+    static AdmissionChanges admission(String recordNumber, String visitNumber, String family, String birthDate) {
         return message(MessageType.ADMISSION, recordNumber, visitNumber, family, birthDate, new Absent<>());
     }
 

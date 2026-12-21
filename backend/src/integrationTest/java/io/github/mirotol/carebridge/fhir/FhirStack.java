@@ -45,6 +45,11 @@ public final class FhirStack implements AutoCloseable {
         return network;
     }
 
+    /** Everything that the FHIR server has written to its log so far. */
+    public String serverLog() {
+        return server.getLogs();
+    }
+
     public String baseUrl() {
         return "http://%s:%d/fhir".formatted(server.getHost(), server.getMappedPort(8080));
     }

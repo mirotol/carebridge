@@ -28,6 +28,9 @@ class PatientDirectoryTest {
             "\"entry\": [{\"resource\": {\"resourceType\": \"Patient\", \"id\": \"a\"}}]";
 
     private final List<String> requests = new CopyOnWriteArrayList<>();
+    private final List<String> bodies = new CopyOnWriteArrayList<>();
+    /** The answer to the one search in a batch, if the search failed. */
+    private String failedEntry;
     private HttpServer server;
     private PatientDirectory directory;
     private int status = 200;
@@ -40,10 +43,18 @@ class PatientDirectoryTest {
             boolean metadata = exchange.getRequestURI().getPath().endsWith("/metadata");
             if (!metadata) {
                 requests.add(exchange.getRequestURI().toString());
+                bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             }
+            String searchset = "{\"resourceType\": \"Bundle\", \"type\": \"searchset\"" + bundle + "}";
+            // A search for a name or a record number comes as a batch, and its result is in the batch's answer.
+            boolean batch = exchange.getRequestMethod().equals("POST");
             byte[] body = (metadata
                     ? "{\"resourceType\": \"CapabilityStatement\", \"fhirVersion\": \"4.0.1\"}"
-                    : "{\"resourceType\": \"Bundle\", \"type\": \"searchset\"" + bundle + "}")
+                    : batch
+                    ? "{\"resourceType\": \"Bundle\", \"type\": \"batch-response\", \"entry\": [" + (failedEntry != null
+                            ? failedEntry
+                            : "{\"resource\": " + searchset + ", \"response\": {\"status\": \"200 OK\"}}") + "]}"
+                    : searchset)
                     .getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/fhir+json");
             exchange.sendResponseHeaders(metadata ? 200 : status, body.length);
@@ -104,5 +115,27 @@ class PatientDirectoryTest {
         status = 404;
 
         assertThatExceptionOfType(FhirServerException.class).isThrownBy(() -> directory.find("a"));
+    }
+
+    /** The FHIR server would otherwise write them to its log, and a proxy could too. */
+    @Test
+    void sendsANameOrARecordNumberInTheBodyAndNotInTheAddress() {
+        directory.findByFamilyName("Zqx Example");
+        directory.findByIdentifier(new PatientIdentifier("https://a.example/mrn", "MRN|7"));
+
+        assertThat(requests).containsExactly("/fhir", "/fhir");
+        assertThat(bodies.get(0)).contains("\"batch\"", "\"GET\"", "Patient?family=Zqx%20Example&_count=51");
+        assertThat(bodies.get(1)).contains("Patient?identifier=https%3A%2F%2Fa.example%2Fmrn%7CMRN%5C%7C7&_count=51");
+    }
+
+    @Test
+    void reportsASearchThatTheServerRefusedInTheBatch() {
+        failedEntry = "{\"response\": {\"status\": \"400 Bad Request\", \"outcome\": "
+                + "{\"resourceType\": \"OperationOutcome\"}}}";
+
+        assertThatExceptionOfType(FhirServerException.class)
+                .isThrownBy(() -> directory.findByFamilyName("example"))
+                .withMessage("The FHIR server answered with HTTP 400")
+                .satisfies(e -> assertThat(e.isTemporary()).isFalse());
     }
 }

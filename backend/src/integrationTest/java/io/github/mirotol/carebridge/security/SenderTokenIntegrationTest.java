@@ -81,6 +81,14 @@ class SenderTokenIntegrationTest {
 
         post(token, admission()).expectStatus().isAccepted();
         assertThat(storedMessages()).isEqualTo(1);
+        assertThat(jdbc.sql("select sent_by from inbound_message").query(String.class).single())
+                .isEqualTo("hospital-a-engine");
+        assertThat(jdbc.sql("select concat_ws(' ', event, actor_type, subject, detail) from audit_entry "
+                        + "where event = 'SENDER_TOKEN_CREATED' and subject = 'hospital-a-engine'")
+                .query(String.class).list())
+                .containsExactly("SENDER_TOKEN_CREATED COMMAND_LINE hospital-a-engine for hospital-a");
+        assertThat(jdbc.sql("select count(*) from audit_entry where concat_ws(' ', actor_name, subject, detail) "
+                + "like '%' || ? || '%'").param(token).query(Long.class).single()).isZero();
         assertThat(command("list").out()).contains("hospital-a-engine", "hospital-a").doesNotContain(token);
         assertThat(output).doesNotContain(token);
     }
@@ -151,6 +159,33 @@ class SenderTokenIntegrationTest {
         assertThat(result.status()).isEqualTo(SenderCommands.FAILED);
         assertThat(result.err()).contains("Not a configured source: hospital-b. The sources are hospital-a, "
                 + "hospital-a-lab");
+    }
+
+    @Test
+    void recordsEachRefusedRequestWithoutItsToken() throws IOException {
+        long last = jdbc.sql("select coalesce(max(id), 0) from audit_entry").query(Long.class).single();
+        String laboratory = command("create", "lab-engine", "hospital-a-lab").out().strip();
+        command("revoke", "lab-engine");
+        command("revoke", "lab-engine");
+        String admissions = command("create", "admission-engine", "hospital-a-lab").out().strip();
+
+        http.post().uri("/api/messages/hl7").contentType(MediaType.valueOf("application/hl7-v2"))
+                .body(admission().getBytes(StandardCharsets.US_ASCII)).exchange().expectStatus().isUnauthorized();
+        post(laboratory, admission()).expectStatus().isUnauthorized();
+        post(admissions, admission()).expectStatus().isForbidden();
+
+        assertThat(jdbc.sql("select concat_ws(' ', event, actor_type, actor_name, subject, detail) from audit_entry "
+                        + "where id > ? order by id").param(last).query(String.class).list())
+                .as("revoking a revoked token changes nothing, so it is recorded once")
+                .containsExactly(
+                        "SENDER_TOKEN_CREATED COMMAND_LINE " + System.getProperty("user.name")
+                                + " lab-engine for hospital-a-lab",
+                        "SENDER_TOKEN_REVOKED COMMAND_LINE " + System.getProperty("user.name") + " lab-engine",
+                        "SENDER_TOKEN_CREATED COMMAND_LINE " + System.getProperty("user.name")
+                                + " admission-engine for hospital-a-lab",
+                        "MESSAGE_REFUSED UNKNOWN no sender token",
+                        "MESSAGE_REFUSED UNKNOWN a sender token that is unknown or revoked",
+                        "MESSAGE_REFUSED SENDER admission-engine a source that the token may not send for");
     }
 
     @Test

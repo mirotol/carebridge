@@ -43,7 +43,12 @@ function Frame({ user }: { user: CurrentUser }) {
         <span className="brand">CareBridge</span>
         <nav aria-label="Main">
           <NavLink to="/messages">Messages</NavLink>
-          {user.role === 'SUPERVISOR' && <NavLink to="/patients">Patients</NavLink>}
+          {user.role === 'SUPERVISOR' && (
+            <>
+              <NavLink to="/patients">Patients</NavLink>
+              <NavLink to="/audit">Audit trail</NavLink>
+            </>
+          )}
         </nav>
         <div className="account">
           <span>

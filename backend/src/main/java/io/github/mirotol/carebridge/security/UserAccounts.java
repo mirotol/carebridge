@@ -52,6 +52,13 @@ class UserAccounts {
                 .update() == 1;
     }
 
+    /** Whether a user has this name, also a disabled one. */
+    boolean exists(String userName) {
+        return jdbc.sql("select count(*) from user_account where user_name = :name")
+                .param("name", userName)
+                .query(Integer.class).single() > 0;
+    }
+
     /** Only an enabled user can log in, so a disabled one is not found. */
     Optional<Login> findLogin(String userName) {
         return jdbc.sql("select user_name, password_hash, role from user_account where user_name = :name and enabled")

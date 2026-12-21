@@ -15,6 +15,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditTrail;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
@@ -36,10 +40,12 @@ class MessageController {
 
     private final MessageStore messages;
     private final PatientDirectory patients;
+    private final AuditTrail audit;
 
-    MessageController(MessageStore messages, PatientDirectory patients) {
+    MessageController(MessageStore messages, PatientDirectory patients, AuditTrail audit) {
         this.messages = messages;
         this.patients = patients;
+        this.audit = audit;
     }
 
     /** Filters add up: with a status and {@code withWarnings}, a message has to match both. */
@@ -70,10 +76,14 @@ class MessageController {
         return messages.findAttempts(id);
     }
 
-    /** Contains patient data, like the answers about patients, so no browser or proxy may keep a copy. */
+    /**
+     * Contains patient data, like the answers about patients, so no browser or proxy may keep a copy. Shown only once
+     * it is in the audit trail.
+     */
     @GetMapping("/api/messages/{id}/payload")
-    ResponseEntity<String> findPayload(@PathVariable UUID id) {
+    ResponseEntity<String> findPayload(@PathVariable UUID id, Actor actor) {
         byte[] payload = messages.findPayload(id).orElseThrow(MessageController::unknownMessage);
+        audit.record(AuditRecord.aboutMessage(AuditEvent.ORIGINAL_MESSAGE_VIEWED, actor, id));
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .contentType(PLAIN_TEXT)
@@ -82,16 +92,18 @@ class MessageController {
 
     /**
      * Everybody on the FHIR server who has the record number in the message. That can be several people,
-     * which is a reason to reject a message, or nobody, for example if it has not been written yet.
+     * which is a reason to reject a message, or nobody, for example if it has not been written yet. Shown only once
+     * the audit trail has how many were found.
      */
     @GetMapping("/api/messages/{id}/patients")
-    ResponseEntity<List<PatientSummary>> findPatients(@PathVariable UUID id) {
+    ResponseEntity<List<PatientSummary>> findPatients(@PathVariable UUID id, Actor actor) {
         find(id);
         List<PatientSummary> found = messages.findPatientKey(id)
                 .map(PatientIdentifier::parse)
                 .map(patients::findByIdentifier)
                 .map(PatientMatches::patients)
                 .orElse(List.of());
+        audit.record(AuditRecord.patientsOfMessage(actor, id, found.size()));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(found);
     }
 

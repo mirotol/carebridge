@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -22,6 +24,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 
+import io.github.mirotol.carebridge.audit.SearchField;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.LabReport;
 import io.github.mirotol.carebridge.fhir.LabReportDirectory;
@@ -36,7 +43,7 @@ import io.github.mirotol.carebridge.security.SecurityConfiguration;
 import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(PatientController.class)
-@Import({SecurityConfiguration.class, TestSenderTokens.class})
+@Import({SecurityConfiguration.class, TestSenderTokens.class, TestAuditTrail.class})
 // Who may call what is in AccessRulesTest. Patient data is for supervisors.
 @WithMockUser(roles = "SUPERVISOR")
 class PatientControllerTest {
@@ -52,6 +59,14 @@ class PatientControllerTest {
 
     @MockitoBean
     private LabReportDirectory labReports;
+
+    @Autowired
+    private TestAuditTrail.InMemory audit;
+
+    @BeforeEach
+    void startAfresh() {
+        audit.clear();
+    }
 
     @Test
     void findsPatientsByIdentifier() throws Exception {
@@ -202,6 +217,62 @@ class PatientControllerTest {
             http.perform(get(url))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.detail").value("The FHIR server did not complete the request"));
+        }
+    }
+
+    /** Which field and how many were found, but never the name or number that was searched for. */
+    @Test
+    void recordsASearchWithoutWhatWasSearchedFor() throws Exception {
+        when(patients.findByFamilyName("example")).thenReturn(new PatientMatches(List.of(ADA), true));
+        when(patients.findByIdentifier(MRN)).thenReturn(new PatientMatches(List.of(), false));
+
+        http.perform(get("/api/patients").param("family", "example")).andExpect(status().isOk());
+        http.perform(get("/api/patients").param("identifier", MRN.toString())).andExpect(status().isOk());
+
+        assertThat(audit.recorded()).containsExactly(
+                AuditRecord.patientSearch(Actor.user("user"), SearchField.FAMILY_NAME, 1, true),
+                AuditRecord.patientSearch(Actor.user("user"), SearchField.RECORD_NUMBER, 0, false));
+        assertThat(audit.recorded().toString()).doesNotContain("example", "12345", "Ada", "abc");
+    }
+
+    @Test
+    void recordsWhoLookedAtWhichPatient() throws Exception {
+        when(patients.find("abc")).thenReturn(Optional.of(new PatientDetails(ADA, List.of(), false)));
+        when(labReports.findByPatient("abc")).thenReturn(Optional.of(new LabReports(List.of(), false)));
+
+        http.perform(get("/api/patients/abc")).andExpect(status().isOk());
+        http.perform(get("/api/patients/abc/lab-reports")).andExpect(status().isOk());
+
+        assertThat(audit.recorded()).containsExactly(
+                AuditRecord.aboutPatient(AuditEvent.PATIENT_VIEWED, Actor.user("user"), "abc"),
+                AuditRecord.aboutPatient(AuditEvent.LAB_REPORTS_VIEWED, Actor.user("user"), "abc"));
+    }
+
+    @Test
+    void recordsNothingForAPatientWhoDoesNotExist() throws Exception {
+        when(patients.find("nobody")).thenReturn(Optional.empty());
+
+        http.perform(get("/api/patients/nobody")).andExpect(status().isNotFound());
+        assertThat(audit.recorded()).isEmpty();
+    }
+
+    /** Nobody sees patient data without a record of it. */
+    @Test
+    void showsNothingIfItCannotBeRecorded() throws Exception {
+        when(patients.findByFamilyName("example")).thenReturn(new PatientMatches(List.of(ADA), false));
+        when(patients.find("abc")).thenReturn(Optional.of(new PatientDetails(ADA, List.of(), false)));
+        when(labReports.findByPatient("abc")).thenReturn(Optional.of(new LabReports(List.of(), false)));
+        audit.breakIt();
+
+        for (var request : List.of(get("/api/patients").param("family", "example"), get("/api/patients/abc"),
+                get("/api/patients/abc/lab-reports"))) {
+            String answer = http.perform(request)
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.detail").value(
+                            "CareBridge could not record this in its audit trail, so it did nothing and shows "
+                                    + "nothing. Try again later"))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(answer).doesNotContain("Ada", "12345", "abc");
         }
     }
 }

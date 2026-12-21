@@ -11,6 +11,9 @@ import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.transaction.support.TransactionOperations;
+
+import io.github.mirotol.carebridge.audit.AuditEntries;
 import org.springframework.core.env.Environment;
 
 /**
@@ -27,7 +30,7 @@ public final class SenderCommand {
 
     /** Only the database and what it needs. Not a component, so that the application's own scan does not find it. */
     @EnableAutoConfiguration
-    @Import(SenderTokens.class)
+    @Import({SenderTokens.class, AuditEntries.class})
     static class Context {
     }
 
@@ -49,8 +52,8 @@ public final class SenderCommand {
         List<String> arguments = all.stream().filter(argument -> !argument.startsWith("--")).toList();
         String[] springArguments = all.stream().filter(argument -> argument.startsWith("--")).toArray(String[]::new);
         try (ConfigurableApplicationContext context = CommandContexts.start(Context.class, springArguments)) {
-            var commands = new SenderCommands(
-                    context.getBean(SenderTokens.class), configuredSources(context.getEnvironment()), out, err);
+            var commands = new SenderCommands(context.getBean(SenderTokens.class), context.getBean(AuditEntries.class),
+                    context.getBean(TransactionOperations.class), configuredSources(context.getEnvironment()), out, err);
             return commands.run(arguments);
         }
     }

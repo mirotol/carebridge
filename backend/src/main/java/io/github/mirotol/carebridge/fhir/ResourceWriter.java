@@ -76,16 +76,13 @@ class ResourceWriter {
         }
     }
 
-    /** Returns at most two resources. One is normal and two is already too many. */
+    /**
+     * Returns at most two resources. One is normal and two is already too many. A record number or a visit number,
+     * so in the body of the request (see {@link SearchInBody}).
+     */
     <T extends Resource> List<T> find(Class<T> type, TokenClientParam parameter, AssignedIdentifier identifier) {
-        Bundle results = client.search()
-                .forResource(type)
-                .where(parameter.exactly().systemAndCode(identifier.system(), identifier.value()))
-                .count(2)
-                // HAPI may otherwise repeat the result of the same search from up to a minute ago.
-                .cacheControl(new CacheControlDirective().setNoCache(true))
-                .returnBundle(Bundle.class)
-                .execute();
+        Bundle results = SearchInBody.execute(
+                client, type, parameter.exactly().systemAndCode(identifier.system(), identifier.value()), 2);
         return resources(type, results).toList();
     }
 

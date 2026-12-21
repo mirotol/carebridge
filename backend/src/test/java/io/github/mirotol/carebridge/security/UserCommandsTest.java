@@ -1,6 +1,7 @@
 package io.github.mirotol.carebridge.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -24,12 +25,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionOperations;
+
+import io.github.mirotol.carebridge.audit.ActorType;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 
 class UserCommandsTest {
 
     private static final String PASSWORD = "correct horse battery staple";
 
     private final UserAccounts accounts = mock(UserAccounts.class);
+    private final TestAuditTrail.InMemory audit = new TestAuditTrail.InMemory();
     private final PasswordEncoder encoder = Passwords.encoder();
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -51,7 +59,7 @@ class UserCommandsTest {
     }
 
     private int run(PasswordPrompt prompt, String... arguments) {
-        var commands = new UserCommands(accounts, encoder, prompt,
+        var commands = new UserCommands(accounts, audit, TransactionOperations.withoutTransaction(), encoder, prompt,
                 new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8));
         return commands.run(List.of(arguments));
     }
@@ -70,6 +78,24 @@ class UserCommandsTest {
         verify(accounts).create(eq("ada"), argThat(hash -> hash.startsWith("{bcrypt}$2a$10$")
                 && encoder.matches(PASSWORD, hash)), eq(Role.SUPERVISOR));
         assertThat(output()).contains("Created ada with the role SUPERVISOR").doesNotContain(PASSWORD);
+        assertThat(audit.recorded()).singleElement().satisfies(entry -> {
+            assertThat(entry.event()).isEqualTo(AuditEvent.USER_CREATED);
+            assertThat(entry.actor().type()).isEqualTo(ActorType.COMMAND_LINE);
+            assertThat(entry.actor().name()).isEqualTo(System.getProperty("user.name"));
+            assertThat(entry.subject()).isEqualTo("ada");
+            assertThat(entry.detail()).isEqualTo("role SUPERVISOR");
+            assertThat(entry.toString()).doesNotContain(PASSWORD, "bcrypt");
+        });
+    }
+
+    /** With the real database, the change is undone as well: see AuditTrailIntegrationTest. */
+    @Test
+    void failsWhenTheChangeCannotBeRecorded() {
+        when(accounts.create(anyString(), anyString(), any())).thenReturn(true);
+        audit.breakIt();
+
+        assertThat(run(typing(PASSWORD, PASSWORD), "create", "ada", "OPERATOR")).isEqualTo(UserCommands.FAILED);
+        assertThat(output()).contains("Nothing was changed").doesNotContain("Created ada");
     }
 
     @Test
@@ -126,6 +152,7 @@ class UserCommandsTest {
 
         assertThat(run(typing(PASSWORD, PASSWORD), "create", "ada", "OPERATOR")).isEqualTo(UserCommands.FAILED);
         assertThat(output()).contains("There is already a user named ada");
+        assertThat(audit.recorded()).isEmpty();
     }
 
     @Test
@@ -135,6 +162,11 @@ class UserCommandsTest {
 
         assertThat(run(typing(PASSWORD, PASSWORD), "password", "ada")).isZero();
         verify(accounts).changePasswordHash(eq("ada"), argThat(hash -> encoder.matches(PASSWORD, hash)));
+        assertThat(audit.recorded()).singleElement().satisfies(entry -> {
+            assertThat(entry.event()).isEqualTo(AuditEvent.USER_PASSWORD_CHANGED);
+            assertThat(entry.subject()).isEqualTo("ada");
+            assertThat(entry.toString()).doesNotContain(PASSWORD, "bcrypt");
+        });
     }
 
     @Test
@@ -151,6 +183,8 @@ class UserCommandsTest {
         assertThat(run(typing(), "enable", "ada")).isZero();
         verify(accounts).setEnabled("ada", false);
         verify(accounts).setEnabled("ada", true);
+        assertThat(audit.recorded()).extracting(AuditRecord::event, AuditRecord::subject).containsExactly(
+                tuple(AuditEvent.USER_DISABLED, "ada"), tuple(AuditEvent.USER_ENABLED, "ada"));
     }
 
     @Test

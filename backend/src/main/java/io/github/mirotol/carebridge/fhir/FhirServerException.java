@@ -29,6 +29,19 @@ public class FhirServerException extends RuntimeException {
                 "The FHIR server answered with HTTP " + e.getStatusCode(), isTemporary(e.getStatusCode()), e);
     }
 
+    /**
+     * One entry of a batch failed, although the batch as a whole was answered.
+     *
+     * @param status the status of the entry, or null if the answer had none that could be read
+     */
+    static FhirServerException answered(Integer status) {
+        if (status == null) {
+            return new FhirServerException("No usable answer from the FHIR server (a batch without a result)", true,
+                    null);
+        }
+        return new FhirServerException("The FHIR server answered with HTTP " + status, isTemporary(status), null);
+    }
+
     /** Whether the same request may succeed later, without anybody changing anything. */
     public boolean isTemporary() {
         return temporary;

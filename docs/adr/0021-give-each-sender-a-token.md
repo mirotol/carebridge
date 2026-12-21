@@ -63,7 +63,7 @@ much of a guess was right.
 token alone on standard output, so that a script can put it straight into a file or a variable without anybody seeing
 it. It accepts only sources that are configured. `list` shows names, sources and dates, never a token. `revoke` stops a
 token at the next request, because CareBridge looks the token up on every request and keeps nothing in memory. A token
-is never deleted, and its name is never given to another one, so that the audit trail of PR 3 can still name it.
+is never deleted, and its name is never given to another one, so that the audit trail ([ADR 22](0022-keep-an-append-only-audit-trail.md)) can still name it.
 
 **To rotate, create a second token for the same sources**, give it to the sender, and then revoke the old one. Both work
 in between, so the sender does not have to stop.
@@ -105,4 +105,5 @@ with certificates for both sides, or a VPN ([ADR 17](0017-receive-messages-over-
   operator does not see it. The sender gets the `403` and has to look. Over MLLP such a message is still stored and
   rejected.
 - Nothing limits how often somebody may try a token. A guess is hopeless, but the attempts are only logged, not counted.
-- Who sent which message is not recorded with the message yet. That belongs to the audit trail.
+- Who sent which message was not recorded at first. Since [ADR 22](0022-keep-an-append-only-audit-trail.md), each
+  message over HTTP stores the name of its token, and the audit trail records refused requests.

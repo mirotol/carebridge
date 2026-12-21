@@ -22,5 +22,6 @@ class OperatorUiRoutes implements WebMvcConfigurer {
         registry.addViewController("/messages/{id}").setViewName(PAGE);
         registry.addViewController("/patients").setViewName(PAGE);
         registry.addViewController("/patients/{id}").setViewName(PAGE);
+        registry.addViewController("/audit").setViewName(PAGE);
     }
 }

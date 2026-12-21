@@ -69,9 +69,11 @@ happens to such messages today. None of these has a milestone yet:
 - **M7, answered:** Who may send messages over HTTP? Each sending system, with a token [for its own
   sources](adr/0021-give-each-sender-a-token.md). A login does not count. MLLP stays open on the loopback address until
   it has TLS.
-- **M7:** Who pressed retry? CareBridge records every attempt, but not who started it.
-- **M7:** The FHIR server [logs the names and record numbers](adr/0013-show-patient-data-only-on-request.md) that
-  CareBridge searches for. How can they be kept out of that log?
+- **M7, answered:** Who pressed retry? The [audit trail](adr/0022-keep-an-append-only-audit-trail.md) records it,
+  with who looked at which patient, every login and the commands of the jar. Supervisors read it.
+- **M7, answered:** The FHIR server logged the names and record numbers that CareBridge searches for. How can they be
+  kept out of that log? CareBridge [sends those searches in the body](adr/0022-keep-an-append-only-audit-trail.md) of
+  a batch, which the log leaves out. A test with the real server checks it.
 
 ## Left out of M7 so far
 
@@ -80,6 +82,10 @@ happens to such messages today. None of these has a milestone yet:
 - Sender tokens that expire, or a reminder to rotate them.
 - A limit on how often somebody may try a token or a password.
 - A login for MLLP. It needs TLS with certificates for both sides, like MLLP over TLS in M6.
+- Retention of the audit trail, a database role that may only add to it, and a hash chain that shows a changed entry
+  ([ADR 22](adr/0022-keep-an-append-only-audit-trail.md)).
+- Order numbers of lab results in the FHIR server's log, and the searches that the FHIR server stores in its own
+  database.
 
 ## Out of scope for now
 

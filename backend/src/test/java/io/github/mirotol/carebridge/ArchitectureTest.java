@@ -63,6 +63,17 @@ class ArchitectureTest {
                 .check(PRODUCTION_CODE);
     }
 
+    /** Any part may record what somebody did, so the audit trail depends on none of them. */
+    @Test
+    void theAuditTrailKnowsNothingElse() {
+        noClasses().that().resideInAPackage("..carebridge.audit..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "..carebridge.api..", "..carebridge.ingestion..", "..carebridge.messaging..",
+                        "..carebridge.hl7..", "..carebridge.fhir..", "..carebridge.mapping..",
+                        "..carebridge.security..", "org.hl7.fhir..", "ca.uhn..")
+                .check(PRODUCTION_CODE);
+    }
+
     @Test
     void theMessageStoreKnowsNothingAboutHl7OrFhir() {
         noClasses().that().resideInAPackage("..carebridge.messaging..")

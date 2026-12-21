@@ -46,6 +46,14 @@ import io.github.mirotol.carebridge.fhir.FhirStack;
 class MllpIntegrationTest {
 
     private static final int PROXY_PORT = 8666;
+
+    /**
+     * HikariCP's default pool size. Disabling the proxy breaks every open database connection, but the pool finds out
+     * only when one is used: it skips its own check for a connection that was used in the last 500 ms
+     * ({@code com.zaxxer.hikari.aliveBypassWindowMs}). Each broken connection fails one message and is then thrown
+     * away, so there are at most this many such failures.
+     */
+    private static final int POOLED_CONNECTIONS = 10;
     private static final FhirStack FHIR = new FhirStack();
     private static final PostgreSQLContainer DATABASE = new PostgreSQLContainer(ComposeFile.image("app-db"))
             .withNetwork(FHIR.network()).withNetworkAliases("app-db");
@@ -53,6 +61,7 @@ class MllpIntegrationTest {
             new ToxiproxyContainer("ghcr.io/shopify/toxiproxy:2.13.0").withNetwork(FHIR.network());
 
     private static Proxy databaseConnection;
+
 
     @DynamicPropertySource
     static void servers(DynamicPropertyRegistry registry) {
@@ -249,8 +258,14 @@ class MllpIntegrationTest {
         }
         assertThat(patients("DB-DOWN")).isZero();
 
-        // On the same connection, which has survived.
-        assertThat(get(send(admission), "/MSA-1")).isEqualTo("AA");
+        // On the same connection, which has survived. The sender sends again until it is accepted, as a sender does
+        // after AR: right after the outage, the pool may still hand out a database connection that broke during it.
+        Message answer = send(admission);
+        for (int resent = 0; resent < POOLED_CONNECTIONS && get(answer, "/MSA-1").equals("AR"); resent++) {
+            assertThat(get(answer, "/ERR-3-1")).isEqualTo("207");
+            answer = send(admission);
+        }
+        assertThat(get(answer, "/MSA-1")).isEqualTo("AA");
         assertThat(statuses("DB-DOWN")).containsExactly("SUCCEEDED");
         assertThat(patients("DB-DOWN")).isEqualTo(1);
     }

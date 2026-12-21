@@ -4,6 +4,7 @@ import static org.springframework.http.HttpMethod.GET;
 import static org.springframework.http.HttpMethod.POST;
 import static org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher.pathPattern;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
@@ -17,11 +18,13 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
-import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.AuditTrail;
+import io.github.mirotol.carebridge.audit.Refusal;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -72,8 +75,11 @@ public class SecurityConfiguration {
     SecurityFilterChain senderFilterChain(
             HttpSecurity http,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors,
-            SenderTokens tokens) throws Exception {
+            SenderTokens tokens,
+            AuditTrail audit,
+            ObjectProvider<UserAccounts> accounts) throws Exception {
         var answers = new ProblemAnswers(errors);
+        var events = new AccessEvents(audit, accounts);
         http
                 .securityMatcher(pathPattern(POST, HL7_INTAKE))
                 .authorizeHttpRequests(requests -> requests.anyRequest().hasAuthority(SenderTokenFilter.AUTHORITY))
@@ -82,12 +88,14 @@ public class SecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.disable())
                 .requestCache(cache -> cache.disable())
-                .addFilterBefore(new SenderTokenFilter(tokens, answers), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new SenderTokenFilter(tokens, answers, events), AnonymousAuthenticationFilter.class)
                 .exceptionHandling(exceptions -> exceptions
-                        .authenticationEntryPoint((request, response, exception) -> answers.send(request, response,
-                                HttpStatus.UNAUTHORIZED,
-                                "Sending messages needs a sender token, in the header Authorization: Bearer <token>",
-                                NO_TOKEN))
+                        .authenticationEntryPoint((request, response, exception) -> {
+                            events.refused(Actor.unknown(), Refusal.NO_TOKEN);
+                            answers.send(request, response, HttpStatus.UNAUTHORIZED,
+                                    "Sending messages needs a sender token, in the header Authorization: Bearer <token>",
+                                    NO_TOKEN);
+                        })
                         // Cannot happen today: a sender has the one authority that this chain asks for.
                         .accessDeniedHandler((request, response, exception) -> answers.send(request, response,
                                 HttpStatus.FORBIDDEN, "This sender may not do this")));
@@ -97,8 +105,11 @@ public class SecurityConfiguration {
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) throws Exception {
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors,
+            AuditTrail audit,
+            ObjectProvider<UserAccounts> accounts) throws Exception {
         var answers = new ProblemAnswers(errors);
+        var events = new AccessEvents(audit, accounts);
         http
                 .authorizeHttpRequests(requests -> requests
                         // Lets Spring Boot show an error that happened elsewhere, instead of a 401 in its place.
@@ -111,26 +122,36 @@ public class SecurityConfiguration {
                         .requestMatchers(GET, "/api/messages/{id}/payload", "/api/messages/{id}/patients")
                                 .hasRole(SUPERVISOR)
                         .requestMatchers(GET, "/api/patients", "/api/patients/**").hasRole(SUPERVISOR)
+                        // Who looked at which patient is itself about patients (ADR 22).
+                        .requestMatchers(GET, "/api/audit").hasRole(SUPERVISOR)
                         // The page of the operator UI and what it loads. They hold no data, and the login is one of
                         // their screens. Must match OperatorUiRoutes and the files that Vite builds.
                         .requestMatchers(GET, "/", "/index.html", "/favicon.svg", "/assets/**").permitAll()
-                        .requestMatchers(GET, "/login", "/messages", "/messages/*", "/patients", "/patients/*")
-                                .permitAll()
+                        .requestMatchers(GET, "/login", "/messages", "/messages/*", "/patients", "/patients/*",
+                                "/audit").permitAll()
                         .anyRequest().denyAll())
                 .formLogin(login -> login
                         // The operator UI's own screen. Saying so also stops Spring Security from making one.
                         .loginPage("/login")
                         .loginProcessingUrl(LOGIN)
                         // The UI asks for /api/session next, which also gives it a new CSRF token.
-                        .successHandler((request, response, authentication) ->
-                                response.setStatus(HttpStatus.NO_CONTENT.value()))
+                        .successHandler((request, response, authentication) -> {
+                            events.loggedIn(authentication);
+                            response.setStatus(HttpStatus.NO_CONTENT.value());
+                        })
                         // The same for an unknown name, a wrong password and a disabled user.
-                        .failureHandler((request, response, exception) -> answers.send(request, response,
-                                HttpStatus.UNAUTHORIZED, "The user name or password is wrong")))
+                        .failureHandler((request, response, exception) -> {
+                            events.loginFailed(request.getParameter("username"));
+                            answers.send(request, response, HttpStatus.UNAUTHORIZED,
+                                    "The user name or password is wrong");
+                        }))
                 .logout(logout -> logout
                         .logoutUrl(LOGOUT)
                         .deleteCookies("JSESSIONID")
-                        .logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
+                        .logoutSuccessHandler((request, response, authentication) -> {
+                            events.loggedOut(authentication);
+                            response.setStatus(HttpStatus.NO_CONTENT.value());
+                        }))
                 // The default, written out: the session gets a new ID at login, so that an ID that somebody
                 // planted before the login is worthless afterwards.
                 .sessionManagement(session -> session.sessionFixation(fixation -> fixation.changeSessionId()))
