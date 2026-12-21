@@ -8,8 +8,10 @@ const address = 'http://127.0.0.1:8081'
 /** Browser tests of the packaged application. They need the jar and the databases: see "Test it" in the README. */
 export default defineConfig({
   testDir: './e2e',
-  // Creates the users that the tests log in as, with passwords made up for this run.
+  // Creates the users that the tests log in as, with passwords made up for this run, and a sender token.
   globalSetup: './e2e/users.ts',
+  // Disables those users and revokes the token, so that a run leaves no account that nobody owns.
+  globalTeardown: './e2e/teardown.ts',
   forbidOnly: true,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {

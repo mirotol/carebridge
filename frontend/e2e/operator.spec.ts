@@ -1,15 +1,16 @@
 import { expect, test } from '@playwright/test'
 
 import { logIn } from './login'
+import { hl7Headers } from './senders'
 import { USERS } from './users'
 
 test('an operator works with a message but cannot reach patient data', async ({ page, request }) => {
   // New numbers every time, and others than those of the tests that run at the same moment.
   const run = Date.now()
   const controlId = `OPR${run}`
-  // Still open until senders have tokens (M7, PR 2): no login, no CSRF token.
+  // As a hospital's system sends it: a sender token, and no login or CSRF token.
   const answer = await request.post('/api/messages/hl7', {
-    headers: { 'Content-Type': 'application/hl7-v2' },
+    headers: hl7Headers(),
     data: [
       `MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|${controlId}|P|2.5.1`,
       'EVN||20261219083000',
@@ -41,6 +42,12 @@ test('an operator works with a message but cannot reach patient data', async ({ 
   expect((await page.request.get(`/api/messages/${id}/payload`)).status()).toBe(403)
   expect((await page.request.get(`/api/messages/${id}/patients`)).status()).toBe(403)
   expect((await page.request.get('/api/patients?family=Example')).status()).toBe(403)
+  // A login does not let anybody send messages either. Only a sender token does.
+  const withSessionOnly = await page.request.post('/api/messages/hl7', {
+    headers: { 'Content-Type': 'application/hl7-v2' },
+    data: `MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|${controlId}-2|P|2.5.1\r`,
+  })
+  expect(withSessionOnly.status()).toBe(401)
 
   await page.goto('/messages')
   await page.getByRole('button', { name: 'Log out' }).click()

@@ -11,6 +11,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -57,6 +59,17 @@ public class MessageParser {
         context.getParserConfiguration().setDefaultObx2Type(ObservationReader.MISSING_TYPE);
         context.getParserConfiguration().setInvalidObx2Type("ST");
         return context;
+    }
+
+    /**
+     * The configured source that the message names in MSH-3 and MSH-4, found as {@link #parse} finds it, so that
+     * whoever checks a sender agrees with the source that event order and control IDs are kept by. Nothing if the
+     * message has no MSH segment or names no configured source.
+     */
+    public Optional<String> sourceOf(byte[] payload) {
+        return MessageHeader.read(payload)
+                .flatMap(header -> properties.findSource(header.sendingApplication(), header.sendingFacility()))
+                .map(Map.Entry::getKey);
     }
 
     public ParsedMessage parse(byte[] payload) {

@@ -4,6 +4,8 @@ This shows what CareBridge does when the FHIR server goes down while a hospital 
 
 Start everything [as the README describes](../README.md#run-it), with a supervisor among the users, and open the
 operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this walkthrough looks at a patient.
+Messages over HTTP need a sender token for `hospital-a` and `hospital-a-lab`. Create one as the README shows, in the
+terminal where you run the commands, so that `$sender_header` names the file with it.
 Run the commands from the repository root. They send messages and stop the server. Everything else can be seen in the
 UI, which refreshes itself every few seconds.
 
@@ -27,6 +29,7 @@ docker compose -f infra/compose.yaml stop fhir-server
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H @"$sender_header" \
   -H 'Content-Type: application/hl7-v2' \
   --data-binary @fixtures/hl7/adt-a01-admission.hl7
 ```
@@ -42,6 +45,7 @@ In the UI, the message is **Retrying**. Open it. Under **Attempts** you see why 
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H @"$sender_header" \
   -H 'Content-Type: application/hl7-v2' \
   --data-binary @fixtures/hl7/adt-a01-later-admission.hl7
 ```
@@ -89,6 +93,7 @@ Stop the FHIR server as in step 1. Then send a third admission, made from the se
 ```bash
 sed 's/MSG00003/MSG00004/; s/V9002/V9003/' fixtures/hl7/adt-a01-later-admission.hl7 |
   curl -i http://127.0.0.1:8080/api/messages/hl7 \
+    -H @"$sender_header" \
     -H 'Content-Type: application/hl7-v2' --data-binary @-
 ```
 

@@ -107,6 +107,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Judge by the recorded time whether an admission is outdated](docs/adr/0018-judge-age-by-the-recorded-time.md)
 - [End a visit, and reopen it only when told](docs/adr/0019-reopen-a-visit-only-when-told.md)
 - [Log in with a session, and give each user one of two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
+- [Give each sending system a token for its own sources](docs/adr/0021-give-each-sender-a-token.md)
 
 ## Run it
 
@@ -156,11 +157,24 @@ The same script changes the users. They are kept in CareBridge's own database, a
 A disabled user cannot log in again, but a session that is already open lasts until it ends. Restart CareBridge to end
 it at once.
 
-From the repository root, send an admission message. Sending needs no login yet (see [Security
-limits](#security-limits)):
+Sending messages over HTTP needs a sender token, which says which sources a system may send for. A source is a
+sending application and facility (MSH-3 and MSH-4) under `carebridge.hl7.sources` in
+[application.yaml](backend/src/main/resources/application.yaml): `hospital-a` for admissions and `hospital-a-lab` for
+lab results. Create a token for both, in the same terminal as the commands below. The script prints the token only
+once, and CareBridge keeps only a hash of it. Here it goes straight into a header for `curl`, in a file that only you
+can read, so that it is neither on the screen, nor in the shell history, nor in the list of processes:
+
+```bash
+sender_header="$(mktemp)"
+./scripts/senders.sh create demo-sender hospital-a hospital-a-lab | sed 's/^/Authorization: Bearer /' > "$sender_header"
+```
+
+From the repository root, send an admission message with the token. [`-H @file`](https://curl.se/docs/manpage.html#-H)
+reads the header from the file:
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H @"$sender_header" \
   -H 'Content-Type: application/hl7-v2' \
   --data-binary @fixtures/hl7/adt-a01-admission.hl7
 ```
@@ -188,6 +202,20 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 
 Lab results for the same patient are in `oru-r01-electrolytes.hl7`. Send them in the same way, after the admission.
 `adt-a03-discharge.hl7` ends the visit, and `adt-a08-new-name.hl7` changes the patient's surname on the next morning.
+
+Without a token, or with one that is unknown or revoked, the answer is `401`. A message from a source that the token is
+not for gets `403` and is not stored, so a system cannot send in the name of another one. Logging in does not help:
+only a token lets anybody send. The same script lists and revokes tokens; the list never shows a token. When you no
+longer need the demo token, revoke it and delete the file:
+
+```bash
+./scripts/senders.sh list
+./scripts/senders.sh revoke demo-sender
+rm "$sender_header"
+```
+
+A revoked token stops working with the next request, and its name is never used again. To change the token of a
+system without a pause, create a second one for the same sources, give it to the system, and then revoke the old one.
 
 ### Send over MLLP
 
@@ -312,7 +340,7 @@ rm "$cookies"
 | `GET /api/session` | Logged in | Show your user name, your role and how long a session may be idle. `401` if you are not logged in. It also sets the cookie `XSRF-TOKEN` |
 | `POST /api/login` | Anyone | Log in with the form fields `username` and `password` and the header `X-XSRF-TOKEN`. `204`: logged in, with a new session cookie and a new token. `401`: the user name or the password is wrong, or the user is disabled; the answer does not say which |
 | `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
-| `POST /api/messages/hl7` | Anyone, until senders have tokens | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
+| `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent |
@@ -323,8 +351,8 @@ rm "$cookies"
 | `GET /api/patients/{id}` | Supervisor | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
 | `GET /api/patients/{id}/lab-reports` | Supervisor | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
 
-Anything else under `/api` is refused. Without a session the answer is `401`, and with a role that may not do it,
-`403`. Both are JSON, like other errors, and never a redirect to the login page. Answers with patient data (the original
+Anything else under `/api` is refused, also with a sender token. Without a session the answer is `401`, and with a role
+that may not do it, `403`. Both are JSON, like other errors, and never a redirect to the login page. Answers with patient data (the original
 message and everything about patients) carry `Cache-Control: no-store`, so that no browser or proxy keeps a copy.
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:
@@ -375,7 +403,8 @@ Four more tests use the packaged application in a real browser: a supervisor goe
 visit and from a lab result to its correction, an operator cannot reach patient data, and a wrong password is refused.
 They need the FHIR server and databases from `./scripts/start.sh`. Before they start CareBridge themselves, on port
 8081, they create the users `e2e-supervisor` and `e2e-operator` in the message database, each with a new random
-password that is never written down. From the repository root:
+password that is never written down, and a sender token named `e2e-sender-` and the time. Afterwards they disable both
+users and revoke the token, so that a run leaves no account that nobody owns. From the repository root:
 
 ```bash
 cd backend
@@ -396,7 +425,7 @@ backend/    Java application
 frontend/   operator UI (React, TypeScript)
 infra/      Docker Compose stack, and the interface engine for a walkthrough
 fixtures/   synthetic data
-scripts/    start, seed, regenerate fixtures
+scripts/    start, seed, regenerate fixtures, manage users and sender tokens
 docs/       roadmap, decision records, mapping documents, walkthroughs, screenshots
 ```
 
@@ -405,10 +434,12 @@ docs/       roadmap, decision records, mapping documents, walkthroughs, screensh
 People log in to the operator UI and the API, as [ADR 20](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
 describes, but much is still open, so every service listens on the loopback interface only:
 
-- Sending messages needs no login yet, over HTTP (`POST /api/messages/hl7`) or over MLLP. Whoever can reach the port
-  can send messages in the name of any hospital. Senders get tokens next.
-- There is no encryption (TLS), so passwords and the session cookie travel in plain text, and the cookie cannot be
-  marked `Secure`.
+- Sending over HTTP needs a sender token ([ADR 21](docs/adr/0021-give-each-sender-a-token.md)), but sending over MLLP
+  needs nothing. Whoever can reach port 2575 can send messages in the name of any hospital.
+- There is no encryption (TLS), so passwords, the session cookie and sender tokens travel in plain text, and the cookie
+  cannot be marked `Secure`.
+- A sender token does not expire. It works until somebody revokes it. Whoever can read the message database sees only
+  hashes, but whoever can write to it can add a token of their own.
 - Nothing limits how often somebody may try a password, and no account is locked after failures.
 - A password is the only factor. There is no second one, such as a code from an app.
 - CareBridge does not record yet who looked at which patient or who pressed **Try again now**.

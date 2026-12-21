@@ -51,6 +51,7 @@ import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.fhir.Visit;
 import io.github.mirotol.carebridge.security.Role;
 import io.github.mirotol.carebridge.security.TestLogins;
+import io.github.mirotol.carebridge.security.TestSenders;
 
 /**
  * Looks up patients, their visits and their lab results over HTTP, with a real FHIR server. Each test uses its own patients,
@@ -95,6 +96,9 @@ class PatientApiIntegrationTest {
     /** Logged in as a supervisor, who may call every endpoint. Who may call what is in AccessRulesTest. */
     private RestTestClient http;
 
+    /** Sends HL7 with a sender token, as a hospital's system would. */
+    private RestTestClient sender;
+
     @Autowired
     private IGenericClient fhir;
 
@@ -104,11 +108,12 @@ class PatientApiIntegrationTest {
     @BeforeEach
     void logIn() {
         http = TestLogins.as(Role.SUPERVISOR, server, jdbc);
+        sender = TestSenders.sender(server, jdbc);
     }
 
     @Test
     void showsTheVisitOfAnAdmission(CapturedOutput output) throws IOException {
-        http.post().uri("/api/messages/hl7")
+        sender.post().uri("/api/messages/hl7")
                 .contentType(MediaType.valueOf("application/hl7-v2"))
                 .body(Files.readAllBytes(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/adt-a01-admission.hl7")))
                 .exchange().expectStatus().isCreated();
@@ -136,7 +141,7 @@ class PatientApiIntegrationTest {
             String message = Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/" + file))
                     // Not the patient of the other tests.
                     .replace("12345^", "lab-1^").replace("V9001^", "V-lab-1^").replace("MSG00001", "MSG-lab-1");
-            http.post().uri("/api/messages/hl7")
+            sender.post().uri("/api/messages/hl7")
                     .contentType(MediaType.valueOf("application/hl7-v2")).body(message.getBytes(StandardCharsets.UTF_8))
                     .exchange().expectStatus().isCreated();
         }

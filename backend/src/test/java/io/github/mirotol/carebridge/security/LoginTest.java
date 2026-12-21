@@ -37,7 +37,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import jakarta.servlet.http.Cookie;
 
 @WebMvcTest(SessionController.class)
-@Import({SecurityConfiguration.class, AccountUserDetailsService.class})
+@Import({SecurityConfiguration.class, AccountUserDetailsService.class, TestSenderTokens.class})
 @ExtendWith(OutputCaptureExtension.class)
 class LoginTest {
 

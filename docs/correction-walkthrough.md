@@ -5,6 +5,8 @@ before the patient's admission. It takes a few minutes.
 
 Start everything [as the README describes](../README.md#run-it), with a supervisor among the users, and open the
 operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this walkthrough looks at a patient.
+Messages over HTTP need a sender token for `hospital-a` and `hospital-a-lab`. Create one as the README shows, in the
+terminal where you run the commands, so that `$sender_header` names the file with it.
 Run the commands from the repository root.
 
 The messages are about the same patient and the same order:
@@ -22,6 +24,7 @@ first answer.
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H @"$sender_header" \
   -H 'Content-Type: application/hl7-v2' \
   --data-binary @fixtures/hl7/oru-r01-electrolytes.hl7
 ```
@@ -38,6 +41,7 @@ CareBridge [does not create a patient from lab results](adr/0016-do-not-create-a
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H @"$sender_header" \
   -H 'Content-Type: application/hl7-v2' \
   --data-binary @fixtures/hl7/adt-a01-admission.hl7
 ```
@@ -55,6 +59,7 @@ This sends the first message again with another value. It still calls the result
 ```bash
 sed 's/LAB00001/LAB00004/; s/|5.30|/|4.30|/' fixtures/hl7/oru-r01-electrolytes.hl7 |
   curl -i http://127.0.0.1:8080/api/messages/hl7 \
+    -H @"$sender_header" \
     -H 'Content-Type: application/hl7-v2' --data-binary @-
 ```
 
@@ -69,6 +74,7 @@ Nothing was written. Reload the page of the patient, and potassium is still 5.30
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
+  -H @"$sender_header" \
   -H 'Content-Type: application/hl7-v2' \
   --data-binary @fixtures/hl7/oru-r01-electrolytes-correction.hl7
 ```
@@ -97,6 +103,7 @@ The laboratory finds that the blood was from somebody else. This makes a withdra
 ```bash
 sed 's/LAB00003/LAB00005/; s/|N|||C/|N|||W/' fixtures/hl7/oru-r01-electrolytes-correction.hl7 |
   curl -i http://127.0.0.1:8080/api/messages/hl7 \
+    -H @"$sender_header" \
     -H 'Content-Type: application/hl7-v2' --data-binary @-
 ```
 

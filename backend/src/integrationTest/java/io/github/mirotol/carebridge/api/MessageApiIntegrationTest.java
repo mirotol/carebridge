@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -44,8 +45,10 @@ import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessagePage;
+import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.security.Role;
 import io.github.mirotol.carebridge.security.TestLogins;
+import io.github.mirotol.carebridge.security.TestSenders;
 
 /** Browses messages over HTTP, with a real database and a real FHIR server. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "carebridge.retry.poll-interval=1h")
@@ -92,8 +95,14 @@ class MessageApiIntegrationTest {
     /** Logged in as a supervisor, who may call every endpoint. Who may call what is in AccessRulesTest. */
     private RestTestClient http;
 
+    /** Sends HL7 with a sender token, as a hospital's system would. */
+    private RestTestClient sender;
+
     @Autowired
     private JdbcClient jdbc;
+
+    @Autowired
+    private MessageStore messages;
 
     @Autowired
     private IGenericClient fhir;
@@ -101,6 +110,7 @@ class MessageApiIntegrationTest {
     @BeforeEach
     void logIn() {
         http = TestLogins.as(Role.SUPERVISOR, server, jdbc);
+        sender = TestSenders.sender(server, jdbc);
     }
 
     @BeforeEach
@@ -192,13 +202,16 @@ class MessageApiIntegrationTest {
 
     @Test
     void showsMessagesThatCannotBeRead() {
-        InboundMessage noHeader = send("PID|1||Z\u00fcrcher", StandardCharsets.UTF_8, HttpStatus.UNPROCESSABLE_CONTENT);
+        // Over HTTP, a message without a header names no source, so no sender token may send it and it is never
+        // stored. Over MLLP it still is, and the operator has to be able to see it.
+        UUID noHeader = messages.save("PID|1||Z\u00fcrcher".getBytes(StandardCharsets.UTF_8), Duration.ofMinutes(1))
+                .messageId();
         String unknownSet = admission("ORIGINAL-2", "original-2", "Example").replace("|2.5.1", "|2.5.1||||||KLINGON");
         InboundMessage unknown = send(unknownSet, StandardCharsets.US_ASCII, HttpStatus.UNPROCESSABLE_CONTENT);
 
-        assertThat(payload(noHeader.id())).isEqualTo("PID|1||Z\u00fcrcher");
+        assertThat(payload(noHeader)).isEqualTo("PID|1||Z\u00fcrcher");
         assertThat(payload(unknown.id())).isEqualTo(unknownSet);
-        assertThat(patients(noHeader.id())).isEmpty();
+        assertThat(patients(noHeader)).isEmpty();
     }
 
     @Test
@@ -272,7 +285,7 @@ class MessageApiIntegrationTest {
     }
 
     private InboundMessage send(String message, Charset characterSet, HttpStatus expected) {
-        return http.post().uri("/api/messages/hl7")
+        return sender.post().uri("/api/messages/hl7")
                 .contentType(MediaType.valueOf("application/hl7-v2"))
                 .body(message.getBytes(characterSet))
                 .exchange()

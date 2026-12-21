@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -56,6 +57,7 @@ import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 import io.github.mirotol.carebridge.security.Role;
 import io.github.mirotol.carebridge.security.TestLogins;
+import io.github.mirotol.carebridge.security.TestSenders;
 
 /** Sends messages over HTTP to the running application, with a real database and a real FHIR server. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
@@ -96,6 +98,9 @@ class MessageIntakeIntegrationTest {
     /** Logged in as a supervisor, who may call every endpoint. Who may call what is in AccessRulesTest. */
     private RestTestClient http;
 
+    /** Sends HL7 with a sender token, as a hospital's system would. */
+    private RestTestClient sender;
+
     @Autowired
     private MessageIntake intake;
 
@@ -108,6 +113,7 @@ class MessageIntakeIntegrationTest {
     @BeforeEach
     void logIn() {
         http = TestLogins.as(Role.SUPERVISOR, server, jdbc);
+        sender = TestSenders.sender(server, jdbc);
     }
 
     @Test
@@ -296,9 +302,26 @@ class MessageIntakeIntegrationTest {
 
     @Test
     void keepsBytesThatCannotBeDecoded() {
+        // From a source of the token, so that it gets in, and not UTF-8 after the header.
+        byte[] header = "MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|BYTES-1|P|2.5.1\rPID|1||"
+                .getBytes(StandardCharsets.US_ASCII);
+        byte[] message = Arrays.copyOf(header, header.length + 4);
+        System.arraycopy(new byte[] {(byte) 0xff, 0, (byte) 0xfe, '\r'}, 0, message, header.length, 4);
+
+        assertThat(storedPayload(send(message, HttpStatus.UNPROCESSABLE_CONTENT).id())).isEqualTo(message);
+    }
+
+    @Test
+    void refusesWithoutStoringItAMessageThatNamesNoSource() {
         byte[] garbage = {(byte) 0xff, 0, (byte) 0xfe, '\n'};
 
-        assertThat(storedPayload(send(garbage, HttpStatus.UNPROCESSABLE_CONTENT).id())).isEqualTo(garbage);
+        sender.post().uri("/api/messages/hl7")
+                .contentType(MediaType.valueOf("application/hl7-v2"))
+                .body(garbage)
+                .exchange()
+                .expectStatus().isForbidden();
+        assertThat(jdbc.sql("select count(*) from inbound_message where payload = :payload")
+                .param("payload", garbage).query(Integer.class).single()).isZero();
     }
 
     @Test
@@ -436,7 +459,7 @@ class MessageIntakeIntegrationTest {
     }
 
     private InboundMessage send(byte[] payload, HttpStatus expected) {
-        var result = http.post().uri("/api/messages/hl7")
+        var result = sender.post().uri("/api/messages/hl7")
                 .contentType(MediaType.valueOf("application/hl7-v2"))
                 .body(payload)
                 .exchange()

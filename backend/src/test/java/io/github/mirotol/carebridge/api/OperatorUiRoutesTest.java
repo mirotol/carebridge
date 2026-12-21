@@ -18,9 +18,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.security.SecurityConfiguration;
+import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(MessageController.class)
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, TestSenderTokens.class})
 class OperatorUiRoutesTest {
 
     @Autowired
