@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -19,15 +20,23 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.support.TransactionOperations;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import io.github.mirotol.carebridge.ComposeFile;
+import io.github.mirotol.carebridge.audit.AuditPage;
+import io.github.mirotol.carebridge.audit.AuditQuery;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditTrail;
+import io.github.mirotol.carebridge.audit.AuditUnavailableException;
 
 /**
  * Logs in and out over HTTP, with the real database and the real user command. There is no FHIR server: nothing
@@ -214,6 +223,102 @@ class LoginIntegrationTest {
     }
 
     @Test
+    void recordsLoginsFailedLoginsAndLogoutsButNeverAPassword() {
+        long last = lastEntry();
+        String password = TestLogins.newPassword();
+        TestLogins.createUser(jdbc, "ada", Role.OPERATOR, password);
+
+        var session = TestLogins.logIn(http, "Ada", password).orElseThrow();
+        assertThat(TestLogins.logIn(http, "ada", "wrong-" + password)).isEmpty();
+        assertThat(TestLogins.logIn(http, "nobody", password)).isEmpty();
+        // Somebody who typed their password into the wrong field: it must not end up in the trail.
+        assertThat(TestLogins.logIn(http, password, password)).isEmpty();
+        http.post().uri("/api/logout")
+                .cookie("JSESSIONID", session.sessionId())
+                .cookie("XSRF-TOKEN", session.csrfToken())
+                .header("X-XSRF-TOKEN", session.csrfToken())
+                .exchange()
+                .expectStatus().isNoContent();
+
+        assertThat(entriesAfter(last)).containsExactly(
+                "LOGIN USER ada",
+                "LOGIN_FAILED USER ada",
+                "LOGIN_FAILED UNKNOWN null",
+                "LOGIN_FAILED UNKNOWN null",
+                "LOGOUT USER ada");
+        assertThat(jdbc.sql("select count(*) from audit_entry where concat_ws(' ', actor_name, subject, detail) "
+                + "like '%' || ? || '%'").param(password).query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void showsTheAuditTrailOnlyToASupervisorAndRecordsThatItWasRead() {
+        RestTestClient operator = TestLogins.as(Role.OPERATOR, http, jdbc);
+        RestTestClient supervisor = TestLogins.as(Role.SUPERVISOR, http, jdbc);
+        long last = lastEntry();
+
+        operator.get().uri("/api/audit").exchange().expectStatus().isForbidden();
+        supervisor.get().uri("/api/audit?event=LOGIN&actor=test-operator&size=1").exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.entries.length()").isEqualTo(1)
+                .jsonPath("$.entries[0].event").isEqualTo("LOGIN")
+                .jsonPath("$.entries[0].actorName").isEqualTo("test-operator");
+        // Nobody can change or remove an entry through CareBridge.
+        supervisor.delete().uri("/api/audit").exchange().expectStatus().isForbidden();
+
+        assertThat(entriesAfter(last)).containsExactly("AUDIT_TRAIL_READ USER test-supervisor");
+    }
+
+    @Test
+    void recordsWhatTheUserCommandChangedAndWhoRanIt() {
+        long last = lastEntry();
+        String password = TestLogins.newPassword();
+
+        command(password + "\n", "create", "ada", "OPERATOR");
+        command("", "disable", "ada");
+        command("", "disable", "nobody");
+        command("", "enable", "ada");
+        command(TestLogins.newPassword() + "\n", "password", "ada");
+
+        String who = "COMMAND_LINE " + System.getProperty("user.name") + " ada";
+        assertThat(jdbc.sql("select concat_ws(' ', event, actor_type, actor_name, subject, detail) from audit_entry "
+                        + "where id > ? order by id").param(last).query(String.class).list())
+                .as("there is no user named nobody, so nothing changed and there is nothing to record")
+                .containsExactly(
+                        "USER_CREATED " + who + " role OPERATOR",
+                        "USER_DISABLED " + who,
+                        "USER_ENABLED " + who,
+                        "USER_PASSWORD_CHANGED " + who);
+    }
+
+    @Test
+    void changesNothingIfTheCommandCannotRecordIt() {
+        AuditTrail broken = new AuditTrail() {
+            @Override
+            public void record(AuditRecord entry) {
+                throw new AuditUnavailableException(new DataAccessResourceFailureException("Broken for this test"));
+            }
+
+            @Override
+            public AuditPage findPage(AuditQuery query) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        var output = new ByteArrayOutputStream();
+        var print = new PrintStream(output, true, StandardCharsets.UTF_8);
+        var commands = new UserCommands(context.getBean(UserAccounts.class), broken,
+                context.getBean(TransactionOperations.class), PasswordEncoderFactories.createDelegatingPasswordEncoder(),
+                PasswordPrompt.lines(new ByteArrayInputStream((TestLogins.newPassword() + "\n")
+                        .getBytes(StandardCharsets.UTF_8))), print, print);
+
+        assertThat(commands.run(List.of("create", "ada", "OPERATOR"))).isNotZero();
+
+        assertThat(output.toString(StandardCharsets.UTF_8)).contains("Nothing was changed");
+        assertThat(jdbc.sql("select count(*) from user_account").query(Integer.class).single()).isZero();
+    }
+
+    @Test
     void keepsUserNamesAndHashesInShape() {
         assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> insert("Ada", "{bcrypt}x", "OPERATOR"));
         assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> insert("ada", "plain text", "OPERATOR"));
@@ -226,6 +331,16 @@ class LoginIntegrationTest {
     private void insert(String userName, String hash, String role) {
         jdbc.sql("insert into user_account (user_name, password_hash, role) values (?, ?, ?)")
                 .params(userName, hash, role).update();
+    }
+
+    private long lastEntry() {
+        return jdbc.sql("select coalesce(max(id), 0) from audit_entry").query(Long.class).single();
+    }
+
+    /** Event, kind of actor and name of each entry since then, oldest first. */
+    private List<String> entriesAfter(long last) {
+        return jdbc.sql("select event || ' ' || actor_type || ' ' || coalesce(actor_name, 'null') from audit_entry "
+                + "where id > ? order by id").param(last).query(String.class).list();
     }
 
     private record Result(int status, String output) {

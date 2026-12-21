@@ -115,6 +115,7 @@ export function aMessage(changes: Partial<InboundMessage> = {}): InboundMessage 
     controlId: 'MSG00001',
     duplicateOf: null,
     issues: [],
+    sentBy: null,
     ...changes,
   }
 }

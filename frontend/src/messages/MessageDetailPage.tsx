@@ -71,6 +71,8 @@ function MessageDetail({ id }: { id: string }) {
         <dd>{message.type ? TYPES[message.type] : 'Unknown'}</dd>
         <dt>Source</dt>
         <dd>{message.source ?? 'Unknown'}</dd>
+        <dt>Sent by</dt>
+        <dd>{message.sentBy ? `Sender token ${message.sentBy}` : 'Not recorded: MLLP, or from before CareBridge recorded it'}</dd>
         <dt>Control ID</dt>
         <dd>{message.controlId ?? 'None that can be used'}</dd>
         <dt>CareBridge ID</dt>

@@ -3,8 +3,15 @@ package io.github.mirotol.carebridge.security;
 import java.io.PrintStream;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+
+import org.springframework.transaction.support.TransactionOperations;
+
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditTrail;
 
 /** What the sender command does, apart from starting and reading its arguments. */
 final class SenderCommands {
@@ -27,12 +34,20 @@ final class SenderCommands {
             """;
 
     private final SenderTokens tokens;
+    private final AuditTrail audit;
+    private final TransactionOperations transaction;
     private final Set<String> configuredSources;
     private final PrintStream out;
     private final PrintStream err;
 
-    SenderCommands(SenderTokens tokens, Set<String> configuredSources, PrintStream out, PrintStream err) {
+    /**
+     * @param transaction keeps a change and its entry in the audit trail together: both are saved, or neither
+     */
+    SenderCommands(SenderTokens tokens, AuditTrail audit, TransactionOperations transaction,
+            Set<String> configuredSources, PrintStream out, PrintStream err) {
         this.tokens = tokens;
+        this.audit = audit;
+        this.transaction = transaction;
         this.configuredSources = configuredSources;
         this.out = out;
         this.err = err;
@@ -67,7 +82,12 @@ final class SenderCommands {
         }
         String token = SenderTokenValues.newToken();
         byte[] hash = SenderTokenValues.hash(token).orElseThrow();
-        if (!tokens.create(name, hash, sources)) {
+        Optional<Boolean> created = CommandAudit.recorded(transaction, audit, () -> tokens.create(name, hash, sources),
+                AuditRecord.senderTokenCreated(name, sources), err);
+        if (created.isEmpty()) {
+            return FAILED;
+        }
+        if (!created.get()) {
             return fail("There is already a token named " + name + ", perhaps revoked. Choose another name");
         }
         // The token alone on standard output, so that a script can take it; the rest for the person.
@@ -92,7 +112,15 @@ final class SenderCommands {
 
     private int revoke(String givenName) {
         String name = UserNames.normalize(givenName);
-        return switch (tokens.revoke(name)) {
+        var revocation = new SenderTokens.Revocation[1];
+        Optional<Boolean> recorded = CommandAudit.recorded(transaction, audit, () -> {
+            revocation[0] = tokens.revoke(name);
+            return revocation[0] == SenderTokens.Revocation.REVOKED;
+        }, AuditRecord.command(AuditEvent.SENDER_TOKEN_REVOKED, name), err);
+        if (recorded.isEmpty()) {
+            return FAILED;
+        }
+        return switch (revocation[0]) {
             case REVOKED -> {
                 out.println("Revoked " + name + ". It stops working with the next request.");
                 yield DONE;

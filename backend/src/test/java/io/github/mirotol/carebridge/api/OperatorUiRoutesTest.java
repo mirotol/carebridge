@@ -15,13 +15,14 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.security.SecurityConfiguration;
 import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(MessageController.class)
-@Import({SecurityConfiguration.class, TestSenderTokens.class})
+@Import({SecurityConfiguration.class, TestSenderTokens.class, TestAuditTrail.class})
 class OperatorUiRoutesTest {
 
     @Autowired

@@ -9,6 +9,9 @@ import java.util.List;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.transaction.support.TransactionOperations;
+
+import io.github.mirotol.carebridge.audit.AuditEntries;
 
 /**
  * Creates and changes users, from the command line: {@code java -jar carebridge.jar users ...}, or
@@ -29,7 +32,7 @@ public final class UserCommand {
      * the application's own scan does not find it.
      */
     @EnableAutoConfiguration
-    @Import(UserAccounts.class)
+    @Import({UserAccounts.class, AuditEntries.class})
     static class Context {
     }
 
@@ -60,7 +63,8 @@ public final class UserCommand {
                 .filter(argument -> argument.startsWith("--") && !argument.equals(PASSWORD_STDIN))
                 .toArray(String[]::new);
         try (ConfigurableApplicationContext context = CommandContexts.start(Context.class, springArguments)) {
-            var commands = new UserCommands(context.getBean(UserAccounts.class), Passwords.encoder(), prompt, out, err);
+            var commands = new UserCommands(context.getBean(UserAccounts.class), context.getBean(AuditEntries.class),
+                    context.getBean(TransactionOperations.class), Passwords.encoder(), prompt, out, err);
             return commands.run(arguments);
         }
     }

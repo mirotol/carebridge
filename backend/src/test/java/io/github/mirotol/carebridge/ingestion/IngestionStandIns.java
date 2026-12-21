@@ -28,7 +28,7 @@ public class IngestionStandIns {
     @Bean
     MessageIntake messageIntake() {
         MessageIntake intake = mock(MessageIntake.class);
-        when(intake.receive(any())).thenReturn(new InboundMessage(
+        when(intake.receive(any(), any())).thenReturn(new InboundMessage(
                 UUID.randomUUID(), MessageStatus.RECEIVED, Instant.EPOCH, null, null, null, null, List.of()));
         return intake;
     }

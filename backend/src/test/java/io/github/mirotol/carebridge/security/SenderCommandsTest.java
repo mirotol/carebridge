@@ -1,6 +1,7 @@
 package io.github.mirotol.carebridge.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -9,6 +10,12 @@ import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
+
+import io.github.mirotol.carebridge.audit.ActorType;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 import org.springframework.mock.env.MockEnvironment;
 
 class SenderCommandsTest {
@@ -16,13 +23,14 @@ class SenderCommandsTest {
     private static final Set<String> SOURCES = Set.of("hospital-a", "hospital-a-lab");
 
     private final TestSenderTokens.InMemory tokens = new TestSenderTokens.InMemory();
+    private final TestAuditTrail.InMemory audit = new TestAuditTrail.InMemory();
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
     private int run(String... arguments) {
         out.reset();
         err.reset();
-        var commands = new SenderCommands(tokens, SOURCES,
+        var commands = new SenderCommands(tokens, audit, TransactionOperations.withoutTransaction(), SOURCES,
                 new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8));
         return commands.run(List.of(arguments));
     }
@@ -96,6 +104,29 @@ class SenderCommandsTest {
         assertThat(out()).contains("engine was already revoked.");
         assertThat(run("revoke", "nobody")).isEqualTo(SenderCommands.FAILED);
         assertThat(err()).contains("There is no token named nobody.");
+        // Revoking it again changed nothing, so it is not recorded again.
+        assertThat(audit.recorded()).extracting(AuditRecord::event, AuditRecord::subject).containsExactly(
+                tuple(AuditEvent.SENDER_TOKEN_CREATED, "engine"), tuple(AuditEvent.SENDER_TOKEN_REVOKED, "engine"));
+        assertThat(audit.recorded().toString()).doesNotContain(token);
+    }
+
+    @Test
+    void recordsWhoCreatedATokenForWhichSources() {
+        run("create", "engine", "hospital-a-lab", "hospital-a");
+
+        assertThat(audit.recorded()).singleElement().satisfies(entry -> {
+            assertThat(entry.actor().type()).isEqualTo(ActorType.COMMAND_LINE);
+            assertThat(entry.detail()).isEqualTo("for hospital-a, hospital-a-lab");
+        });
+    }
+
+    @Test
+    void printsNoTokenWhenItsCreationCannotBeRecorded() {
+        audit.breakIt();
+
+        assertThat(run("create", "engine", "hospital-a")).isEqualTo(SenderCommands.FAILED);
+        assertThat(out()).isEmpty();
+        assertThat(err()).contains("Nothing was changed");
     }
 
     @Test

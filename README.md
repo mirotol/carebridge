@@ -26,7 +26,7 @@ the wrong order, and passes CareBridge's answers back.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | Tokens for the systems that send messages |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | A supervisor approves a corrected birth date |
 | Reproducible synthetic dataset | |
 | Patient search by name or identifier; a patient's visits and lab results | |
 | HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
@@ -43,6 +43,8 @@ the wrong order, and passes CareBridge's answers back.
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results | |
 | [A login with two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md): operators work with messages, supervisors also see patient data | |
+| [A token for each sending system](docs/adr/0021-give-each-sender-a-token.md), for its own sources only | |
+| [An audit trail](docs/adr/0022-keep-an-append-only-audit-trail.md) of who saw which patient, pressed retry, logged in or changed a user, which the database will not let anybody change | |
 | Tests against a real FHIR server and databases in containers, and of the main paths in a real browser | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -108,6 +110,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [End a visit, and reopen it only when told](docs/adr/0019-reopen-a-visit-only-when-told.md)
 - [Log in with a session, and give each user one of two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
 - [Give each sending system a token for its own sources](docs/adr/0021-give-each-sender-a-token.md)
+- [Keep an audit trail that can only be added to](docs/adr/0022-keep-an-append-only-audit-trail.md)
 
 ## Run it
 
@@ -155,7 +158,8 @@ The same script changes the users. They are kept in CareBridge's own database, a
 ```
 
 A disabled user cannot log in again, but a session that is already open lasts until it ends. Restart CareBridge to end
-it at once.
+it at once. Every change is recorded in the audit trail, with the name of the user who ran the script on this computer.
+A supervisor reads the trail under **Audit trail** in the UI.
 
 Sending messages over HTTP needs a sender token, which says which sources a system may send for. A source is a
 sending application and facility (MSH-3 and MSH-4) under `carebridge.hl7.sources` in
@@ -342,7 +346,7 @@ rm "$cookies"
 | `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
 | `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
-| `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported |
+| `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent |
 | `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Supervisor | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
@@ -350,6 +354,7 @@ rm "$cookies"
 | `GET /api/patients?family=` or `?identifier=system\|value` | Supervisor | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
 | `GET /api/patients/{id}` | Supervisor | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
 | `GET /api/patients/{id}/lab-reports` | Supervisor | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
+| `GET /api/audit` | Supervisor | Show the audit trail, newest first. Filter with `event=LOGIN,LOGOUT`, `actor=` a user name or the name of a sender token, and `from=` and `to=` as moments such as `2026-12-21T08:00:00Z`. Pages like the message list. Reading it is recorded too. Nothing can change or remove an entry |
 
 Anything else under `/api` is refused, also with a sender token. Without a session the answer is `401`, and with a role
 that may not do it, `403`. Both are JSON, like other errors, and never a redirect to the login page. Answers with patient data (the original
@@ -399,8 +404,9 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run typecheck` | Checks the types |
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
-Four more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
-visit and from a lab result to its correction, an operator cannot reach patient data, and a wrong password is refused.
+Five more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
+visit and from a lab result to its correction, an operator cannot reach patient data or the audit trail, a supervisor
+finds in the audit trail that they opened an original message, and a wrong password is refused.
 They need the FHIR server and databases from `./scripts/start.sh`. Before they start CareBridge themselves, on port
 8081, they create the users `e2e-supervisor` and `e2e-operator` in the message database, each with a new random
 password that is never written down, and a sender token named `e2e-sender-` and the time. Afterwards they disable both
@@ -442,7 +448,11 @@ describes, but much is still open, so every service listens on the loopback inte
   hashes, but whoever can write to it can add a token of their own.
 - Nothing limits how often somebody may try a password, and no account is locked after failures.
 - A password is the only factor. There is no second one, such as a code from an app.
-- CareBridge does not record yet who looked at which patient or who pressed **Try again now**.
+- The [audit trail](docs/adr/0022-keep-an-append-only-audit-trail.md) records who looked at which patient, but
+  whoever controls the message database can still change it or turn its protection off. It keeps every entry for
+  ever.
+- A login, a logout or a refused sender goes ahead when the audit trail cannot record it. Only an error in the log
+  says so.
 - Sessions are kept in memory: a restart logs everybody out.
 - The FHIR server has no login at all. Only CareBridge may reach it.
 

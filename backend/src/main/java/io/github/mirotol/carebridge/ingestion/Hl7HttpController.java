@@ -16,6 +16,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditTrail;
+import io.github.mirotol.carebridge.audit.Refusal;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.security.Sender;
@@ -31,16 +35,20 @@ class Hl7HttpController {
 
     private final MessageIntake intake;
     private final MessageParser parser;
+    private final AuditTrail audit;
 
-    Hl7HttpController(MessageIntake intake, MessageParser parser) {
+    Hl7HttpController(MessageIntake intake, MessageParser parser, AuditTrail audit) {
         this.intake = intake;
         this.parser = parser;
+        this.audit = audit;
     }
 
     /**
      * Answers with the message record whatever the outcome, because the message is stored either way.
      * A repeated message is answered like the first one.
-     * Reads the raw stream so that the body is kept unchanged and never exceeds the limit in memory.
+     * Reads the raw stream so that the body is kept unchanged and never exceeds the limit in memory. The message
+     * keeps the name of the sender's token, which says who sent it better than an entry in the audit trail could:
+     * it is saved in the same statement, so a stored message always has it.
      */
     @PostMapping(path = "/api/messages/hl7", consumes = "application/hl7-v2")
     ResponseEntity<InboundMessage> receive(Sender sender, InputStream body) throws IOException {
@@ -53,7 +61,7 @@ class Hl7HttpController {
                     "The message is larger than " + MessageIntake.MAX_MESSAGE_BYTES + " bytes");
         }
         checkSource(sender, payload);
-        InboundMessage message = intake.receive(payload);
+        InboundMessage message = intake.receive(payload, sender.name());
         return ResponseEntity.status(httpStatus(message))
                 .location(URI.create("/api/messages/" + message.id()))
                 .body(message);
@@ -72,6 +80,12 @@ class Hl7HttpController {
         }
         log.warn("Refused a message from sender {}: it does not name a source that the token may send for",
                 sender.name());
+        try {
+            audit.record(AuditRecord.refusedMessage(Actor.sender(sender.name()), Refusal.WRONG_SOURCE));
+        } catch (RuntimeException e) {
+            // Refused either way. As for the other refusals, a missing entry must not change the answer.
+            log.error("Could not add a refused message to the audit trail ({})", e.getClass().getSimpleName());
+        }
         var problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,
                 "The token of " + sender.name() + " may send only for " + String.join(", ", sorted(sender))
                         + ". The sending application and facility of this message (MSH-3 and MSH-4) are not one of "

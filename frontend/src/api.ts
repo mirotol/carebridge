@@ -1,4 +1,4 @@
-// The types mirror the records in backend/src/main/java/io/github/mirotol/carebridge, packages messaging and fhir.
+// The types mirror the records in backend/src/main/java/io/github/mirotol/carebridge, packages messaging, fhir and audit.
 
 export type MessageStatus =
   | 'RECEIVED'
@@ -29,6 +29,8 @@ export interface InboundMessage {
   controlId: string | null
   duplicateOf: string | null
   issues: MessageIssue[]
+  /** The name of the sender token that sent it over HTTP. Null for MLLP, and for messages from before M7. */
+  sentBy: string | null
 }
 
 export interface MessagePage {
@@ -390,4 +392,61 @@ export async function fetchPatientDetails(id: string, signal: AbortSignal): Prom
 
 export async function fetchLabReports(patientId: string, signal: AbortSignal): Promise<LabReports> {
   return patientsFrom(await requestPatients(`/api/patients/${encodeURIComponent(patientId)}/lab-reports`, signal))
+}
+
+// The audit trail, for supervisors. It names patients only by the FHIR server's ID, never with patient data.
+
+export type AuditEvent =
+  | 'LOGIN'
+  | 'LOGIN_FAILED'
+  | 'LOGOUT'
+  | 'ORIGINAL_MESSAGE_VIEWED'
+  | 'MESSAGE_PATIENTS_FOUND'
+  | 'PATIENTS_SEARCHED'
+  | 'PATIENT_VIEWED'
+  | 'LAB_REPORTS_VIEWED'
+  | 'RETRY_REQUESTED'
+  | 'MESSAGE_REFUSED'
+  | 'AUDIT_TRAIL_READ'
+  | 'USER_CREATED'
+  | 'USER_PASSWORD_CHANGED'
+  | 'USER_DISABLED'
+  | 'USER_ENABLED'
+  | 'SENDER_TOKEN_CREATED'
+  | 'SENDER_TOKEN_REVOKED'
+
+/** USER logged in or tried to, SENDER is a sending system, COMMAND_LINE an operating-system user who ran the jar. */
+export type ActorType = 'USER' | 'SENDER' | 'COMMAND_LINE' | 'UNKNOWN'
+
+export interface AuditEntry {
+  id: number
+  occurredAt: string
+  event: AuditEvent
+  actorType: ActorType
+  /** Null if the actor is unknown. */
+  actorName: string | null
+  messageId: string | null
+  /** The FHIR server's ID of the patient, never a record number. */
+  patientId: string | null
+  /** The user or sender token that a command created or changed. */
+  subject: string | null
+  /** A few words that CareBridge wrote, such as which field a search used. Never what somebody typed. */
+  detail: string | null
+  found: number | null
+  foundMore: boolean | null
+}
+
+export interface AuditPage {
+  entries: AuditEntry[]
+  nextCursor: string | null
+}
+
+/** @param filter query parameters that choose the entries: event, actor, from and to */
+export async function fetchAudit(filter: string, cursor: string | null, signal: AbortSignal): Promise<AuditPage> {
+  const parameters = new URLSearchParams(filter)
+  if (cursor !== null) {
+    parameters.set('cursor', cursor)
+  }
+  const response = await requestOk(`/api/audit?${parameters}`, signal)
+  return response.json()
 }

@@ -6,8 +6,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionOperations;
+
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditTrail;
 
 /** What the user command does, apart from starting and reading its arguments. */
 final class UserCommands {
@@ -30,13 +36,21 @@ final class UserCommands {
             """;
 
     private final UserAccounts accounts;
+    private final AuditTrail audit;
+    private final TransactionOperations transaction;
     private final PasswordEncoder encoder;
     private final PasswordPrompt prompt;
     private final PrintStream out;
     private final PrintStream err;
 
-    UserCommands(UserAccounts accounts, PasswordEncoder encoder, PasswordPrompt prompt, PrintStream out, PrintStream err) {
+    /**
+     * @param transaction keeps a change and its entry in the audit trail together: both are saved, or neither
+     */
+    UserCommands(UserAccounts accounts, AuditTrail audit, TransactionOperations transaction, PasswordEncoder encoder,
+            PasswordPrompt prompt, PrintStream out, PrintStream err) {
         this.accounts = accounts;
+        this.audit = audit;
+        this.transaction = transaction;
         this.encoder = encoder;
         this.prompt = prompt;
         this.out = out;
@@ -75,7 +89,12 @@ final class UserCommands {
         if (hash.isEmpty()) {
             return FAILED;
         }
-        if (!accounts.create(userName, hash.get(), role)) {
+        Optional<Boolean> created = recorded(() -> accounts.create(userName, hash.get(), role),
+                AuditRecord.userCreated(userName, role));
+        if (created.isEmpty()) {
+            return FAILED;
+        }
+        if (!created.get()) {
             return fail("There is already a user named " + userName + ". Use \"password\" to change their password");
         }
         out.println("Created " + userName + " with the role " + role + ".");
@@ -91,7 +110,12 @@ final class UserCommands {
         if (hash.isEmpty()) {
             return FAILED;
         }
-        if (!accounts.changePasswordHash(userName, hash.get())) {
+        Optional<Boolean> changed = recorded(() -> accounts.changePasswordHash(userName, hash.get()),
+                AuditRecord.command(AuditEvent.USER_PASSWORD_CHANGED, userName));
+        if (changed.isEmpty()) {
+            return FAILED;
+        }
+        if (!changed.get()) {
             return fail("There is no user named " + userName);
         }
         out.println("Changed the password of " + userName + ". Sessions that are open stay open until they end.");
@@ -100,7 +124,12 @@ final class UserCommands {
 
     private int setEnabled(String givenName, boolean enabled) {
         String userName = UserNames.normalize(givenName);
-        if (!accounts.setEnabled(userName, enabled)) {
+        Optional<Boolean> changed = recorded(() -> accounts.setEnabled(userName, enabled),
+                AuditRecord.command(enabled ? AuditEvent.USER_ENABLED : AuditEvent.USER_DISABLED, userName));
+        if (changed.isEmpty()) {
+            return FAILED;
+        }
+        if (!changed.get()) {
             return fail("There is no user named " + userName);
         }
         out.println(enabled
@@ -153,6 +182,16 @@ final class UserCommands {
                 Arrays.fill(repeated, '\0');
             }
         }
+    }
+
+    /**
+     * Makes a change and adds it to the audit trail, in one transaction.
+     *
+     * @param change true if it changed something, which is then recorded
+     * @return whether it changed something, or nothing if it failed and nothing was saved
+     */
+    private Optional<Boolean> recorded(BooleanSupplier change, AuditRecord entry) {
+        return CommandAudit.recorded(transaction, audit, change, entry, err);
     }
 
     private int wrongUse() {

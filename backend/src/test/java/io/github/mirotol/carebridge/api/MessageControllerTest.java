@@ -32,6 +32,10 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
@@ -47,7 +51,7 @@ import io.github.mirotol.carebridge.security.SecurityConfiguration;
 import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(MessageController.class)
-@Import({SecurityConfiguration.class, TestSenderTokens.class})
+@Import({SecurityConfiguration.class, TestSenderTokens.class, TestAuditTrail.class})
 // Who may call what is in AccessRulesTest. Here, somebody who may call everything.
 @WithMockUser(roles = "SUPERVISOR")
 @ExtendWith(OutputCaptureExtension.class)
@@ -67,6 +71,9 @@ class MessageControllerTest {
 
     @MockitoBean
     private PatientDirectory patients;
+
+    @Autowired
+    private TestAuditTrail.InMemory audit;
 
     @Test
     void listsTheNewestMessagesWhenNothingElseIsAskedFor() throws Exception {
@@ -128,6 +135,24 @@ class MessageControllerTest {
     }
 
     @Test
+    void recordsWhoSawTheOriginalAndShowsItOnlyThen() throws Exception {
+        when(messages.findPayload(ID)).thenReturn(Optional.of("MSH|^~\\&|ADT1|HOSP_A\rPID|1||12345".getBytes(
+                StandardCharsets.US_ASCII)));
+        audit.clear();
+
+        http.perform(get("/api/messages/{id}/payload", ID)).andExpect(status().isOk());
+        assertThat(audit.recorded()).containsExactly(
+                AuditRecord.aboutMessage(AuditEvent.ORIGINAL_MESSAGE_VIEWED, Actor.user("user"), ID));
+
+        audit.breakIt();
+        String answer = http.perform(get("/api/messages/{id}/payload", ID))
+                .andExpect(status().isInternalServerError())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(answer).doesNotContain("PID", "12345");
+        audit.clear();
+    }
+
+    @Test
     void showsEveryPatientWithTheRecordNumber() throws Exception {
         when(messages.find(ID)).thenReturn(Optional.of(MESSAGE));
         when(messages.findPatientKey(ID)).thenReturn(Optional.of(MRN.toString()));
@@ -141,6 +166,8 @@ class MessageControllerTest {
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].resourceId").value("a"))
                 .andExpect(jsonPath("$[1].resourceId").value("b"));
+        // How many, not who.
+        assertThat(audit.recorded()).contains(AuditRecord.patientsOfMessage(Actor.user("user"), ID, 2));
     }
 
     @Test

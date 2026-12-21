@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -34,10 +35,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.AuditRecord;
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 import jakarta.servlet.http.Cookie;
 
 @WebMvcTest(SessionController.class)
-@Import({SecurityConfiguration.class, AccountUserDetailsService.class, TestSenderTokens.class})
+@Import({SecurityConfiguration.class, AccountUserDetailsService.class, TestSenderTokens.class, TestAuditTrail.class})
 @ExtendWith(OutputCaptureExtension.class)
 class LoginTest {
 
@@ -51,8 +56,14 @@ class LoginTest {
     @MockitoBean
     private UserAccounts accounts;
 
+    @Autowired
+    private TestAuditTrail.InMemory audit;
+
     @BeforeEach
     void knowAda() {
+        audit.clear();
+        // "disabled" exists, but cannot log in.
+        when(accounts.exists(anyString())).thenAnswer(call -> List.of("ada", "disabled").contains(call.getArgument(0)));
         when(accounts.findLogin(anyString())).thenReturn(Optional.empty());
         when(accounts.findLogin("ada")).thenReturn(Optional.of(new UserAccounts.Login("ada", HASH, Role.SUPERVISOR)));
     }
@@ -146,6 +157,46 @@ class LoginTest {
                 .andExpect(unauthenticated());
 
         assertThat(session.isInvalid()).isTrue();
+    }
+
+    @Test
+    void recordsLoginsAndLogouts() throws Exception {
+        var session = (MockHttpSession) http.perform(login("Ada", PASSWORD)).andReturn().getRequest().getSession(false);
+        http.perform(post("/api/logout").session(session).with(uiCsrfToken()));
+
+        assertThat(audit.recorded()).containsExactly(
+                AuditRecord.of(AuditEvent.LOGIN, Actor.user("ada")),
+                AuditRecord.of(AuditEvent.LOGOUT, Actor.user("ada")));
+    }
+
+    /**
+     * A name that no user has may be a password typed into the wrong field, so it is never recorded. A user who
+     * exists is named, a disabled one too.
+     */
+    @Test
+    void namesTheUserOfAFailedLoginOnlyIfTheyExist() throws Exception {
+        http.perform(login("ada", "not the password"));
+        http.perform(login("disabled", PASSWORD));
+        http.perform(login(PASSWORD, PASSWORD));
+        http.perform(login("nobody", PASSWORD));
+
+        assertThat(audit.recorded()).containsExactly(
+                AuditRecord.of(AuditEvent.LOGIN_FAILED, Actor.user("ada")),
+                AuditRecord.of(AuditEvent.LOGIN_FAILED, Actor.user("disabled")),
+                AuditRecord.of(AuditEvent.LOGIN_FAILED, Actor.unknown()),
+                AuditRecord.of(AuditEvent.LOGIN_FAILED, Actor.unknown()));
+        assertThat(audit.recorded().toString()).doesNotContain(PASSWORD, "nobody");
+    }
+
+    /** Refusing would lock everybody out whenever the audit trail cannot be written. */
+    @Test
+    void logsInEvenIfTheLoginCannotBeRecorded(CapturedOutput output) throws Exception {
+        audit.breakIt();
+
+        http.perform(login("ada", PASSWORD)).andExpect(status().isNoContent()).andExpect(authenticated());
+        http.perform(login("ada", "not the password")).andExpect(status().isUnauthorized());
+        assertThat(output).contains("Could not add LOGIN to the audit trail", "Could not add LOGIN_FAILED to the audit "
+                + "trail").doesNotContain(PASSWORD);
     }
 
     /**

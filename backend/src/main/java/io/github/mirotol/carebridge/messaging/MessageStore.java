@@ -28,7 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class MessageStore {
 
-    private static final String COLUMNS = "id, status, received_at, type, source, control_id, duplicate_of, issues";
+    private static final String COLUMNS =
+            "id, status, received_at, type, source, control_id, duplicate_of, issues, sent_by";
 
     private static final MessageIssue REUSED_CONTROL_ID = MessageIssue.error(
             MessageIssue.Code.REUSED_CONTROL_ID, "MSH-10",
@@ -59,12 +60,22 @@ public class MessageStore {
      * returns, the message survives a crash.
      */
     public Claim save(byte[] payload, Duration lease) {
+        return save(payload, null, lease);
+    }
+
+    /**
+     * Like {@link #save(byte[], Duration)}, with the sender that sent it.
+     *
+     * @param sentBy the name of the sender token that the message came with, or null if there was none
+     */
+    public Claim save(byte[] payload, String sentBy, Duration lease) {
         return transaction.execute(status -> startAttempt(jdbc.sql("""
-                        insert into inbound_message (payload, due_at)
-                        values (:payload, now() + :lease * interval '1 millisecond')
+                        insert into inbound_message (payload, sent_by, due_at)
+                        values (:payload, :sentBy, now() + :lease * interval '1 millisecond')
                         returning id, received_at
                         """)
                 .param("payload", payload)
+                .param("sentBy", sentBy)
                 .param("lease", lease.toMillis())
                 .query((row, rowNumber) ->
                         new Claim(row.getObject("id", UUID.class), 1, 0, receivedAt(row), payload))
@@ -468,6 +479,7 @@ public class MessageStore {
                 row.getString("source"),
                 row.getString("control_id"),
                 row.getObject("duplicate_of", UUID.class),
-                List.of(json.readValue(row.getString("issues"), MessageIssue[].class)));
+                List.of(json.readValue(row.getString("issues"), MessageIssue[].class)),
+                row.getString("sent_by"));
     }
 }

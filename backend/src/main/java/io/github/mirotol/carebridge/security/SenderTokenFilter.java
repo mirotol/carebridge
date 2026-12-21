@@ -15,6 +15,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextHolderStrategy;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.Refusal;
+
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,11 +43,13 @@ final class SenderTokenFilter extends OncePerRequestFilter {
 
     private final SenderTokens tokens;
     private final SecurityConfiguration.ProblemAnswers answers;
+    private final AccessEvents events;
     private final SecurityContextHolderStrategy contexts = SecurityContextHolder.getContextHolderStrategy();
 
-    SenderTokenFilter(SenderTokens tokens, SecurityConfiguration.ProblemAnswers answers) {
+    SenderTokenFilter(SenderTokens tokens, SecurityConfiguration.ProblemAnswers answers, AccessEvents events) {
         this.tokens = tokens;
         this.answers = answers;
+        this.events = events;
     }
 
     @Override
@@ -59,6 +64,7 @@ final class SenderTokenFilter extends OncePerRequestFilter {
         if (sender.isEmpty()) {
             // Never the token, not even a part of it.
             log.warn("Refused a request with a sender token that is unknown or revoked");
+            events.refused(Actor.unknown(), Refusal.INVALID_TOKEN);
             answers.send(request, response, HttpStatus.UNAUTHORIZED,
                     "The sender token is unknown or has been revoked", SecurityConfiguration.INVALID_TOKEN);
             return;

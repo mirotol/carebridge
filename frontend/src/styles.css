@@ -664,3 +664,30 @@ main > section > :last-child {
     margin-bottom: 0.5rem;
   }
 }
+
+/* Audit trail */
+
+.audit-filter .fields label {
+  flex-basis: 14rem;
+}
+
+.audit-filter .fields a {
+  align-self: center;
+}
+
+.audit-actions {
+  margin: 0 0 0.75rem;
+}
+
+.audit .received {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit td a {
+  display: block;
+}
+
+.audit td code {
+  overflow-wrap: anywhere;
+}

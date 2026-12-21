@@ -31,12 +31,13 @@ Most of the work needs no patient data: the status, the faulty field and the rea
 
 - **This alone is not access control.** Since [ADR 20](0020-log-in-with-a-session-and-two-roles.md), the endpoints with
   patient data are for supervisors only, and an operator does not see the buttons that lead to it. Whoever can log in
-  as a supervisor can still read every patient. CareBridge does not record yet who has looked at what. That comes with
-  the audit trail of M7.
+  as a supervisor can still read every patient. Since [ADR 22](0022-keep-an-append-only-audit-trail.md), the audit
+  trail records who looked at what.
 - The search for a patient sends the name or record number as part of an API address. CareBridge does not log it, but a
   proxy in front of it might.
-- The FHIR server does log it. The HAPI image writes the parameters of every search to its log, names and record numbers
-  included. That is acceptable for synthetic data only.
+- The FHIR server logged it too: the HAPI image writes the parameters of every search in the address to its log. Since
+  [ADR 22](0022-keep-an-append-only-audit-trail.md), CareBridge sends searches for a name or a record number in the
+  body of a batch, which the log leaves out. The FHIR server still stores each search in its own database.
 - The address of a patient's screen contains the FHIR server's ID for that person, and it stays in the browser history.
 - Some messages have no stored record number, so their patient cannot be looked up: those rejected while they were read,
   those that repeat a control ID, and those from before CareBridge stored the number (migration `V7`).

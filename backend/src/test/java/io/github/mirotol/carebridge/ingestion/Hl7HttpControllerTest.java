@@ -1,11 +1,13 @@
 package io.github.mirotol.carebridge.ingestion;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -29,6 +31,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import io.github.mirotol.carebridge.audit.Actor;
+import io.github.mirotol.carebridge.audit.AuditEvent;
+import io.github.mirotol.carebridge.audit.TestAuditTrail;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
@@ -39,7 +44,7 @@ import io.github.mirotol.carebridge.security.TestSenderTokens;
 @WebMvcTest(Hl7HttpController.class)
 // A sender token, and no login or CSRF token: senders are not people with a browser. Who gets in at all is in
 // AccessRulesTest; this is about what the controller does with a sender that got in.
-@Import({SecurityConfiguration.class, TestSenderTokens.class, MessageParser.class})
+@Import({SecurityConfiguration.class, TestSenderTokens.class, TestAuditTrail.class, MessageParser.class})
 class Hl7HttpControllerTest {
 
     /** The sources are those in application.yaml. */
@@ -59,6 +64,9 @@ class Hl7HttpControllerTest {
     @MockitoBean
     private MessageIntake intake;
 
+    @Autowired
+    private TestAuditTrail.InMemory audit;
+
     /** A new name for each token, because the store lives as long as the application of the test. */
     private static final AtomicInteger SENDERS = new AtomicInteger();
 
@@ -67,6 +75,7 @@ class Hl7HttpControllerTest {
     @BeforeEach
     void createSender() {
         token = tokens.create("engine-" + SENDERS.incrementAndGet(), "hospital-a");
+        audit.clear();
     }
 
     private MockHttpServletRequestBuilder send(String message) {
@@ -84,7 +93,7 @@ class Hl7HttpControllerTest {
             "REJECTED, 422", "RETRY_PENDING, 202", "FAILED, 500"})
     void answersAccordingToTheOutcome(MessageStatus outcome, int expectedStatus) throws Exception {
         UUID id = UUID.randomUUID();
-        when(intake.receive(any())).thenReturn(message(id, outcome));
+        when(intake.receive(any(), any())).thenReturn(message(id, outcome));
 
         http.perform(send(HOSPITAL_A))
                 .andExpect(status().is(expectedStatus))
@@ -95,7 +104,7 @@ class Hl7HttpControllerTest {
     @Test
     void answersAReusedControlIdWithAConflict() throws Exception {
         UUID first = UUID.randomUUID();
-        when(intake.receive(any())).thenReturn(new InboundMessage(
+        when(intake.receive(any(), any())).thenReturn(new InboundMessage(
                 UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, null, "hospital-a", "MSG1", first, List.of()));
 
         http.perform(send(HOSPITAL_A))
@@ -106,7 +115,7 @@ class Hl7HttpControllerTest {
     @Test
     void describesEachIssueOnce() throws Exception {
         var issue = MessageIssue.error(MessageIssue.Code.MISSING_VALUE, "PID-3", "There is no medical record number");
-        when(intake.receive(any())).thenReturn(new InboundMessage(
+        when(intake.receive(any(), any())).thenReturn(new InboundMessage(
                 UUID.randomUUID(), MessageStatus.REJECTED, Instant.EPOCH, null, null, null, null, List.of(issue)));
 
         http.perform(send(HOSPITAL_A))
@@ -117,7 +126,7 @@ class Hl7HttpControllerTest {
 
     @Test
     void acceptsAMessageOfExactlyTheMaximumSize() throws Exception {
-        when(intake.receive(any())).thenReturn(message(UUID.randomUUID(), MessageStatus.RECEIVED));
+        when(intake.receive(any(), any())).thenReturn(message(UUID.randomUUID(), MessageStatus.RECEIVED));
 
         byte[] message = new byte[MessageIntake.MAX_MESSAGE_BYTES];
         byte[] header = HOSPITAL_A.getBytes(StandardCharsets.US_ASCII);
@@ -161,6 +170,32 @@ class Hl7HttpControllerTest {
         verifyNoInteractions(intake);
         // Nothing from the message, which may hold patient data.
         assertThat(answer).doesNotContain("LAB1", "12345", "Example", "Ada");
+        assertThat(audit.recorded()).singleElement().satisfies(entry -> {
+            assertThat(entry.event()).isEqualTo(AuditEvent.MESSAGE_REFUSED);
+            assertThat(entry.actor()).isEqualTo(Actor.sender("engine-" + SENDERS.get()));
+            assertThat(entry.detail()).isEqualTo("a source that the token may not send for");
+            assertThat(entry.toString()).doesNotContain(token, "LAB1", "12345", "Example");
+        });
+    }
+
+    @Test
+    void refusesTheMessageEvenIfTheRefusalCannotBeRecorded() throws Exception {
+        audit.breakIt();
+
+        http.perform(send(LABORATORY)).andExpect(status().isForbidden());
+        verifyNoInteractions(intake);
+    }
+
+    /** Saved with the message, by the name of the token. */
+    @Test
+    void passesOnWhoSentTheMessage() throws Exception {
+        when(intake.receive(any(), any())).thenReturn(message(UUID.randomUUID(), MessageStatus.RECEIVED));
+
+        http.perform(send(HOSPITAL_A)).andExpect(status().isAccepted());
+
+        verify(intake).receive(any(), eq("engine-" + SENDERS.get()));
+        // Accepted messages are not in the audit trail: the message says who sent it.
+        assertThat(audit.recorded()).isEmpty();
     }
 
     @ParameterizedTest
@@ -179,7 +214,7 @@ class Hl7HttpControllerTest {
     @Test
     void takesAMessageFromAnyOfTheSourcesOfTheToken() throws Exception {
         token = tokens.create("engine-" + SENDERS.incrementAndGet(), "hospital-a", "hospital-a-lab");
-        when(intake.receive(any())).thenReturn(message(UUID.randomUUID(), MessageStatus.RECEIVED));
+        when(intake.receive(any(), any())).thenReturn(message(UUID.randomUUID(), MessageStatus.RECEIVED));
 
         http.perform(send(HOSPITAL_A)).andExpect(status().isAccepted());
         http.perform(send(LABORATORY)).andExpect(status().isAccepted());

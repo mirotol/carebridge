@@ -30,7 +30,8 @@ starter](https://docs.spring.io/spring-boot/reference/web/spring-security.html) 
 | List messages, see their problems and attempts, retry | Yes | Yes |
 | See the original message, find the patient of a message | No | Yes |
 | Search patients, see their visits and lab results | No | Yes |
-| Later: approve a corrected birth date, read the audit trail | No | Yes |
+| Read the audit trail ([ADR 22](0022-keep-an-append-only-audit-trail.md)) | No | Yes |
+| Later: approve a corrected birth date | No | Yes |
 
 That follows ADR 13: the screens without patient data are for everybody who works with messages, and patient data is
 for fewer people. The rules are in one place, `SecurityConfiguration`, by address. **Every address that is not listed
@@ -106,6 +107,7 @@ send. MLLP is not HTTP, and none of this applies to it.
 - There is no TLS. On the loopback address that is acceptable. Across a network, passwords and session cookies would
   travel in plain text, so the cookie is not marked `Secure` yet.
 - There is a single factor, the password. A second one, such as a code from an app, is not planned.
-- Who pressed retry, or who looked at which patient, is not recorded yet. That is PR 3 of M7, the audit trail.
+- Who pressed retry, or who looked at which patient, was not recorded at first. Since [ADR
+  22](0022-keep-an-append-only-audit-trail.md), the audit trail records it, and every login and logout.
 - The roles are checked by address, not in the code behind it. A new endpoint is refused until it has a rule, and the
   tests list every endpoint for every role.
