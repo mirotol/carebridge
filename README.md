@@ -19,34 +19,39 @@ HL7 v2 admissions, updates, discharges and lab results work from end to end: a m
 FHIR and written to the FHIR server. The mapping documents for [admissions, updates and
 discharges](docs/mappings/adt-a01.md) and for [lab results](docs/mappings/oru-r01.md) show how each field is translated.
 
-Three walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the messages
-and tries again by itself. When [a laboratory corrects a result](docs/correction-walkthrough.md), the record shows that
-there was a wrong one. [A real interface engine](docs/engine-walkthrough.md) sends messages over MLLP, some of them in
-the wrong order, and passes CareBridge's answers back.
+The [guided demo](docs/demo-walkthrough.md) shows the secured CareBridge in about ten minutes: one script sends the
+story of a patient and creates two users, and you see as an operator and as a supervisor what each may do, approve an
+update, and find it all in the audit trail.
 
-| Works today | Planned |
-|---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | A guided demo |
-| Reproducible synthetic dataset | |
-| Patient search by name or identifier; a patient's visits and lab results | |
-| HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
-| Tried with a real interface engine, [Open Integration Engine](docs/engine-walkthrough.md), over MLLP | |
-| HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again | |
-| Rejections that name the faulty fields; repeated messages detected | |
-| Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
-| Updates and discharges (ADT^A08 and ADT^A03); [a visit that has ended is not reopened by accident](docs/adr/0019-reopen-a-visit-only-when-told.md) | |
-| Patient and visit matched, validated and written in one transaction; unclear matches rejected | |
-| Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) | |
-| Automatic retries after an outage, a crash or a lost response, without writing anything twice | |
-| Messages for one patient written in order; manual retry that cannot undo newer data | |
-| Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) | |
-| Operator UI: message list with filters, and for each message its problems, attempts and original text | |
-| Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results | |
-| [A login with two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md): operators work with messages, supervisors also see patient data | |
-| [A token for each sending system](docs/adr/0021-give-each-sender-a-token.md), for its own sources only | |
-| [An audit trail](docs/adr/0022-keep-an-append-only-audit-trail.md) of who saw which patient, pressed retry, logged in or changed a user, which the database will not let anybody change | |
-| [A supervisor approves an update with another birth date](docs/adr/0023-let-a-supervisor-approve-another-birth-date.md), which is otherwise rejected in case it is about somebody else | |
-| Tests against a real FHIR server and databases in containers, and of the main paths in a real browser | |
+Three more walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the
+messages and tries again by itself. When [a laboratory corrects a result](docs/correction-walkthrough.md), the record
+shows that there was a wrong one. [A real interface engine](docs/engine-walkthrough.md) sends messages over MLLP, some
+of them in the wrong order, and passes CareBridge's answers back.
+
+| Works today |
+|---|
+| FHIR R4 server on PostgreSQL, started and seeded with one command |
+| Reproducible synthetic dataset |
+| Patient search by name or identifier; a patient's visits and lab results |
+| HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked |
+| Tried with a real interface engine, [Open Integration Engine](docs/engine-walkthrough.md), over MLLP |
+| HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again |
+| Rejections that name the faulty fields; repeated messages detected |
+| Admissions mapped to FHIR, including codes, time zones and fields left out or deleted |
+| Updates and discharges (ADT^A08 and ADT^A03); [a visit that has ended is not reopened by accident](docs/adr/0019-reopen-a-visit-only-when-told.md) |
+| Patient and visit matched, validated and written in one transaction; unclear matches rejected |
+| Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
+| Automatic retries after an outage, a crash or a lost response, without writing anything twice |
+| Messages for one patient written in order; manual retry that cannot undo newer data |
+| Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) |
+| Operator UI: message list with filters, and for each message its problems, attempts and original text |
+| Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results |
+| [A login with two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md): operators work with messages, supervisors also see patient data |
+| [A token for each sending system](docs/adr/0021-give-each-sender-a-token.md), for its own sources only |
+| [An audit trail](docs/adr/0022-keep-an-append-only-audit-trail.md) of who saw which patient, pressed retry, logged in or changed a user, which the database will not let anybody change |
+| [A supervisor approves an update with another birth date](docs/adr/0023-let-a-supervisor-approve-another-birth-date.md), which is otherwise rejected in case it is about somebody else |
+| A [guided demo](docs/demo-walkthrough.md) that a script prepares |
+| Tests against a real FHIR server and databases in containers, and of the main paths in a real browser |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
 
@@ -112,6 +117,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Log in with a session, and give each user one of two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
 - [Give each sending system a token for its own sources](docs/adr/0021-give-each-sender-a-token.md)
 - [Keep an audit trail that can only be added to](docs/adr/0022-keep-an-append-only-audit-trail.md)
+- [Let a supervisor approve another birth date](docs/adr/0023-let-a-supervisor-approve-another-birth-date.md)
 
 ## Run it
 
@@ -437,7 +443,7 @@ backend/    Java application
 frontend/   operator UI (React, TypeScript)
 infra/      Docker Compose stack, and the interface engine for a walkthrough
 fixtures/   synthetic data
-scripts/    start, seed, regenerate fixtures, manage users and sender tokens
+scripts/    start, seed, regenerate fixtures, manage users and sender tokens, prepare the demo
 docs/       roadmap, decision records, mapping documents, walkthroughs, screenshots
 ```
 

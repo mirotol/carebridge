@@ -11,7 +11,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M4 Operator UI** | Message list and detail, retry button, patient view | Done |
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
-| **M7 Secured demo** | Login, audit trail and a guided demo | In progress |
+| **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
 
 ## Left out of M4
 
@@ -77,19 +77,25 @@ happens to such messages today. None of these has a milestone yet:
   kept out of that log? CareBridge [sends those searches in the body](adr/0022-keep-an-append-only-audit-trail.md) of
   a batch, which the log leaves out. A test with the real server checks it.
 
-## Left out of M7 so far
+## Left out of M7
 
-[ADR 21](adr/0021-give-each-sender-a-token.md) says what happens today. None of these has a milestone yet:
+[ADR 20](adr/0020-log-in-with-a-session-and-two-roles.md) to [ADR 23](adr/0023-let-a-supervisor-approve-another-birth-date.md)
+and the README's [security limits](../README.md#security-limits) say what happens today. None of these has a milestone
+yet:
 
-- Sender tokens that expire, or a reminder to rotate them.
-- A limit on how often somebody may try a token or a password.
+- A limit on how often somebody may try a password or a token, and locking an account after failures.
+- TLS for the UI, the API and MLLP. Until then, every service listens on the loopback address only, and the session
+  cookie cannot be marked `Secure`.
+- A second factor, such as a code from an app.
 - A login for MLLP. It needs TLS with certificates for both sides, like MLLP over TLS in M6.
+- Sender tokens that expire, or a reminder to rotate them.
+- Sessions that survive a restart, and ending the open sessions of a user who is disabled.
+- Approving an admission or lab results with another birth date, a second approver, and a note with the approval. An
+  approval lasts for one attempt: if that attempt fails, the update is rejected again.
 - Retention of the audit trail, a database role that may only add to it, and a hash chain that shows a changed entry
-  ([ADR 22](adr/0022-keep-an-append-only-audit-trail.md)).
+  ([ADR 22](adr/0022-keep-an-append-only-audit-trail.md)). A user who gets `403` is not an entry.
 - Order numbers of lab results in the FHIR server's log, and the searches that the FHIR server stores in its own
-  database.
-- Approving an admission or lab results with another birth date, a second approver, and a note with the approval
-  ([ADR 23](adr/0023-let-a-supervisor-approve-another-birth-date.md)).
+  database (`hfj_search`).
 
 ## Out of scope for now
 
