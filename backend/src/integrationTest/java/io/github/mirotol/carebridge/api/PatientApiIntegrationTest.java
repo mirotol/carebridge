@@ -19,6 +19,7 @@ import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,6 +36,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -47,6 +49,8 @@ import io.github.mirotol.carebridge.fhir.PatientDetails;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.fhir.Visit;
+import io.github.mirotol.carebridge.security.Role;
+import io.github.mirotol.carebridge.security.TestLogins;
 
 /**
  * Looks up patients, their visits and their lab results over HTTP, with a real FHIR server. Each test uses its own patients,
@@ -86,10 +90,21 @@ class PatientApiIntegrationTest {
     }
 
     @Autowired
+    private RestTestClient server;
+
+    /** Logged in as a supervisor, who may call every endpoint. Who may call what is in AccessRulesTest. */
     private RestTestClient http;
 
     @Autowired
     private IGenericClient fhir;
+
+    @Autowired
+    private JdbcClient jdbc;
+
+    @BeforeEach
+    void logIn() {
+        http = TestLogins.as(Role.SUPERVISOR, server, jdbc);
+    }
 
     @Test
     void showsTheVisitOfAnAdmission(CapturedOutput output) throws IOException {

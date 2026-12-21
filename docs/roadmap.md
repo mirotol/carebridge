@@ -11,7 +11,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M4 Operator UI** | Message list and detail, retry button, patient view | Done |
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
-| **M7 Secured demo** | Login, audit trail and a guided demo | Planned |
+| **M7 Secured demo** | Login, audit trail and a guided demo | In progress |
 
 ## Left out of M4
 
@@ -60,8 +60,12 @@ happens to such messages today. None of these has a milestone yet:
   recorded](adr/0018-judge-age-by-the-recorded-time.md). Can the visit in an overtaken message still be used? Yes,
   without the patient's outdated data.
 - **M7:** An update that corrects a birth date is rejected, because it could be about somebody else. Who may approve it?
-- **M7:** Wrong credentials count as a permanent failure. What should happen to messages when a login expires?
-- **M7:** Who may see original messages? Today it is everybody who can open the UI.
+  A supervisor, since only supervisors see patient data. How the approval works is still open.
+- **M7, answered:** Wrong credentials count as a permanent failure. What should happen to messages when a login
+  expires? Nothing changes yet: the FHIR server [still has no login](adr/0010-retry-from-the-database.md), only the
+  people who use CareBridge do. It has to be decided if the FHIR server ever gets one.
+- **M7, answered:** Who may see original messages? [Supervisors only](adr/0020-log-in-with-a-session-and-two-roles.md).
+  Operators see a message's status, problems and attempts, but no patient data.
 - **M7:** Who pressed retry? CareBridge records every attempt, but not who started it.
 - **M7:** The FHIR server [logs the names and record numbers](adr/0013-show-patient-data-only-on-request.md) that
   CareBridge searches for. How can they be kept out of that log?

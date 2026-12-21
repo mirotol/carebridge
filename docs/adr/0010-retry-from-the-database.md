@@ -50,7 +50,9 @@ do not all return at once. After 100 attempts the message is `FAILED`, and a per
 - After a crash, a message can wait for up to 15 minutes, and so can the later messages for that patient. It was five
   minutes before lab results came.
 - One worker handles one message at a time. A large backlog clears slowly, and more workers could share it.
-- Wrong credentials (401, 403) count as permanent. When authentication is added (M7), an expired login would fail every
-  message, so this has to be reconsidered.
+- Wrong credentials (401, 403) count as permanent. If the FHIR server ever asks CareBridge to log in, an expired login
+  would fail every message, so this has to be reconsidered then. [ADR 20](0020-log-in-with-a-session-and-two-roles.md)
+  gave people a login to CareBridge, but the FHIR server still has none and stays on the loopback address, so this
+  stays as it is.
 - Nobody is told that a message has failed. The operator UI lists it under "Needs attention", but somebody has to look
   there.

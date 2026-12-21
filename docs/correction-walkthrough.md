@@ -3,7 +3,8 @@
 This shows what happens when a laboratory reports a wrong value and corrects it. It begins with results that arrive
 before the patient's admission. It takes a few minutes.
 
-Start everything [as the README describes](../README.md#run-it), and open the operator UI at <http://127.0.0.1:8080>.
+Start everything [as the README describes](../README.md#run-it), with a supervisor among the users, and open the
+operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this walkthrough looks at a patient.
 Run the commands from the repository root.
 
 The messages are about the same patient and the same order:

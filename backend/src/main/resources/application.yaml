@@ -23,8 +23,21 @@ spring:
           no-cache: true
 
 server:
-  # Loopback only until the API has authentication.
+  # Loopback only. The API has a login, but no TLS yet, and HL7 over HTTP stays open until senders have tokens.
   address: 127.0.0.1
+  servlet:
+    session:
+      # Logged out after this long without a request. The operator UI also logs out after this long without any
+      # input, because its polling would otherwise keep the session alive. Short, because the screen can show
+      # patient data, and somebody may walk away from it.
+      timeout: 15m
+      # Never put the session ID in an address, where it would end up in the history and in logs.
+      tracking-modes: cookie
+      cookie:
+        # Out of reach of JavaScript, so that a script injected into the page cannot steal the session.
+        http-only: true
+        # Not sent with requests that another site starts, which also guards against cross-site request forgery.
+        same-site: strict
 
 carebridge:
   fhir:

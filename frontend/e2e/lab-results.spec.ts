@@ -1,5 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 
+import { logIn } from './login'
+
 // New numbers every time, because CareBridge would recognize a repeated control ID and find an earlier patient.
 const run = Date.now()
 const RECORD_NUMBER = `L${run}`
@@ -29,7 +31,7 @@ async function potassium(page: Page) {
   return page.getByRole('region', { name: 'Lab results' }).getByRole('row').filter({ hasText: 'Potassium' })
 }
 
-test('an operator sees a lab result, and later that it was corrected', async ({ page, request }) => {
+test('a supervisor sees a lab result, and later that it was corrected', async ({ page, request }) => {
   async function send(segments: string[]) {
     const answer = await request.post('/api/messages/hl7', {
       headers: { 'Content-Type': 'application/hl7-v2' },
@@ -47,7 +49,8 @@ test('an operator sees a lab result, and later that it was corrected', async ({ 
     ),
   )
 
-  await page.goto('/')
+  // A supervisor, because the test looks at the original message and the patient.
+  await logIn(page, 'SUPERVISOR')
   const message = page.getByRole('row').filter({ hasText: `LAB${run}` })
   await expect(message).toContainText('Lab results')
   await message.getByRole('link').click()

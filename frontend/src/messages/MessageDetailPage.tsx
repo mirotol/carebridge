@@ -6,6 +6,7 @@ import { fetchMessageDetails, type InboundMessage, type MessageIssue, type Proce
 import { NotFound } from '../NotFound'
 import { POLL_INTERVAL_MS } from '../queryClient'
 import { Loading, NotReachable, OutOfDate } from '../Refreshing'
+import { useUser } from '../session/Session'
 import { Time } from '../time'
 import { MessagePatients } from './MessagePatients'
 import { OriginalMessage } from './OriginalMessage'
@@ -21,6 +22,7 @@ export function MessageDetailPage() {
 }
 
 function MessageDetail({ id }: { id: string }) {
+  const user = useUser()
   const retry = useRetry(id)
   const details = useQuery({
     queryKey: ['message', id],
@@ -77,8 +79,20 @@ function MessageDetail({ id }: { id: string }) {
         </dd>
       </dl>
       <Problems issues={message.issues} />
-      <MessagePatients message={message} />
-      <Original id={message.id} />
+      {user.role === 'SUPERVISOR' ? (
+        <>
+          <MessagePatients message={message} />
+          <Original id={message.id} />
+        </>
+      ) : (
+        <section>
+          <h2>Patient data</h2>
+          <p>
+            The patient of this message and the original text are shown only to supervisors. The problems above name the
+            fields without their contents.
+          </p>
+        </section>
+      )}
       <Attempts attempts={attempts} finished={!isUnfinished(message)} />
     </>
   )

@@ -7,6 +7,7 @@ window.scrollTo = () => {}
 
 afterEach(() => {
   cleanup()
+  document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })

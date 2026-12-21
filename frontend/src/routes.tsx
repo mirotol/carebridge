@@ -7,25 +7,42 @@ import { NotFound } from './NotFound'
 import { PatientPage } from './patients/PatientPage'
 import { PatientSearchPage } from './patients/PatientSearchPage'
 import { SearchMemory } from './patients/SearchMemory'
+import { LoginPage } from './session/LoginPage'
+import { SessionRoot } from './session/Session'
+import { SupervisorOnly } from './session/SupervisorOnly'
 
-/** A new path must also be added to OperatorUiRoutes in the backend. Otherwise it cannot be reloaded. */
+/**
+ * A new path must also be added to OperatorUiRoutes in the backend, and SecurityConfiguration must let everybody
+ * open it. Otherwise it cannot be reloaded.
+ */
 export const routes: RouteObject[] = [
   {
     path: '/',
-    Component: Layout,
+    Component: SessionRoot,
     children: [
-      { index: true, element: <Navigate to="/messages" replace /> },
-      { path: 'messages', Component: MessageListPage },
-      { path: 'messages/:id', Component: MessageDetailPage },
+      { path: 'login', Component: LoginPage },
       {
-        path: 'patients',
-        Component: SearchMemory,
+        Component: Layout,
         children: [
-          { index: true, Component: PatientSearchPage },
-          { path: ':id', Component: PatientPage },
+          { index: true, element: <Navigate to="/messages" replace /> },
+          { path: 'messages', Component: MessageListPage },
+          { path: 'messages/:id', Component: MessageDetailPage },
+          {
+            path: 'patients',
+            Component: SupervisorOnly,
+            children: [
+              {
+                Component: SearchMemory,
+                children: [
+                  { index: true, Component: PatientSearchPage },
+                  { path: ':id', Component: PatientPage },
+                ],
+              },
+            ],
+          },
+          { path: '*', element: <NotFound title="Page not found">There is nothing at this address.</NotFound> },
         ],
       },
-      { path: '*', element: <NotFound title="Page not found">There is nothing at this address.</NotFound> },
     ],
   },
 ]

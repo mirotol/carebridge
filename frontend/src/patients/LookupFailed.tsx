@@ -1,4 +1,4 @@
-import { FhirServerUnavailable } from '../api'
+import { FhirServerUnavailable, NotAllowed } from '../api'
 
 interface Props {
   what: string
@@ -14,7 +14,9 @@ export function LookupFailed({ what, error, onTryAgain }: Props) {
         <strong>{what} could not be loaded.</strong>{' '}
         {error instanceof FhirServerUnavailable
           ? 'The FHIR server, which holds the patients, is unavailable. CareBridge itself is running.'
-          : 'CareBridge could not be reached or answered with an error.'}
+          : error instanceof NotAllowed
+            ? 'CareBridge does not allow this for your role. Patient data is for supervisors.'
+            : 'CareBridge could not be reached or answered with an error.'}
       </p>
       <button type="button" onClick={onTryAgain}>
         Try again

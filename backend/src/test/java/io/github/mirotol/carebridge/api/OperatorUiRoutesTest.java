@@ -9,14 +9,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.security.SecurityConfiguration;
 
 @WebMvcTest(MessageController.class)
+@Import(SecurityConfiguration.class)
 class OperatorUiRoutesTest {
 
     @Autowired
@@ -30,6 +34,7 @@ class OperatorUiRoutesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
+            "/login",
             "/messages",
             "/messages?show=needs-attention",
             "/messages/3f0c1a52-7c1e-4b7a-9f0e-2d6b8a1c4e5f",
@@ -37,6 +42,7 @@ class OperatorUiRoutesTest {
             "/messages/not-an-id",
             "/patients",
             "/patients/73ce888a-1c46-3680-1655-5a982efc222d"})
+    // Without a login, because the page holds no data and shows the login itself.
     void opensTheOperatorUi(String path) throws Exception {
         http.perform(get(path).accept(MediaType.TEXT_HTML))
                 .andExpect(status().isOk())
@@ -45,9 +51,11 @@ class OperatorUiRoutesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/api", "/api/nothing", "/api/messages/3f0c1a52-7c1e-4b7a-9f0e-2d6b8a1c4e5f/nothing", "/nothing"})
-    void answersAnUnknownPathWithNotFoundAndNeverWithThePage(String path) throws Exception {
+    // Refused like every address that has no rule, so that nobody can tell an unknown one from one that is closed.
+    @WithMockUser(roles = "SUPERVISOR")
+    void refusesAnUnknownPathAndNeverAnswersWithThePage(String path) throws Exception {
         http.perform(get(path).accept(MediaType.TEXT_HTML, MediaType.ALL))
-                .andExpect(status().isNotFound())
+                .andExpect(status().isForbidden())
                 .andExpect(forwardedUrl(null))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
     }

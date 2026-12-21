@@ -16,6 +16,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
@@ -30,8 +32,12 @@ import io.github.mirotol.carebridge.fhir.PatientIdentifier;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.fhir.Visit;
+import io.github.mirotol.carebridge.security.SecurityConfiguration;
 
 @WebMvcTest(PatientController.class)
+@Import(SecurityConfiguration.class)
+// Who may call what is in AccessRulesTest. Patient data is for supervisors.
+@WithMockUser(roles = "SUPERVISOR")
 class PatientControllerTest {
 
     private static final PatientIdentifier MRN = new PatientIdentifier("http://hospital.example/mrn", "12345");

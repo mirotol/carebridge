@@ -165,11 +165,120 @@ const FHIR_TIMEOUT_MS = 40_000
 /** CareBridge is running, but the FHIR server did not answer it. */
 export class FhirServerUnavailable extends Error {}
 
+/** Nobody is logged in, or the session has ended. Whoever listens with onNotLoggedIn has been told. */
+export class NotLoggedIn extends Error {}
+
+/** The user is logged in, but their role does not allow this, or the request had no valid CSRF token. */
+export class NotAllowed extends Error {}
+
+let notLoggedIn: () => void = () => {}
+
+/** Called whenever CareBridge answers 401, so that the UI can drop what it shows and ask for a login. */
+export function onNotLoggedIn(listener: () => void) {
+  notLoggedIn = listener
+}
+
+/** Turns the answers that every request can get into errors. */
+function checkAccess(response: Response): Response {
+  if (response.status === 401) {
+    notLoggedIn()
+    throw new NotLoggedIn('Not logged in')
+  }
+  if (response.status === 403) {
+    throw new NotAllowed('Not allowed')
+  }
+  return response
+}
+
 async function request(path: string, signal: AbortSignal, timeout = TIMEOUT_MS): Promise<Response> {
-  return fetch(path, {
+  const response = await fetch(path, {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
   })
+  return checkAccess(response)
+}
+
+export type Role = 'OPERATOR' | 'SUPERVISOR'
+
+export interface CurrentUser {
+  userName: string
+  role: Role
+  /** The UI logs out after this long without any input. Its own polling would keep the session alive. */
+  idleTimeoutSeconds: number
+}
+
+/**
+ * The token that CareBridge sets in a cookie and expects back in a header for everything that changes something.
+ * Another site can neither read the cookie nor set the header, so it cannot send a request in the user's name.
+ */
+function csrfToken(): string | null {
+  const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='))
+  return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : null
+}
+
+function post(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = csrfToken()
+  return fetch(path, {
+    ...init,
+    method: 'POST',
+    cache: 'no-store',
+    headers: { ...init.headers, ...(token ? { 'X-XSRF-TOKEN': token } : {}) },
+  })
+}
+
+/**
+ * Who is logged in, or null if nobody is. Every answer also brings a CSRF token, which is why this is asked again
+ * after a login and a logout: both throw the old token away.
+ */
+export async function fetchSession(signal?: AbortSignal): Promise<CurrentUser | null> {
+  const response = await fetch('/api/session', {
+    cache: 'no-store',
+    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(TIMEOUT_MS)]),
+  })
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok) {
+    throw new Error(`/api/session answered ${response.status}`)
+  }
+  return response.json()
+}
+
+export type LoginAnswer = { kind: 'logged-in'; user: CurrentUser } | { kind: 'refused' }
+
+/** The answer says only that the name or the password is wrong, never which. */
+export async function logIn(userName: string, password: string): Promise<LoginAnswer> {
+  const body = new URLSearchParams({ username: userName, password })
+  const send = () => post('/api/login', { body, signal: AbortSignal.timeout(TIMEOUT_MS) })
+  if (csrfToken() === null) {
+    await fetchSession()
+  }
+  let response = await send()
+  if (response.status === 403) {
+    // The token was missing or old. The answer to this brings a new one.
+    await fetchSession()
+    response = await send()
+  }
+  if (response.status === 401) {
+    return { kind: 'refused' }
+  }
+  if (!response.ok) {
+    throw new Error(`The login was answered with ${response.status}`)
+  }
+  const user = await fetchSession()
+  if (user === null) {
+    throw new Error('The login worked, but the session is gone')
+  }
+  return { kind: 'logged-in', user }
+}
+
+/** Ends the session on the server, and gets a new CSRF token for the next login. */
+export async function logOut(): Promise<void> {
+  try {
+    await post('/api/logout', { signal: AbortSignal.timeout(TIMEOUT_MS) })
+  } finally {
+    await fetchSession().catch(() => null)
+  }
 }
 
 async function requestOk(path: string, signal: AbortSignal): Promise<Response> {
@@ -219,7 +328,11 @@ export async function fetchOriginal(id: string, signal: AbortSignal): Promise<st
   return response.text()
 }
 
-export type RetryAnswer = { kind: 'tried'; message: InboundMessage } | { kind: 'refused'; reason: string }
+export type RetryAnswer =
+  | { kind: 'tried'; message: InboundMessage }
+  | { kind: 'refused'; reason: string }
+  /** CareBridge did not let the request in, so nothing was tried. */
+  | { kind: 'not-allowed'; reason: string }
 
 /**
  * Makes one attempt to process a failed message, which can take minutes if the FHIR server is slow. An error does
@@ -227,11 +340,12 @@ export type RetryAnswer = { kind: 'tried'; message: InboundMessage } | { kind: '
  */
 export async function retryMessage(id: string): Promise<RetryAnswer> {
   const path = `/api/messages/${encodeURIComponent(id)}/retry`
-  const response = await fetch(path, { method: 'POST', signal: AbortSignal.timeout(FHIR_TIMEOUT_MS) })
-  if (response.status === 409) {
+  const response = await post(path, { signal: AbortSignal.timeout(FHIR_TIMEOUT_MS) })
+  if (response.status === 409 || response.status === 403) {
     const problem: { detail: string } = await response.json()
-    return { kind: 'refused', reason: problem.detail }
+    return { kind: response.status === 409 ? 'refused' : 'not-allowed', reason: problem.detail }
   }
+  checkAccess(response)
   if (!response.ok) {
     throw new Error(`${path} answered ${response.status}`)
   }

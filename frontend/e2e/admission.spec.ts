@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 
-test('an operator follows an admission from the message to the visit', async ({ page, request }) => {
+import { logIn } from './login'
+
+test('a supervisor follows an admission from the message to the visit', async ({ page, request }) => {
   // New numbers every time, because CareBridge would recognize a repeated control ID and find an earlier patient.
   const run = Date.now()
   const controlId = `MSG${run}`
@@ -21,7 +23,8 @@ test('an operator follows an admission from the message to the visit', async ({ 
   })
   expect(answer.status(), await answer.text()).toBe(201)
 
-  await page.goto('/')
+  // A supervisor, because the test looks at the original message and the patient.
+  await logIn(page, 'SUPERVISOR')
   await page.getByRole('link', { name: controlId }).click()
   await expect(page.getByRole('heading', { name: `Message ${controlId}` })).toBeVisible()
 

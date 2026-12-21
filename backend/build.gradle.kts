@@ -73,6 +73,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("ca.uhn.hapi:hapi-base:$hapiHl7v2Version")
     implementation("ca.uhn.hapi:hapi-structures-v251:$hapiHl7v2Version")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
@@ -84,8 +85,10 @@ dependencies {
     runtimeOnly("ca.uhn.hapi.fhir:hapi-fhir-caching-caffeine:$hapiFhirVersion")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-test")
     "integrationTestImplementation"(springBom)
     "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-webmvc-test")
+    "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-security-test")
     "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-jdbc")
     "integrationTestImplementation"("org.springframework.boot:spring-boot-testcontainers")
 }
