@@ -50,6 +50,7 @@ import eu.rekawek.toxiproxy.Proxy;
 import eu.rekawek.toxiproxy.ToxiproxyClient;
 import eu.rekawek.toxiproxy.model.ToxicDirection;
 import io.github.mirotol.carebridge.ComposeFile;
+import io.github.mirotol.carebridge.fhir.FhirRequests;
 import io.github.mirotol.carebridge.fhir.FhirStack;
 import io.github.mirotol.carebridge.messaging.Claim;
 import io.github.mirotol.carebridge.messaging.ClaimLostException;
@@ -685,8 +686,7 @@ class RecoveryIntegrationTest {
 
         @Override
         public void interceptRequest(IHttpRequest request) {
-            // Lab results are also searched with a POST.
-            if (request.getHttpVerbName().equals("POST") && !request.getUri().contains("_search")) {
+            if (FhirRequests.isWrite(request)) {
                 try {
                     connection.toxics().timeout("lose-response", ToxicDirection.DOWNSTREAM, 0);
                 } catch (IOException e) {

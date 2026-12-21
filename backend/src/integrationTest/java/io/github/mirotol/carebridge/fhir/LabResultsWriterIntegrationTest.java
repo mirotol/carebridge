@@ -132,7 +132,7 @@ class LabResultsWriterIntegrationTest {
 
             @Override
             public void interceptRequest(IHttpRequest request) {
-                isWrite = isWrite(request);
+                isWrite = FhirRequests.isWrite(request);
             }
 
             @Override
@@ -593,7 +593,7 @@ class LabResultsWriterIntegrationTest {
     private static LabResultsWriter writerInterruptedBy(Runnable interruption) {
         var interrupted = new AtomicBoolean();
         return writerUsing(clientWith(new BeforeEachRequest(request -> {
-            if (isWrite(request) && interrupted.compareAndSet(false, true)) {
+            if (FhirRequests.isWrite(request) && interrupted.compareAndSet(false, true)) {
                 interruption.run();
             }
         })));
@@ -610,11 +610,6 @@ class LabResultsWriterIntegrationTest {
         public void interceptResponse(IHttpResponse response) {
             // Nothing to do.
         }
-    }
-
-    /** A search for many identifiers is a POST as well. */
-    private static boolean isWrite(IHttpRequest request) {
-        return request.getHttpVerbName().equals("POST") && !request.getUri().contains("_search");
     }
 
     /** A message for the patient and the visit with this name. */

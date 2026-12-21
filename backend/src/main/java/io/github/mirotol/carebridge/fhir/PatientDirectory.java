@@ -76,8 +76,11 @@ public class PatientDirectory {
                 visits.hasMore());
     }
 
+    /** The criterion is a name or a record number, so it goes in the body (see {@link SearchInBody}). */
     private PatientMatches findPatients(ICriterion<?> criterion) {
-        Results<Patient> patients = search(Patient.class, client.search().forResource(Patient.class).where(criterion));
+        // One more than is shown, to find out whether there are more.
+        Results<Patient> patients = resultsOf(Patient.class,
+                SearchInBody.execute(client, Patient.class, criterion, MAX_RESULTS + 1));
         return new PatientMatches(
                 patients.resources().stream().map(PatientSummaryMapper::toSummary).toList(), patients.hasMore());
     }
