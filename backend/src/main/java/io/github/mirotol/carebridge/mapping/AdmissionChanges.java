@@ -1,32 +1,26 @@
 package io.github.mirotol.carebridge.mapping;
 
-import org.hl7.fhir.r4.model.CodeableConcept;
-import org.hl7.fhir.r4.model.Coding;
-import org.hl7.fhir.r4.model.DateTimeType;
 import org.hl7.fhir.r4.model.DateType;
-import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
 import org.hl7.fhir.r4.model.HumanName;
 import org.hl7.fhir.r4.model.Patient;
-import org.hl7.fhir.r4.model.Reference;
 
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 
 /**
- * What an admission changes, in FHIR terms. It is applied to a resource, not turned into one, because
- * the patient may already exist: fields that the message does not mention must keep their values.
+ * What an admission, an update or a discharge changes, in FHIR terms. It is applied to a resource, not turned into
+ * one, because the patient may already exist: fields that the message does not mention must keep their values.
  * Applying it to an empty resource gives the mapping for a new one.
+ *
+ * @param visit null if the message is about the patient only
  */
 public record AdmissionChanges(
         AssignedIdentifier medicalRecordNumber,
         FieldValue<HumanName> name,
         FieldValue<String> birthDate,
         FieldValue<AdministrativeGender> gender,
-        AssignedIdentifier visitNumber,
-        PatientClass patientClass,
-        FieldValue<Coding> admissionType,
-        FieldValue<String> admittedAt) {
+        VisitChanges visit) {
 
     /** Whether somebody found by medical record number has a birth date that this patient cannot have. */
     public boolean contradictsBirthDateOf(Patient existing) {
@@ -59,28 +53,6 @@ public record AdmissionChanges(
             case FieldValue.Absent<AdministrativeGender>() -> { }
             case FieldValue.Deleted<AdministrativeGender>() -> patient.setGenderElement(null);
             case FieldValue.Present<AdministrativeGender>(var code) -> patient.setGender(code);
-        }
-    }
-
-    public void applyTo(Encounter encounter, Reference patient) {
-        if (encounter.getIdentifier().stream().noneMatch(known -> Identifiers.isSame(known, visitNumber))) {
-            encounter.addIdentifier(Identifiers.toIdentifier(visitNumber, "VN", "Visit number"));
-        }
-        encounter.setSubject(patient);
-        encounter.setClass_(patientClass.encounterClass().copy());
-        encounter.setStatus(patientClass.status());
-        switch (admissionType) {
-            case FieldValue.Absent<Coding>() -> { }
-            case FieldValue.Deleted<Coding>() -> encounter.setType(null);
-            case FieldValue.Present<Coding>(var coding) -> {
-                encounter.setType(null);
-                encounter.addType(new CodeableConcept(coding.copy()));
-            }
-        }
-        switch (admittedAt) {
-            case FieldValue.Absent<String>() -> { }
-            case FieldValue.Deleted<String>() -> encounter.getPeriod().setStartElement(null);
-            case FieldValue.Present<String>(var time) -> encounter.getPeriod().setStartElement(new DateTimeType(time));
         }
     }
 }

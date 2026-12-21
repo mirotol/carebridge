@@ -443,6 +443,176 @@ class RecoveryIntegrationTest {
     }
 
     @Test
+    void doesNotReopenAVisitWithALateAdmission() {
+        intake.receive(dischargeAt("1000", "ENDED", "ENDED-2", "V-ENDED", "Example"));
+
+        InboundMessage late = intake.receive(admissionAt("0900", "ENDED", "ENDED-1", "V-ENDED", "Example"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        assertEnded("V-ENDED");
+        assertThat(visit("V-ENDED").getMeta().getVersionId()).isEqualTo("1");
+    }
+
+    /** The update says nothing about the end, so the same two messages give the same result in either order. */
+    @Test
+    void endsTheVisitWhetherTheDischargeArrivesBeforeOrAfterANewerUpdate() {
+        intake.receive(admissionAt("0800", "INORDER", "INORDER-1", "V-INORDER", "Maiden"));
+        intake.receive(dischargeAt("0900", "INORDER", "INORDER-2", "V-INORDER", "Maiden"));
+        intake.receive(updateAt("1000", "INORDER", "INORDER-3", "V-INORDER", "Married"));
+
+        intake.receive(admissionAt("0800", "LATEEND", "LATEEND-1", "V-LATEEND", "Maiden"));
+        intake.receive(updateAt("1000", "LATEEND", "LATEEND-3", "V-LATEEND", "Married"));
+        InboundMessage late = intake.receive(dischargeAt("0900", "LATEEND", "LATEEND-2", "V-LATEEND", "Maiden"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        for (String name : List.of("INORDER", "LATEEND")) {
+            assertThat(familyNameOf(name)).isEqualTo("Married");
+            assertEnded("V-" + name);
+        }
+    }
+
+    @Test
+    void keepsAVisitOpenThatANewerUpdateHasReopened() {
+        intake.receive(admissionAt("0800", "REOPENED", "REOPENED-1", "V-REOPENED", "Maiden"));
+        intake.receive(withoutEnd(updateAt("1000", "REOPENED", "REOPENED-3", "V-REOPENED", "Married")));
+
+        InboundMessage late = intake.receive(dischargeAt("0900", "REOPENED", "REOPENED-2", "V-REOPENED", "Maiden"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1", "PV1-45");
+        assertThat(visit("V-REOPENED").getStatus()).isEqualTo(Encounter.EncounterStatus.INPROGRESS);
+        assertThat(visit("V-REOPENED").getPeriod().hasEnd()).isFalse();
+    }
+
+    @Test
+    void restartsAFailedDischargeForItsEndAfterANewerUpdate() throws IOException {
+        intake.receive(admissionAt("0800", "RESUME", "RESUME-1", "V-RESUME", "Maiden"));
+        InboundMessage discharge = receiveDuringOutage(dischargeAt("0900", "RESUME", "RESUME-2", "V-RESUME", "Maiden"));
+        giveUp(discharge.id());
+        assertThat(intake.receive(updateAt("1000", "RESUME", "RESUME-3", "V-RESUME", "Married")).status())
+                .isEqualTo(MessageStatus.SUCCEEDED);
+
+        InboundMessage restarted = intake.retry(discharge.id()).orElseThrow();
+
+        assertThat(restarted.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(restarted.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        assertThat(familyNameOf("RESUME")).isEqualTo("Married");
+        assertEnded("V-RESUME");
+    }
+
+    /** 2026-12-19 agrees with 08:15 on that day, and says less. */
+    @Test
+    void keepsTheKnownTimesIfAnUpdateHasALessPreciseOne() {
+        intake.receive(dischargeAt("0900", "DAY", "DAY-1", "V-DAY", "Example"));
+
+        InboundMessage update = intake.receive(text(updateAt("1000", "DAY", "DAY-2", "V-DAY", "Married"))
+                .replace("|202612190815\r", "|20261219\r").getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(update.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(update.issues()).isEmpty();
+        assertEnded("V-DAY");
+    }
+
+    /** HL7 asks for PV1-45 only if the discharge happened at another time than the event. */
+    @Test
+    void takesTheDischargeTimeFromTheEventIfThereIsNoOther() {
+        InboundMessage discharge = intake.receive(text(dischargeAt("0900", "EVENT", "EVENT-1", "V-EVENT", "Example"))
+                .replace("|202612190815|202612191640\r", "|202612190815\r")
+                .replace("EVN||202612180900\r", "EVN||202612180900||||202612191640\r")
+                .getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(discharge.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(discharge.issues()).isEmpty();
+        assertEnded("V-EVENT");
+    }
+
+    /** An empty PV1-45 says nothing, so only removing the end opens the visit again. */
+    @Test
+    void doesNotReopenAVisitWithANewerUpdateUnlessItRemovesTheEnd() {
+        intake.receive(admissionAt("0800", "AFTER", "AFTER-1", "V-AFTER", "Maiden"));
+        intake.receive(dischargeAt("0900", "AFTER", "AFTER-2", "V-AFTER", "Maiden"));
+
+        InboundMessage update = intake.receive(updateAt("1000", "AFTER", "AFTER-3", "V-AFTER", "Married"));
+
+        assertThat(update.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(update.issues()).isEmpty();
+        assertThat(familyNameOf("AFTER")).isEqualTo("Married");
+        assertEnded("V-AFTER");
+
+        intake.receive(withoutEnd(updateAt("1100", "AFTER", "AFTER-4", "V-AFTER", "Married")));
+        assertThat(visit("V-AFTER").getStatus()).isEqualTo(Encounter.EncounterStatus.INPROGRESS);
+        assertThat(visit("V-AFTER").getPeriod().hasEnd()).isFalse();
+    }
+
+    /** The admission system decides who is a patient, unlike the laboratory. */
+    @Test
+    void usesOnlyTheVisitOfALateAdmissionAfterAnUpdateThatCreatedThePatient() {
+        InboundMessage update = intake.receive(withoutVisit(updateAt("1000", "PERSON", "PERSON-2", "V-PERSON", "Married")));
+        assertThat(update.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(update.issues()).isEmpty();
+        assertThat(familyNameOf("PERSON")).isEqualTo("Married");
+        assertThat(find(Encounter.class, "https://hospital-a.example/visit|V-PERSON")).isEmpty();
+
+        InboundMessage late = intake.receive(admissionAt("0900", "PERSON", "PERSON-1", "V-PERSON", "Maiden"));
+
+        assertOnlyTheVisitWasUsed(late);
+        assertThat(familyNameOf("PERSON")).isEqualTo("Married");
+        assertThat(visit("V-PERSON").getStatus()).isEqualTo(Encounter.EncounterStatus.INPROGRESS);
+    }
+
+    @Test
+    void createsThePatientAndTheVisitFromADischarge() {
+        InboundMessage discharge = intake.receive(dischargeAt("1000", "UNSEEN", "UNSEEN", "V-UNSEEN", "Example"));
+
+        assertThat(discharge.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(discharge.issues()).isEmpty();
+        assertThat(familyNameOf("UNSEEN")).isEqualTo("Example");
+        assertEnded("V-UNSEEN");
+    }
+
+    @Test
+    void checksWhomAnUpdateOrADischargeIsAbout() {
+        intake.receive(admissionAt("0800", "CHECKED", "CHECKED-1", "V-CHECKED", "Example"));
+        intake.receive(admissionAt("0800", "OWNER", "OWNER-1", "V-OWNER", "Owner"));
+        List<byte[]> otherBirthDate = List.of(
+                updateAt("1000", "CHECKED", "CHECKED-2", "V-CHECKED", "Other"),
+                withoutVisit(updateAt("1000", "CHECKED", "CHECKED-3", "V-CHECKED", "Other")),
+                dischargeAt("1000", "CHECKED", "CHECKED-4", "V-CHECKED", "Other"));
+        List<byte[]> otherVisit = List.of(
+                updateAt("1000", "CHECKED", "CHECKED-5", "V-OWNER", "Other"),
+                dischargeAt("1000", "CHECKED", "CHECKED-6", "V-OWNER", "Other"));
+
+        for (byte[] message : otherBirthDate) {
+            InboundMessage rejected = intake.receive(
+                    text(message).replace("19700517", "19800101").getBytes(StandardCharsets.US_ASCII));
+            assertThat(rejected.status()).isEqualTo(MessageStatus.REJECTED);
+            assertThat(rejected.issues()).extracting(MessageIssue::location).containsExactly("PID-7");
+        }
+        for (byte[] message : otherVisit) {
+            InboundMessage rejected = intake.receive(message);
+            assertThat(rejected.status()).isEqualTo(MessageStatus.REJECTED);
+            assertThat(rejected.issues()).extracting(MessageIssue::location).containsExactly("PV1-19");
+        }
+        assertWrittenOnce("CHECKED");
+        assertWrittenOnce("OWNER");
+    }
+
+    @Test
+    void deliversAnAdmissionAndItsDischargeInOrderAfterAnOutage() throws IOException {
+        InboundMessage admission = receiveDuringOutage(admissionAt("0900", "STAY", "STAY-1", "V-STAY", "Example"));
+        InboundMessage discharge = intake.receive(dischargeAt("1000", "STAY", "STAY-2", "V-STAY", "Example"));
+        assertThat(discharge.status()).isEqualTo(MessageStatus.WAITING);
+
+        retryUntilWritten(admission.id());
+        worker.processDueMessages();
+
+        assertThat(messages.find(discharge.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertEnded("V-STAY");
+    }
+
+    @Test
     void restartsAFailedResultAfterTheAdmissionThatWasMissing() {
         InboundMessage result = intake.receive(labResults("ORPHAN"));
         assertThat(result.status()).isEqualTo(MessageStatus.FAILED);
@@ -580,6 +750,13 @@ class RecoveryIntegrationTest {
         });
     }
 
+    private static void assertEnded(String visitNumber) {
+        Encounter visit = visit(visitNumber);
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+        assertThat(visit.getPeriod().getStartElement().getValueAsString()).isEqualTo("2026-12-19T08:15:00-05:00");
+        assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
     private static Encounter visit(String visitNumber) {
         List<Encounter> visits = find(Encounter.class, "https://hospital-a.example/visit|" + visitNumber);
         assertThat(visits).hasSize(1);
@@ -673,6 +850,33 @@ class RecoveryIntegrationTest {
                 .replace("EVN||20261219083000", "EVN||20261218" + recordedAt)
                 .replace("V-" + name + "^^^", visitNumber + "^^^")
                 .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** The same for an update. It has the visit, and does not mention its end. */
+    private static byte[] updateAt(
+            String recordedAt, String recordNumber, String name, String visitNumber, String familyName) {
+        return text(admissionAt(recordedAt, recordNumber, name, visitNumber, familyName))
+                .replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** The same for a discharge at 16:40. */
+    private static byte[] dischargeAt(
+            String recordedAt, String recordNumber, String name, String visitNumber, String familyName) {
+        return text(admissionAt(recordedAt, recordNumber, name, visitNumber, familyName))
+                .replace("ADT^A01^ADT_A01", "ADT^A03^ADT_A03")
+                .replace("|202612190815\r", "|202612190815|202612191640\r")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** The same, but with {@code ""} in PV1-45: the visit has not ended. */
+    private static byte[] withoutEnd(byte[] update) {
+        return text(update).replace("|202612190815\r", "|202612190815|\"\"\r").getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** HL7 requires the segment and a class in any case. N means that there is no visit. */
+    private static byte[] withoutVisit(byte[] update) {
+        return text(update).replaceFirst("PV1[^\r]*\r", "PV1|1|N\r").getBytes(StandardCharsets.US_ASCII);
     }
 
     private static String text(byte[] message) {

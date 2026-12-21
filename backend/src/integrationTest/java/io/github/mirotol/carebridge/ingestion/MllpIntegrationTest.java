@@ -119,6 +119,35 @@ class MllpIntegrationTest {
         assertThat(statuses("MLLP-2")).containsExactly("SUCCEEDED");
     }
 
+    @Test
+    void answersADischargeAndAnUpdate() throws Exception {
+        send(admission("EVENTS-1", "EVENTS"));
+
+        Message discharge = send(example("adt-a03-discharge.hl7", "EVENTS").replace("MSG00004", "EVENTS-2"));
+        assertThat(get(discharge, "/MSA-1")).isEqualTo("AA");
+        assertThat(get(discharge, "/MSA-2")).isEqualTo("EVENTS-2");
+        assertThat(get(discharge, "/MSH-9-2")).isEqualTo("A03");
+        assertThat(get(discharge, "/ERR-3-1")).isNull();
+
+        Message update = send(example("adt-a08-new-name.hl7", "EVENTS").replace("MSG00005", "EVENTS-3"));
+        assertThat(get(update, "/MSA-1")).isEqualTo("AA");
+        assertThat(get(update, "/MSH-9-2")).isEqualTo("A08");
+        assertThat(get(update, "/ERR-3-1")).isNull();
+        assertThat(familyName("EVENTS")).isEqualTo("Married");
+
+        Message otherPerson = send(example("adt-a08-new-name.hl7", "EVENTS").replace("MSG00005", "EVENTS-4")
+                .replace("19700517", "19800101"));
+        assertThat(get(otherPerson, "/MSA-1")).isEqualTo("AE");
+        assertThat(get(otherPerson, "/ERR-2-1")).isEqualTo("PID");
+        assertThat(get(otherPerson, "/ERR-2-3")).isEqualTo("7");
+        assertThat(otherPerson.encode()).doesNotContain("Married", "1980", "|EVENTS^^^");
+
+        Message noVisitNumber = send(example("adt-a03-discharge.hl7", "EVENTS").replace("MSG00004", "EVENTS-5")
+                .replace("V-EVENTS", ""));
+        assertThat(get(noVisitNumber, "/MSA-1")).isEqualTo("AE");
+        assertThat(get(noVisitNumber, "/ERR-2-3")).isEqualTo("19");
+    }
+
     /** HAPI's client keeps one connection open and waits for each answer, as a hospital system does. */
     @Test
     void handlesSeveralMessagesInOrderOnOneConnection() throws Exception {
@@ -173,10 +202,11 @@ class MllpIntegrationTest {
 
     @Test
     void refusesWhatTheHeaderRulesOut() throws Exception {
-        Message type = send(admission("TYPE", "REFUSED").replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01"));
+        Message type = send(admission("TYPE", "REFUSED").replace("ADT^A01^ADT_A01", "ADT^A11^ADT_A09"));
         assertThat(get(type, "/MSA-1")).isEqualTo("AR");
         assertThat(get(type, "/ERR-3-1")).isEqualTo("201");
-        assertThat(get(type, "/ERR-8")).isEqualTo("Only ADT^A01 and ORU^R01 messages are supported");
+        assertThat(get(type, "/ERR-8")).isEqualTo(
+                "Only ADT^A01, ADT^A03, ADT^A08 and ORU^R01 messages are supported");
 
         Message training = send(admission("TRAINING", "REFUSED").replace("|P|2.5.1", "|T|2.5.1"));
         assertThat(get(training, "/MSA-1")).isEqualTo("AR");

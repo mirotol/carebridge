@@ -22,8 +22,10 @@ import io.github.mirotol.carebridge.fhir.InvalidResourceException;
 import io.github.mirotol.carebridge.fhir.LabResultsWriter;
 import io.github.mirotol.carebridge.fhir.UcumUnits;
 import io.github.mirotol.carebridge.fhir.UnknownPatientException;
+import io.github.mirotol.carebridge.fhir.UnknownVisitException;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.LabResults;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.MessageTypes;
@@ -59,10 +61,15 @@ class MessageProcessor {
     private static final MessageIssue MISSING_PATIENT = MessageIssue.error(
             MessageIssue.Code.UNKNOWN_PATIENT, "PID-3", "A newer message has already written this patient, but the "
                     + "FHIR server no longer has them. Retry this message once the patient is there again");
+    private static final MessageIssue MISSING_VISIT = MessageIssue.error(
+            MessageIssue.Code.UNKNOWN_VISIT, "PV1-19", "A newer message has already written this visit, but the "
+                    + "FHIR server no longer has it. Retry this message once the visit is there again");
     private static final MessageIssue PATIENT_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PID",
             "A newer message has already written this patient's data, so the data in this one was not used");
     private static final MessageIssue VISIT_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1",
             "A newer message has already written this visit, so the visit data in this one was not used");
+    private static final MessageIssue END_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1-45",
+            "A newer message has already said whether this visit has ended, so the discharge in this one was not used");
 
     /** Every key starts with its kind, so that different kinds never share one. This one needs nothing else. */
     private static final String PATIENT_KEY = "patient";
@@ -118,15 +125,12 @@ class MessageProcessor {
                     parsed.source(), parsed.controlId(), null, parsed.issues()).message();
             case Admission admission -> {
                 MappedAdmission mapped = AdmissionMapper.map(admission, claim.receivedAt());
-                String visit = "visit " + key(admission.visitNumber());
+                List<String> keys = keysOf(admission);
                 // There are no changes if the mapping found an error. The message is then recorded as rejected
                 // and the writer never runs.
-                yield recordAndWrite(claim, MessageType.ADMISSION, parsed,
-                        new PatientWrites(
-                                key(admission.medicalRecordNumber()), List.of(PATIENT_KEY, visit), mapped.recordedAt()),
-                        mapped.issues(),
-                        overtaken -> writeAdmission(mapped.changes(),
-                                overtaken.contains(PATIENT_KEY), overtaken.contains(visit)));
+                yield recordAndWrite(claim, admission.type(), parsed,
+                        new PatientWrites(key(admission.medicalRecordNumber()), keys, mapped.recordedAt()),
+                        mapped.issues(), overtaken -> writeAdmission(mapped.changes(), overtaken));
             }
             case LabResults results -> {
                 MappedLabResults mapped = LabResultsMapper.map(results, units::isValid);
@@ -141,20 +145,48 @@ class MessageProcessor {
         };
     }
 
-    private List<MessageIssue> writeAdmission(
-            AdmissionChanges changes, boolean patientOvertaken, boolean visitOvertaken) {
+    private List<MessageIssue> writeAdmission(AdmissionChanges changes, Set<String> overtaken) {
         var parts = EnumSet.allOf(AdmissionPart.class);
         var warnings = new ArrayList<MessageIssue>();
-        if (patientOvertaken) {
+        if (overtaken.contains(PATIENT_KEY)) {
             parts.remove(AdmissionPart.PATIENT);
             warnings.add(PATIENT_SUPERSEDED);
         }
-        if (visitOvertaken) {
+        if (changes.visit() != null && overtaken.contains(visitKey(changes.visit().visitNumber()))) {
             parts.remove(AdmissionPart.VISIT);
             warnings.add(VISIT_SUPERSEDED);
         }
+        if (changes.visit() == null || !changes.visit().saysEnd()) {
+            parts.remove(AdmissionPart.END);
+        } else if (overtaken.contains(endKey(changes.visit().visitNumber()))) {
+            parts.remove(AdmissionPart.END);
+            warnings.add(END_SUPERSEDED);
+        }
         // Also if nothing is left to write, because the checks can still find something wrong.
         return join(warnings, admissionWriter.write(changes, parts));
+    }
+
+    /**
+     * The patient, the visit and its end are compared on their own. Only a message that says something about the end
+     * writes it, so that an update with an empty PV1-45, which says nothing about it, cannot overtake a discharge.
+     */
+    private static List<String> keysOf(Admission admission) {
+        if (admission.visitNumber() == null) {
+            return List.of(PATIENT_KEY);
+        }
+        boolean saysEnd = admission.type() == MessageType.DISCHARGE
+                || !(admission.dischargedAt() instanceof FieldValue.Absent);
+        return saysEnd
+                ? List.of(PATIENT_KEY, visitKey(admission.visitNumber()), endKey(admission.visitNumber()))
+                : List.of(PATIENT_KEY, visitKey(admission.visitNumber()));
+    }
+
+    private static String visitKey(AssignedIdentifier visitNumber) {
+        return "visit " + key(visitNumber);
+    }
+
+    private static String endKey(AssignedIdentifier visitNumber) {
+        return "end " + key(visitNumber);
     }
 
     /** The system is a URI that we configured and has no "|", so two identifiers never give the same key. */
@@ -188,13 +220,17 @@ class MessageProcessor {
         } catch (InvalidResourceException e) {
             // Somebody has to correct our mapping, or the resource that is already on the server.
             return giveUp(claim, warnings, false, e.getMessage());
+        } catch (UnknownVisitException e) {
+            log.warn("Message {} was not written in attempt {}: {}",
+                    claim.messageId(), claim.attempt(), e.getMessage());
+            return messages.recordFailure(claim, false, e.getMessage(), join(warnings, List.of(MISSING_VISIT)));
         } catch (UnknownPatientException e) {
             // Trying again by ourselves would hold up the later messages for this patient, and the missing
             // admission may be one of them.
             log.warn("Message {} was not written in attempt {}: {}",
                     claim.messageId(), claim.attempt(), e.getMessage());
             return messages.recordFailure(claim, false, e.getMessage(), join(warnings,
-                    List.of(type == MessageType.ADMISSION ? MISSING_PATIENT : UNKNOWN_PATIENT)));
+                    List.of(type == MessageType.LAB_RESULTS ? UNKNOWN_PATIENT : MISSING_PATIENT)));
         }
     }
 
@@ -226,6 +262,8 @@ class MessageProcessor {
         return switch (MessageTypes.of(claim.payload()).orElse(null)) {
             case null -> "The message";
             case ADMISSION -> "The admission";
+            case PATIENT_UPDATE -> "The patient update";
+            case DISCHARGE -> "The discharge";
             case LAB_RESULTS -> "The lab results";
         };
     }

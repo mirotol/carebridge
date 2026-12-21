@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 class MessageParserTest {
 
@@ -23,6 +24,11 @@ class MessageParserTest {
     private static final String PID = "PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F";
     private static final String PV1 = "PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN";
     private static final String MESSAGE = String.join("\r", MSH, EVN, PID, PV1) + "\r";
+
+    private static final String UPDATE = MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01");
+    private static final String DISCHARGE = MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A03^ADT_A03");
+    /** Follows {@link #PV1}: the admission and the discharge time. */
+    private static final String TIMES = "|".repeat(25) + "202612190815|202612191640";
 
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 
@@ -43,6 +49,7 @@ class MessageParserTest {
         assertThat(parsed.source()).isEqualTo("hospital-a");
         assertThat(parsed.controlId()).isEqualTo("MSG00001");
         assertThat(parsed.content()).isEqualTo(new Admission(
+                MessageType.ADMISSION,
                 new FieldValue.Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "12345"),
                 new FieldValue.Present<>(new PersonName("Example", "Ada", "M", null, null)),
@@ -52,7 +59,63 @@ class MessageParserTest {
                 "I",
                 new FieldValue.Absent<>(),
                 new FieldValue.Absent<>(),
+                new FieldValue.Absent<>(),
+                new FieldValue.Absent<>(),
                 NEW_YORK));
+    }
+
+    @Test
+    void readsWhenAVisitStartedAndEnded() {
+        for (String message : new String[] {MESSAGE, UPDATE, DISCHARGE}) {
+            Admission ended = admission(message.replace(PV1, PV1 + TIMES));
+            assertThat(ended.admittedAt()).isEqualTo(new FieldValue.Present<>("202612190815"));
+            assertThat(ended.dischargedAt()).isEqualTo(new FieldValue.Present<>("202612191640"));
+            assertThat(ended.visitNumber().value()).isEqualTo("V9001");
+
+            assertThat(admission(message).dischargedAt()).isEqualTo(new FieldValue.Absent<>());
+            assertThat(admission(message.replace(PV1, PV1 + TIMES.replace("202612191640", "\"\""))).dischargedAt())
+                    .isEqualTo(new FieldValue.Deleted<>());
+        }
+    }
+
+    /** HL7 v2.5.1 allows it, but does not say what it means. */
+    @Test
+    void doesNotChooseBetweenTwoDischargeTimes() {
+        assertThat(parse(DISCHARGE.replace(PV1, PV1 + TIMES + "~202612201000")).issues()).singleElement()
+                .satisfies(issue -> {
+                    assertThat(issue.code()).isEqualTo(Code.UNSUPPORTED);
+                    assertThat(issue.location()).isEqualTo("PV1-45");
+                });
+        assertThat(admission(DISCHARGE.replace(PV1, PV1 + TIMES + "~~202612191640")).dischargedAt())
+                .isEqualTo(new FieldValue.Present<>("202612191640"));
+    }
+
+    @Test
+    void tellsTheEventsApart() {
+        assertThat(admission(MESSAGE).type()).isEqualTo(MessageType.ADMISSION);
+        assertThat(admission(UPDATE).type()).isEqualTo(MessageType.PATIENT_UPDATE);
+        assertThat(admission(DISCHARGE).type()).isEqualTo(MessageType.DISCHARGE);
+        assertThat(admission(UPDATE.replace("^ADT_A01", "")).type()).isEqualTo(MessageType.PATIENT_UPDATE);
+        assertThat(admission(DISCHARGE.replace("^ADT_A03", "")).type()).isEqualTo(MessageType.DISCHARGE);
+    }
+
+    static Stream<Arguments> updatesAboutThePatientOnly() {
+        return Stream.of(
+                Arguments.of("no visit number", UPDATE.replace("V9001^^^HOSP_A^VN", "")),
+                Arguments.of("a deleted visit number", UPDATE.replace("V9001", "\"\"")),
+                Arguments.of("the class that means not applicable", UPDATE.replace(PV1, "PV1|1|N")),
+                Arguments.of("no patient class", UPDATE.replace(PV1, "PV1|1")),
+                Arguments.of("no visit segment", UPDATE.replace(PV1 + "\r", "")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("updatesAboutThePatientOnly")
+    void acceptsAnUpdateWithoutAVisit(String description, String message) {
+        Admission update = admission(message);
+
+        assertThat(update.visitNumber()).isNull();
+        assertThat(update.patientClass()).isNull();
+        assertThat(update.medicalRecordNumber().value()).isEqualTo("12345");
     }
 
     @Test
@@ -120,7 +183,7 @@ class MessageParserTest {
                 Arguments.of("only a segment name", "MSH|", Code.UNREADABLE, "MSH"),
                 Arguments.of("line feeds", MESSAGE.replace("\r", "\r\n"), Code.UNREADABLE, "MSH"),
                 Arguments.of("an unknown sender", MESSAGE.replace("ADT1", "ADT9"), Code.UNKNOWN_SOURCE, "MSH-3"),
-                Arguments.of("another event", MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("another event", MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A11^ADT_A09"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("another message", MESSAGE.replace("ADT^A01^ADT_A01", "ORM^O01^ORM_O01"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("an event of another message", MESSAGE.replace("ADT^A01^ADT_A01", "ORU^A01^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("a conflicting structure", MESSAGE.replace("^ADT_A01", "^ADT_A05"), Code.UNSUPPORTED, "MSH-9"),
@@ -151,7 +214,15 @@ class MessageParserTest {
                 Arguments.of("no visit number", MESSAGE.replace("V9001", ""), Code.MISSING_VALUE, "PV1-19"),
                 Arguments.of("one separator too few before the visit number", MESSAGE.replace("||||||||||||||||V9001", "|||||||||||||||V9001"), Code.MISSING_VALUE, "PV1-19"),
                 Arguments.of("a visit number from a stranger", MESSAGE.replace("V9001^^^HOSP_A", "V9001^^^ELSEWHERE"), Code.UNKNOWN_AUTHORITY, "PV1-19"),
-                Arguments.of("no patient class", MESSAGE.replace("PV1|1|I|", "PV1|1||"), Code.MISSING_VALUE, "PV1-2"));
+                Arguments.of("no patient class", MESSAGE.replace("PV1|1|I|", "PV1|1||"), Code.MISSING_VALUE, "PV1-2"),
+                Arguments.of("an update with the structure of a discharge", UPDATE.replace("^ADT_A01", "^ADT_A03"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("a discharge with the structure of an admission", DISCHARGE.replace("^ADT_A03", "^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("a discharge without a visit", DISCHARGE.replace(PV1 + "\r", ""), Code.MISSING_VALUE, "PV1"),
+                Arguments.of("a discharge without a visit number", DISCHARGE.replace("V9001", ""), Code.MISSING_VALUE, "PV1-19"),
+                Arguments.of("a discharge without a record number", DISCHARGE.replace("12345^^^HOSP_A^MR", ""), Code.MISSING_VALUE, "PID-3"),
+                Arguments.of("an update without a record number", UPDATE.replace("12345^^^HOSP_A^MR", ""), Code.MISSING_VALUE, "PID-3"),
+                Arguments.of("an update of a visit from a stranger", UPDATE.replace("V9001^^^HOSP_A", "V9001^^^ELSEWHERE"), Code.UNKNOWN_AUTHORITY, "PV1-19"),
+                Arguments.of("an update of a visit without a patient class", UPDATE.replace("PV1|1|I|", "PV1|1||"), Code.MISSING_VALUE, "PV1-2"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -198,7 +269,7 @@ class MessageParserTest {
     /** A rejected message still has to be traceable to its sender. */
     @Test
     void keepsTheSourceAndControlIdOfARejectedMessage() {
-        ParsedMessage parsed = parse(MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08"));
+        ParsedMessage parsed = parse(MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A11"));
 
         assertThat(parsed.source()).isEqualTo("hospital-a");
         assertThat(parsed.controlId()).isEqualTo("MSG00001");

@@ -27,6 +27,9 @@ whole, with a warning, and the other is still used:
 | First | 10:00 | Married | V2 | Both are written |
 | Second | 09:00 | Maiden | V1 | Visit V1 is written. The old surname is not, and the message has a warning |
 
+Since [ADR 19](0019-reopen-a-visit-only-when-told.md), the end of a visit is a third part, so that a message which does
+not mention the end cannot overtake a discharge.
+
 Rejecting the whole message would lose a visit that nobody else reports. Comparing single fields would need the time of
 every value, also of those that other systems wrote, and FHIR does not give us that.
 
@@ -77,11 +80,13 @@ can be retried once the patient is back.
   old.
 - A source whose messages all have the warning about a time in the future probably has the wrong
   [time zone](0007-time-zone-per-source.md) in the configuration.
-- Only messages that came through CareBridge are compared. If another system changes a patient or ends a visit
-  directly on the FHIR server, a late admission can still undo that.
+- Only messages that came through CareBridge are compared. If another system changes a patient directly on the FHIR
+  server, a late admission can still undo that. A visit that was ended there [stays
+  ended](0019-reopen-a-visit-only-when-told.md).
 - Admissions from before this decision keep the single key that they had, and newer ones are not compared with them. So a
   late message could undo what one of them wrote. That is accepted, because there is only test data. An installation
   with real messages would need a conversion.
 - The message table now also holds visit numbers and recorded times. Like record numbers, they stay out of the logs, the
   message list and the details.
-- A message about the patient alone, without a visit, fits in: it writes one part instead of two.
+- [An update about the patient alone](0019-reopen-a-visit-only-when-told.md), without a visit, writes one part instead
+  of two. An admission that arrives after it, but was recorded before it, still writes its visit.

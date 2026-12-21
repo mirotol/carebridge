@@ -2,16 +2,24 @@ package io.github.mirotol.carebridge.hl7;
 
 import java.time.ZoneId;
 
+import io.github.mirotol.carebridge.messaging.MessageType;
+
 /**
- * What CareBridge needs from an ADT^A01 message. Codes and times are as sent: giving them meaning is
- * the job of the mapping package.
+ * What CareBridge needs from a message of the admission system: an admission (ADT^A01), an update (ADT^A08) or a
+ * discharge (ADT^A03). All of them describe the patient and the visit as they are now, so they have the same fields.
+ * Codes and times are as sent: giving them meaning is the job of the mapping package.
  *
- * @param recordedAt    EVN-2, when the sender recorded the admission. It is not when the patient was admitted
- * @param patientClass  PV1-2, such as "I" for inpatient
+ * @param type          which of the three it is
+ * @param recordedAt    EVN-2, when the sender recorded the event. It is not when the event happened
+ * @param visitNumber   null if an update is about the patient only. The others always have one
+ * @param patientClass  PV1-2, such as "I" for inpatient. Null if there is no visit number
  * @param admissionType PV1-4, such as "E" for emergency
+ * @param dischargedAt  PV1-45
+ * @param eventOccurredAt EVN-6, when the event happened. It can differ from when it was recorded
  * @param timeZone      the source's own zone, for times that do not state an offset
  */
 public record Admission(
+        MessageType type,
         FieldValue<String> recordedAt,
         AssignedIdentifier medicalRecordNumber,
         FieldValue<PersonName> name,
@@ -21,5 +29,7 @@ public record Admission(
         String patientClass,
         FieldValue<String> admissionType,
         FieldValue<String> admittedAt,
+        FieldValue<String> dischargedAt,
+        FieldValue<String> eventOccurredAt,
         ZoneId timeZone) implements MessageContent {
 }

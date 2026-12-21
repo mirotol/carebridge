@@ -115,7 +115,7 @@ class AcknowledgmentTest {
     static Stream<Arguments> saysWhichPartOfTheMessageTypeIsNotSupported() {
         return Stream.of(
                 Arguments.of("ORM^O01^ORM_O01", "MSH^1^9^1^1", "200^Unsupported message type^HL70357"),
-                Arguments.of("ADT^A08^ADT_A01", "MSH^1^9^1^2", "201^Unsupported event code^HL70357"),
+                Arguments.of("ADT^A11^ADT_A09", "MSH^1^9^1^2", "201^Unsupported event code^HL70357"),
                 Arguments.of("ADT^A01^ADT_A05", "MSH^1^9^1^3", "200^Unsupported message type^HL70357"));
     }
 

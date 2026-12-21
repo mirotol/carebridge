@@ -39,6 +39,7 @@ import io.github.mirotol.carebridge.mapping.AdmissionMapper;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 /** Each test uses its own record and visit numbers, so that they can share one server. */
 class AdmissionWriterIntegrationTest {
@@ -51,6 +52,7 @@ class AdmissionWriterIntegrationTest {
     private static final Set<AdmissionPart> EVERYTHING = EnumSet.allOf(AdmissionPart.class);
     private static final Set<AdmissionPart> ONLY_THE_VISIT = Set.of(AdmissionPart.VISIT);
     private static final Set<AdmissionPart> ONLY_THE_PATIENT = Set.of(AdmissionPart.PATIENT);
+    private static final Set<AdmissionPart> ONLY_THE_END = Set.of(AdmissionPart.END);
     private static final Set<AdmissionPart> NOTHING = Set.of();
 
     private static IGenericClient client;
@@ -277,6 +279,88 @@ class AdmissionWriterIntegrationTest {
     }
 
     @Test
+    void writesOnlyThePatientIfAnUpdateHasNoVisit() {
+        assertThat(writer.write(update("no-visit", null, "Before", "19700517"), EVERYTHING)).isEmpty();
+        assertThat(writer.write(update("no-visit", null, "After", "19700517"), EVERYTHING)).isEmpty();
+
+        Patient patient = onlyPatient("no-visit");
+        assertThat(patient.getNameFirstRep().getFamily()).isEqualTo("After");
+        assertThat(client.search().forResource(Encounter.class).where(Encounter.PATIENT.hasId(idOf(patient)))
+                .cacheControl(noCache()).returnBundle(Bundle.class).execute().getEntry()).isEmpty();
+
+        assertThat(writer.write(update("no-visit", null, "Outdated", "19700517"), NOTHING)).isEmpty();
+        assertThat(writer.write(update("no-visit", null, "Other", "19800101"), EVERYTHING))
+                .singleElement().extracting(MessageIssue::location).isEqualTo("PID-7");
+        assertThat(onlyPatient("no-visit").getMeta().getVersionId()).isEqualTo("2");
+    }
+
+    /** Another system may have ended the visit, and CareBridge then has no message that says so. */
+    @Test
+    void neverReopensAVisitThatSomebodyElseHasEnded() {
+        writer.write(admission("ended-1", "ended-v1", "Example", "19700517"), EVERYTHING);
+        client.update().resource(onlyVisit("ended-v1").setStatus(Encounter.EncounterStatus.FINISHED)).execute();
+
+        writer.write(admission("ended-1", "ended-v1", "Example", "19700517"), EVERYTHING);
+
+        assertThat(onlyVisit("ended-v1").getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+        assertThat(onlyVisit("ended-v1").getMeta().getVersionId()).isEqualTo("2");
+    }
+
+    /** A newer message has written the visit, but has not said that it ended. */
+    @Test
+    void writesOnlyTheEndIfTheRestIsOutdated() {
+        writer.write(admission("end-only", "end-only-v1", "Before", "19700517"), EVERYTHING);
+
+        assertThat(writer.write(discharge("end-only", "end-only-v1", "After", "202612191640"), ONLY_THE_END))
+                .isEmpty();
+
+        Encounter visit = onlyVisit("end-only-v1");
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+        assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
+        assertThat(onlyPatient("end-only").getNameFirstRep().getFamily()).isEqualTo("Before");
+    }
+
+    /** Somebody has removed the visit that a newer message wrote. */
+    @Test
+    void neverCreatesAVisitFromAnEndAlone() {
+        writer.write(admission("no-end", "no-end-v0", "Example", "19700517"), EVERYTHING);
+
+        assertThatExceptionOfType(UnknownVisitException.class).isThrownBy(() ->
+                writer.write(discharge("no-end", "no-end-v1", "Example", "202612191640"), ONLY_THE_END));
+
+        assertThat(find(Encounter.class, VISIT_SYSTEM, "no-end-v1")).isEmpty();
+        assertThat(onlyPatient("no-end").getMeta().getVersionId()).isEqualTo("1");
+    }
+
+    @Test
+    void writesNothingIfTheVisitWouldEndBeforeItStarts() {
+        writer.write(admission("early-1", "early-v1", "Before", "19700517"), EVERYTHING);
+
+        assertThat(writer.write(discharge("early-1", "early-v1", "After", "202612190800"), EVERYTHING))
+                .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
+                .containsExactly(true, "PV1-45");
+
+        assertThat(onlyPatient("early-1").getNameFirstRep().getFamily()).isEqualTo("Before");
+        assertThat(onlyVisit("early-v1").getStatus()).isEqualTo(Encounter.EncounterStatus.INPROGRESS);
+    }
+
+    /** The server and the validator accept the visit, and a repeat changes nothing. */
+    @Test
+    void endsAVisitOnTheDayOfTheAdmissionWithoutATime() {
+        for (int i = 0; i < 2; i++) {
+            assertThat(writer.write(discharge("day-1", "day-v1", "Example", "20261219"), EVERYTHING))
+                    .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
+                    .containsExactly(false, "PV1-45");
+        }
+
+        Encounter visit = onlyVisit("day-v1");
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+        assertThat(visit.getPeriod().hasStart()).isTrue();
+        assertThat(visit.getPeriod().hasEnd()).isFalse();
+        assertThat(visit.getMeta().getVersionId()).isEqualTo("1");
+    }
+
+    @Test
     void reportsAServerThatCannotBeReached() {
         var nobody = writerUsing(CONTEXT.newRestfulGenericClient("http://127.0.0.1:1/fhir"));
 
@@ -310,13 +394,30 @@ class AdmissionWriterIntegrationTest {
     }
 
     private static AdmissionChanges admission(String recordNumber, String visitNumber, String family, String birthDate) {
+        return message(MessageType.ADMISSION, recordNumber, visitNumber, family, birthDate, new Absent<>());
+    }
+
+    private static AdmissionChanges discharge(String recordNumber, String visitNumber, String family, String end) {
+        return message(MessageType.DISCHARGE, recordNumber, visitNumber, family, "19700517", new Present<>(end));
+    }
+
+    /** @param visitNumber null if the update is about the patient only */
+    private static AdmissionChanges update(String recordNumber, String visitNumber, String family, String birthDate) {
+        return message(MessageType.PATIENT_UPDATE, recordNumber, visitNumber, family, birthDate, new Absent<>());
+    }
+
+    private static AdmissionChanges message(MessageType type, String recordNumber, String visitNumber, String family,
+            String birthDate, FieldValue<String> dischargedAt) {
         FieldValue<String> birth = birthDate == null ? new Absent<>() : new Present<>(birthDate);
         return AdmissionMapper.map(new Admission(
+                type,
                 new Present<>("20261219083000"),
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
                 new Present<>(new PersonName(family, "Ada", null, null, null)), birth, new Present<>("F"),
-                new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I", new Present<>("E"),
-                new Present<>("202612190815"), ZoneId.of("America/New_York")), Instant.parse("2026-12-19T13:30:00Z")).changes();
+                visitNumber == null ? null : new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I",
+                new Present<>("E"), new Present<>("202612190815"), dischargedAt, new Absent<>(),
+                ZoneId.of("America/New_York")),
+                Instant.parse("2026-12-19T13:30:00Z")).changes();
     }
 
     private static Patient existingPatient(String recordNumber) {

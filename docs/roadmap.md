@@ -40,6 +40,7 @@ milestone yet:
 - **M6, answered:** How is an update that arrives late recognized? By [the time when it was
   recorded](adr/0018-judge-age-by-the-recorded-time.md). Can the visit in an overtaken message still be used? Yes,
   without the patient's outdated data.
+- **M7:** An update that corrects a birth date is rejected, because it could be about somebody else. Who may approve it?
 - **M7:** Wrong credentials count as a permanent failure. What should happen to messages when a login expires?
 - **M7:** Who may see original messages? Today it is everybody who can open the UI.
 - **M7:** Who pressed retry? CareBridge records every attempt, but not who started it.

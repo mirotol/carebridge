@@ -6,6 +6,12 @@ public enum MessageType {
     /** The patient and the visit. If a newer message has written one of them, the other is still used. */
     ADMISSION(true),
 
+    /** The patient, and often a visit too. Used like an admission. */
+    PATIENT_UPDATE(true),
+
+    /** The patient, and a visit that has ended. Used like an admission. */
+    DISCHARGE(true),
+
     /** One or more orders. They are used together or not at all. */
     LAB_RESULTS(false);
 

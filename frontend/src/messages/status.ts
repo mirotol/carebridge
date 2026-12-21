@@ -4,6 +4,8 @@ type Tone = 'good' | 'bad' | 'busy' | 'neutral'
 
 export const TYPES: Record<MessageType, string> = {
   ADMISSION: 'Admission',
+  PATIENT_UPDATE: 'Patient update',
+  DISCHARGE: 'Discharge',
   LAB_RESULTS: 'Lab results',
 }
 
