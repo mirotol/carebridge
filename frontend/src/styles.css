@@ -75,7 +75,9 @@ code {
 }
 
 button,
+input:not([type]),
 input[type='text'],
+input[type='password'],
 select {
   min-height: 2.5rem;
   padding: 0.4rem 0.9rem;
@@ -115,6 +117,8 @@ button[aria-disabled='true'] {
   display: flex;
   align-items: center;
   gap: 2rem;
+  /* As high as its links, also on the login page, which has none. */
+  min-height: 3.2rem;
   padding: 0 1.25rem;
   background: var(--brand);
   color: #fff;
@@ -144,6 +148,46 @@ button[aria-disabled='true'] {
 .site-header a:focus-visible {
   outline-color: #fff;
   outline-offset: -3px;
+}
+
+/* Who is logged in, at the right end of the header. */
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-left: auto;
+}
+
+.account .role {
+  margin-left: 0.35rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid #ffffff99;
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+
+.account button {
+  min-height: 2rem;
+  padding: 0.2rem 0.75rem;
+}
+
+main.login {
+  max-width: 26rem;
+}
+
+.login form {
+  display: grid;
+  gap: 1rem;
+}
+
+.login label {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+.login button {
+  justify-self: start;
 }
 
 main {

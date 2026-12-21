@@ -84,6 +84,13 @@ function Result({ result, details, loadedAt }: { result: RetryResult; details: M
       </p>
     )
   }
+  if (result.kind === 'not-allowed') {
+    return (
+      <p className="notice notice-error">
+        <strong>CareBridge did not accept the request, so nothing was tried.</strong> {result.reason}.
+      </p>
+    )
+  }
   if (result.kind === 'lost') {
     const unclear = whatIsUnclear(result, details, loadedAt)
     if (unclear) {

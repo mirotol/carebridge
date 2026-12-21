@@ -6,6 +6,8 @@ import { isUnfinished } from './status'
 export type RetryResult =
   | { kind: 'tried' }
   | { kind: 'refused'; reason: string }
+  /** CareBridge did not let the request in, for example because the CSRF token was old. Nothing was tried. */
+  | { kind: 'not-allowed'; reason: string }
   /** No answer came back, or not in time. Nobody knows yet what has become of the retry. */
   | { kind: 'lost'; at: number; attemptsBefore: number }
 
@@ -18,7 +20,7 @@ export function useRetry(id: string) {
     mutationFn: async (attemptsBefore: number): Promise<RetryResult> => {
       try {
         const answer = await retryMessage(id)
-        if (answer.kind === 'refused') {
+        if (answer.kind !== 'tried') {
           return answer
         }
         // Shows the new status at once, also if loading the attempts fails.

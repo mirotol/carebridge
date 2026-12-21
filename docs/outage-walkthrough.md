@@ -2,7 +2,8 @@
 
 This shows what CareBridge does when the FHIR server goes down while a hospital keeps sending. It takes a few minutes.
 
-Start everything [as the README describes](../README.md#run-it), and open the operator UI at <http://127.0.0.1:8080>.
+Start everything [as the README describes](../README.md#run-it), with a supervisor among the users, and open the
+operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this walkthrough looks at a patient.
 Run the commands from the repository root. They send messages and stop the server. Everything else can be seen in the
 UI, which refreshes itself every few seconds.
 

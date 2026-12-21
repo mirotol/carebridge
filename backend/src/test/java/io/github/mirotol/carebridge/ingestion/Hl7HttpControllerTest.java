@@ -17,14 +17,19 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
+import io.github.mirotol.carebridge.security.SecurityConfiguration;
 
 @WebMvcTest(Hl7HttpController.class)
+// Nobody is logged in, and there is no CSRF token: senders are not people with a browser. Until M7 PR 2, anybody
+// who reaches the address may send.
+@Import(SecurityConfiguration.class)
 class Hl7HttpControllerTest {
 
     @Autowired

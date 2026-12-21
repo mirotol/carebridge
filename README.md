@@ -26,7 +26,7 @@ the wrong order, and passes CareBridge's answers back.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | Authentication |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | Tokens for the systems that send messages |
 | Reproducible synthetic dataset | |
 | Patient search by name or identifier; a patient's visits and lab results | |
 | HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
@@ -42,6 +42,7 @@ the wrong order, and passes CareBridge's answers back.
 | Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) | |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text | |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results | |
+| [A login with two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md): operators work with messages, supervisors also see patient data | |
 | Tests against a real FHIR server and databases in containers, and of the main paths in a real browser | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -105,6 +106,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Receive messages over MLLP and answer with an ACK](docs/adr/0017-receive-messages-over-mllp.md)
 - [Judge by the recorded time whether an admission is outdated](docs/adr/0018-judge-age-by-the-recorded-time.md)
 - [End a visit, and reopen it only when told](docs/adr/0019-reopen-a-visit-only-when-told.md)
+- [Log in with a session, and give each user one of two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
 
 ## Run it
 
@@ -124,9 +126,38 @@ cd backend
 ./gradlew bootRun
 ```
 
-Open the operator UI at <http://127.0.0.1:8080>. It has nothing to show yet.
+There are no users and no default password, so create the first one in another terminal, from the repository root.
+It asks for the password twice and does not show it. It needs at least 15 characters; a few words that you can
+remember work well:
 
-In another terminal, from the repository root, send an admission message:
+```bash
+./scripts/users.sh create sam SUPERVISOR
+```
+
+Open the operator UI at <http://127.0.0.1:8080> and log in. It has nothing to show yet. After 15 minutes without a
+click or a key, it logs you out.
+
+A user has one of two roles:
+
+| Role | May |
+|---|---|
+| `OPERATOR` | See the messages, their problems and attempts, and try a failed one again. No patient data |
+| `SUPERVISOR` | All of that, and see original messages, find the patient of a message, and search and look at patients |
+
+The same script changes the users. They are kept in CareBridge's own database, and CareBridge need not be running:
+
+```bash
+./scripts/users.sh password sam
+./scripts/users.sh disable sam
+./scripts/users.sh enable sam
+./scripts/users.sh list
+```
+
+A disabled user cannot log in again, but a session that is already open lasts until it ends. Restart CareBridge to end
+it at once.
+
+From the repository root, send an admission message. Sending needs no login yet (see [Security
+limits](#security-limits)):
 
 ```bash
 curl -i http://127.0.0.1:8080/api/messages/hl7 \
@@ -197,19 +228,37 @@ used for training, set `carebridge.hl7.processing-id` to `T`. It then refuses `P
 
 ### Look at the result
 
-To find a patient, choose **Patients** in the operator UI, or open a message and choose **Find patient**. The same over
-HTTP, by name or by identifier:
+To find a patient, log in as a supervisor and choose **Patients** in the operator UI, or open a message and choose
+**Find patient**.
+
+The same over HTTP needs a session, too. `curl` can keep its cookies in a file. First fetch the token that protects
+against [cross-site request forgery](docs/adr/0020-log-in-with-a-session-and-two-roles.md) (CSRF), then log in
+with it. `read -rs` asks for the password without showing it, and `curl` reads it from standard input, so that it is
+neither in the shell history nor in the list of processes:
 
 ```bash
-curl 'http://127.0.0.1:8080/api/patients?family=koss'
-curl -G http://127.0.0.1:8080/api/patients --data-urlencode \
+cookies="$(mktemp)"
+curl -s -c "$cookies" -o /dev/null http://127.0.0.1:8080/api/session
+token="$(awk '$6 == "XSRF-TOKEN" { print $7 }' "$cookies")"
+read -rs -p 'Password: ' pw; echo
+printf '%s' "$pw" | curl -s -b "$cookies" -c "$cookies" -H "X-XSRF-TOKEN: $token" \
+  --data-urlencode 'username=sam' --data-urlencode 'password@-' http://127.0.0.1:8080/api/login
+unset pw
+curl -b "$cookies" -c "$cookies" http://127.0.0.1:8080/api/session
+```
+
+The last command shows who you are. Then search by name or by identifier:
+
+```bash
+curl -b "$cookies" 'http://127.0.0.1:8080/api/patients?family=koss'
+curl -b "$cookies" -G http://127.0.0.1:8080/api/patients --data-urlencode \
   'identifier=http://hospital.smarthealthit.org|73ce888a-1c46-3680-1655-5a982efc222d'
 ```
 
 Use the `resourceId` from the answer to see the patient's visits:
 
 ```bash
-curl http://127.0.0.1:8080/api/patients/73ce888a-1c46-3680-1655-5a982efc222d
+curl -b "$cookies" http://127.0.0.1:8080/api/patients/73ce888a-1c46-3680-1655-5a982efc222d
 ```
 
 This is the visit from the admission message above, when you look up that patient:
@@ -250,21 +299,33 @@ JavaScript and other languages would turn the number 5.30 into 5.3:
 Times are shown as they were recorded, with the hospital's own offset. Anything the FHIR server does not know is `null`
 or an empty list. A code without a `display` has none on the server, and CareBridge does not make one up.
 
-| Endpoint | Purpose |
-|---|---|
-| `POST /api/messages/hl7` | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
-| `GET /api/messages` | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
-| `GET /api/messages/{id}` | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported |
-| `GET /api/messages/{id}/attempts` | Show every attempt to process a message, and whether a failure is temporary or permanent |
-| `GET /api/messages/{id}/payload` | Show the original message as text. `�` marks bytes that do not fit the message's character set |
-| `GET /api/messages/{id}/patients` | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
-| `POST /api/messages/{id}/retry` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, an update or a discharge, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
-| `GET /api/patients?family=` or `?identifier=system\|value` | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
-| `GET /api/patients/{id}` | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
-| `GET /api/patients/{id}/lab-reports` | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
+A login gives a new token, so read it again from the file before you send a retry or log out:
 
-Answers with patient data (the original message and everything about patients) carry `Cache-Control: no-store`, so that
-no browser or proxy keeps a copy.
+```bash
+token="$(awk '$6 == "XSRF-TOKEN" { print $7 }' "$cookies")"
+curl -b "$cookies" -c "$cookies" -X POST -H "X-XSRF-TOKEN: $token" http://127.0.0.1:8080/api/logout
+rm "$cookies"
+```
+
+| Endpoint | Who | Purpose |
+|---|---|---|
+| `GET /api/session` | Logged in | Show your user name, your role and how long a session may be idle. `401` if you are not logged in. It also sets the cookie `XSRF-TOKEN` |
+| `POST /api/login` | Anyone | Log in with the form fields `username` and `password` and the header `X-XSRF-TOKEN`. `204`: logged in, with a new session cookie and a new token. `401`: the user name or the password is wrong, or the user is disabled; the answer does not say which |
+| `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
+| `POST /api/messages/hl7` | Anyone, until senders have tokens | Send an HL7 v2 message. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
+| `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
+| `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported |
+| `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent |
+| `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text. `�` marks bytes that do not fit the message's character set |
+| `GET /api/messages/{id}/patients` | Supervisor | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
+| `POST /api/messages/{id}/retry` | Operator, supervisor. Needs `X-XSRF-TOKEN` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, an update or a discharge, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
+| `GET /api/patients?family=` or `?identifier=system\|value` | Supervisor | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
+| `GET /api/patients/{id}` | Supervisor | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
+| `GET /api/patients/{id}/lab-reports` | Supervisor | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
+
+Anything else under `/api` is refused. Without a session the answer is `401`, and with a role that may not do it,
+`403`. Both are JSON, like other errors, and never a redirect to the login page. Answers with patient data (the original
+message and everything about patients) carry `Cache-Control: no-store`, so that no browser or proxy keeps a copy.
 
 Stop the stack from the repository root. Add `--volumes` to delete its data as well:
 
@@ -310,10 +371,11 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run typecheck` | Checks the types |
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
-Two more tests use the packaged application in a real browser: from an admission to the patient's visit, and from a lab
-result to its correction. They need the FHIR server and databases from `./scripts/start.sh`. They start CareBridge
-themselves, on port 8081. From the repository
-root:
+Four more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
+visit and from a lab result to its correction, an operator cannot reach patient data, and a wrong password is refused.
+They need the FHIR server and databases from `./scripts/start.sh`. Before they start CareBridge themselves, on port
+8081, they create the users `e2e-supervisor` and `e2e-operator` in the message database, each with a new random
+password that is never written down. From the repository root:
 
 ```bash
 cd backend
@@ -340,9 +402,20 @@ docs/       roadmap, decision records, mapping documents, walkthroughs, screensh
 
 ## Security limits
 
-Nothing here has authentication yet, so every service listens on the loopback interface only. That includes MLLP, which
-has neither a login nor encryption (TLS): whoever can reach the port can send messages in the name of any hospital. The
-default passwords of the databases and of the engine's administrator are for local use; set `FHIR_DB_PASSWORD`,
+People log in to the operator UI and the API, as [ADR 20](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
+describes, but much is still open, so every service listens on the loopback interface only:
+
+- Sending messages needs no login yet, over HTTP (`POST /api/messages/hl7`) or over MLLP. Whoever can reach the port
+  can send messages in the name of any hospital. Senders get tokens next.
+- There is no encryption (TLS), so passwords and the session cookie travel in plain text, and the cookie cannot be
+  marked `Secure`.
+- Nothing limits how often somebody may try a password, and no account is locked after failures.
+- A password is the only factor. There is no second one, such as a code from an app.
+- CareBridge does not record yet who looked at which patient or who pressed **Try again now**.
+- Sessions are kept in memory: a restart logs everybody out.
+- The FHIR server has no login at all. Only CareBridge may reach it.
+
+The default passwords of the databases and of the engine's administrator are for local use; set `FHIR_DB_PASSWORD`,
 `APP_DB_PASSWORD` and, before the engine's first start, `ENGINE_ADMIN_PASSWORD` to change them. Do not expose this
 stack to a network.
 

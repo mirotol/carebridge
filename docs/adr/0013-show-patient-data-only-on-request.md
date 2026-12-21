@@ -29,8 +29,10 @@ Most of the work needs no patient data: the status, the faulty field and the rea
 
 ## Consequences
 
-- **This is not access control.** There is no login until M7. Whoever can reach CareBridge can read every message, and
-  only the loopback address limits who that is. Nor does CareBridge record who has looked at what.
+- **This alone is not access control.** Since [ADR 20](0020-log-in-with-a-session-and-two-roles.md), the endpoints with
+  patient data are for supervisors only, and an operator does not see the buttons that lead to it. Whoever can log in
+  as a supervisor can still read every patient. CareBridge does not record yet who has looked at what. That comes with
+  the audit trail of M7.
 - The search for a patient sends the name or record number as part of an API address. CareBridge does not log it, but a
   proxy in front of it might.
 - The FHIR server does log it. The HAPI image writes the parameters of every search to its log, names and record numbers

@@ -44,6 +44,8 @@ import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessagePage;
+import io.github.mirotol.carebridge.security.Role;
+import io.github.mirotol.carebridge.security.TestLogins;
 
 /** Browses messages over HTTP, with a real database and a real FHIR server. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "carebridge.retry.poll-interval=1h")
@@ -85,6 +87,9 @@ class MessageApiIntegrationTest {
     }
 
     @Autowired
+    private RestTestClient server;
+
+    /** Logged in as a supervisor, who may call every endpoint. Who may call what is in AccessRulesTest. */
     private RestTestClient http;
 
     @Autowired
@@ -92,6 +97,11 @@ class MessageApiIntegrationTest {
 
     @Autowired
     private IGenericClient fhir;
+
+    @BeforeEach
+    void logIn() {
+        http = TestLogins.as(Role.SUPERVISOR, server, jdbc);
+    }
 
     @BeforeEach
     void forgetTheMessagesOfOtherTests() {

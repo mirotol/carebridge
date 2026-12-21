@@ -26,7 +26,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -41,8 +43,12 @@ import io.github.mirotol.carebridge.messaging.MessagePage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.messaging.MessageType;
+import io.github.mirotol.carebridge.security.SecurityConfiguration;
 
 @WebMvcTest(MessageController.class)
+@Import(SecurityConfiguration.class)
+// Who may call what is in AccessRulesTest. Here, somebody who may call everything.
+@WithMockUser(roles = "SUPERVISOR")
 @ExtendWith(OutputCaptureExtension.class)
 class MessageControllerTest {
 

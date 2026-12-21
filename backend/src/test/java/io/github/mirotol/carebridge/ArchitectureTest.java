@@ -45,6 +45,24 @@ class ArchitectureTest {
                 .check(PRODUCTION_CODE);
     }
 
+    /** Who may do what is decided in one place, by address. Controllers do not check roles themselves. */
+    @Test
+    void onlyTheSecurityPackageUsesSpringSecurity() {
+        noClasses().that().resideOutsideOfPackage("..carebridge.security..")
+                .should().dependOnClassesThat().resideInAPackage("org.springframework.security..")
+                .check(PRODUCTION_CODE);
+    }
+
+    /** It names the addresses of the API as text, but needs none of the code behind them. */
+    @Test
+    void securityKnowsNothingAboutMessagesOrPatients() {
+        noClasses().that().resideInAPackage("..carebridge.security..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "..carebridge.api..", "..carebridge.ingestion..", "..carebridge.messaging..",
+                        "..carebridge.hl7..", "..carebridge.fhir..", "..carebridge.mapping..", "org.hl7.fhir..", "ca.uhn..")
+                .check(PRODUCTION_CODE);
+    }
+
     @Test
     void theMessageStoreKnowsNothingAboutHl7OrFhir() {
         noClasses().that().resideInAPackage("..carebridge.messaging..")

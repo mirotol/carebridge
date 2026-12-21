@@ -4,25 +4,83 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 
-import type { InboundMessage, PatientSummary, ProcessingAttempt } from '../api'
+import type { CurrentUser, InboundMessage, PatientSummary, ProcessingAttempt } from '../api'
 import { createQueryClient, POLL_INTERVAL_MS } from '../queryClient'
 import { routes } from '../routes'
 
 /** Answers a request, or fails it by throwing. The path includes the query. */
 export type Answer = (path: string, method: string) => unknown
 
+export const SUPERVISOR: CurrentUser = { userName: 'sam', role: 'SUPERVISOR', idleTimeoutSeconds: 900 }
+export const OPERATOR: CurrentUser = { userName: 'olivia', role: 'OPERATOR', idleTimeoutSeconds: 900 }
+
+function dropToken() {
+  document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+}
+
+/** A request to the session endpoints, as the stand-in for the server saw it. */
+export interface SessionRequest {
+  path: string
+  method: string
+  csrfHeader: string | null
+  body: string | null
+}
+
+interface Options {
+  /** Who is logged in when the page opens. Null for nobody. */
+  user?: CurrentUser | null
+}
+
 /**
  * Opens the real application at an address, with a stand-in for the API. An answer is sent as JSON,
  * unless it is a Response. Requests are recorded by path, with the method in front if it is not GET. The clock is fake, so that polling happens when a test asks for it.
+ *
+ * The stand-in also plays the session: /api/session answers with the user or 401, and like CareBridge it sets a new
+ * CSRF token in a cookie whenever there is none. Logging out ends the session. A login is answered by
+ * server.login, which refuses by default. These requests are recorded apart, in sessionRequests.
  */
-export function openApp(address: string, answer: Answer) {
+export function openApp(address: string, answer: Answer, { user = SUPERVISOR }: Options = {}) {
   const requests: string[] = []
-  const server = { answer }
+  const sessionRequests: SessionRequest[] = []
+  /** Every request that changes something, with its CSRF header. */
+  const writes: SessionRequest[] = []
+  let tokens = 0
+  const server = {
+    answer,
+    user,
+    login: (_body: URLSearchParams): CurrentUser | null => null,
+  }
+  const giveToken = () => {
+    if (!document.cookie.includes('XSRF-TOKEN=')) {
+      tokens += 1
+      document.cookie = `XSRF-TOKEN=token-${tokens}`
+    }
+  }
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  vi.stubGlobal('fetch', async (path: string, { method = 'GET' }: RequestInit) => {
+  vi.stubGlobal('fetch', async (path: string, { method = 'GET', headers, body }: RequestInit = {}) => {
+    const csrfHeader = new Headers(headers).get('X-XSRF-TOKEN')
+    if (path === '/api/session' || path === '/api/login' || path === '/api/logout') {
+      sessionRequests.push({ path, method, csrfHeader, body: body ? String(body) : null })
+      giveToken()
+      if (path === '/api/session') {
+        return server.user ? Response.json(server.user) : new Response(null, { status: 401 })
+      }
+      if (path === '/api/logout') {
+        server.user = null
+        dropToken()
+        return new Response(null, { status: 204 })
+      }
+      server.user = server.login(new URLSearchParams(String(body)))
+      // Like Spring Security, which throws the old token away at a login.
+      dropToken()
+      return server.user ? new Response(null, { status: 204 }) : new Response(null, { status: 401 })
+    }
     requests.push(method === 'GET' ? path : `${method} ${path}`)
-    const body = await server.answer(path, method)
-    return body instanceof Response ? body : Response.json(body)
+    if (method !== 'GET') {
+      writes.push({ path, method, csrfHeader, body: body ? String(body) : null })
+    }
+    const result = await server.answer(path, method)
+    return result instanceof Response ? result : Response.json(result)
   })
   const queryClient = createQueryClient()
   const router = createMemoryRouter(routes, { initialEntries: [address] })
@@ -33,6 +91,8 @@ export function openApp(address: string, answer: Answer) {
   )
   return {
     requests,
+    sessionRequests,
+    writes,
     server,
     queryClient,
     router,

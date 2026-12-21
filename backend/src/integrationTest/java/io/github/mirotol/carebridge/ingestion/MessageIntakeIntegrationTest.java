@@ -24,6 +24,7 @@ import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -53,6 +54,8 @@ import io.github.mirotol.carebridge.messaging.MessageType;
 import io.github.mirotol.carebridge.messaging.PatientWrites;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
+import io.github.mirotol.carebridge.security.Role;
+import io.github.mirotol.carebridge.security.TestLogins;
 
 /** Sends messages over HTTP to the running application, with a real database and a real FHIR server. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
@@ -88,6 +91,9 @@ class MessageIntakeIntegrationTest {
     }
 
     @Autowired
+    private RestTestClient server;
+
+    /** Logged in as a supervisor, who may call every endpoint. Who may call what is in AccessRulesTest. */
     private RestTestClient http;
 
     @Autowired
@@ -98,6 +104,11 @@ class MessageIntakeIntegrationTest {
 
     @Autowired
     private JdbcClient jdbc;
+
+    @BeforeEach
+    void logIn() {
+        http = TestLogins.as(Role.SUPERVISOR, server, jdbc);
+    }
 
     @Test
     void savesAMessageAndLetsTheSenderLookItUp() {
