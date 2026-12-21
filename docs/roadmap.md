@@ -10,7 +10,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M3 Reliability** | Tests prove recovery from duplicates, outages and a timeout after a write | Done |
 | **M4 Operator UI** | Message list and detail, retry button, patient view | Done |
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
-| **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Planned |
+| **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
 | **M7 Secured demo** | Login, audit trail and a guided demo | Planned |
 
 ## Left out of M4
@@ -34,6 +34,25 @@ milestone yet:
 - Specimens.
 - The doctors who ordered the test or are responsible for the result.
 - Earlier values of a corrected result in the operator UI. The FHIR server has them.
+
+## Left out of M6
+
+[ADR 17](adr/0017-receive-messages-over-mllp.md) and [ADR 19](adr/0019-reopen-a-visit-only-when-told.md) say what
+happens to such messages today. None of these has a milestone yet:
+
+- [ADT^A13](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading17), cancel discharge. Until then, a visit that was
+  ended by mistake stays `finished`.
+- Other ADT events, such as A02 transfer, A04 registration, A11 cancel admission and A40 merge of two patients.
+- The enhanced acknowledgment mode (MSH-15 and MSH-16), in which a sender asks for one answer when a message is stored
+  and another when it is used.
+- Batches (`FHS`, `BHS`) and sequence numbers (MSH-13).
+- MLLP over TLS. Until then, MLLP listens on the loopback address only.
+- A hospital that uses a visit number again for the next stay. The old end of the visit stays, or the new admission is
+  rejected.
+- An engine that queues messages and tries again by itself. The [walkthrough](engine-walkthrough.md) sends without a
+  queue, so that the sender gets CareBridge's own ACK.
+- A container image of the engine from the project itself. It publishes none for 4.6 or later, so the walkthrough builds
+  one from its release.
 
 ## Open design questions
 

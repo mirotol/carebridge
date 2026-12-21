@@ -19,16 +19,18 @@ HL7 v2 admissions, updates, discharges and lab results work from end to end: a m
 FHIR and written to the FHIR server. The mapping documents for [admissions, updates and
 discharges](docs/mappings/adt-a01.md) and for [lab results](docs/mappings/oru-r01.md) show how each field is translated.
 
-Two walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the messages
+Three walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the messages
 and tries again by itself. When [a laboratory corrects a result](docs/correction-walkthrough.md), the record shows that
-there was a wrong one.
+there was a wrong one. [A real interface engine](docs/engine-walkthrough.md) sends messages over MLLP, some of them in
+the wrong order, and passes CareBridge's answers back.
 
 | Works today | Planned |
 |---|---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command | Authentication |
 | Reproducible synthetic dataset | |
 | Patient search by name or identifier; a patient's visits and lab results | |
-| HL7 v2 admissions and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
+| HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
+| Tried with a real interface engine, [Open Integration Engine](docs/engine-walkthrough.md), over MLLP | |
 | HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again | |
 | Rejections that name the faulty fields; repeated messages detected | |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted | |
@@ -185,6 +187,8 @@ An exact repeat is answered like the first message. Send the next message on a c
 before, and wait for the answer for at least 30 seconds. Only the original acknowledgment mode is supported: MSH-15 and
 MSH-16 must be empty, or `NE` and `AL`. [ADR 17](docs/adr/0017-receive-messages-over-mllp.md) has all the rules.
 
+To send through a real interface engine, follow the [engine walkthrough](docs/engine-walkthrough.md).
+
 `MLLP_PORT` changes the port. The address, the limits for time and the number of connections are under
 `carebridge.mllp` in [`application.yaml`](backend/src/main/resources/application.yaml).
 
@@ -268,6 +272,9 @@ Stop the stack from the repository root. Add `--volumes` to delete its data as w
 docker compose -f infra/compose.yaml down
 ```
 
+This leaves the interface engine of the [engine walkthrough](docs/engine-walkthrough.md) running, if you started it.
+Add `--profile engine` before `down` to stop it too.
+
 Messages that were stored by a version without [ADR 18](docs/adr/0018-judge-age-by-the-recorded-time.md) are not compared
 with newer ones. To start again with an empty message database, stop CareBridge and delete only that database. The FHIR
 server keeps its patients:
@@ -278,7 +285,8 @@ docker volume rm carebridge_app-db-data
 ./scripts/start.sh
 ```
 
-`FHIR_PORT` and `APP_DB_PORT` change the host ports. CareBridge reads `FHIR_BASE_URL`, `APP_DB_URL` and `MLLP_PORT`.
+`FHIR_PORT` and `APP_DB_PORT` change the host ports, and `ENGINE_API_PORT` and `ENGINE_MLLP_PORT` those of the engine.
+CareBridge reads `FHIR_BASE_URL`, `APP_DB_URL` and `MLLP_PORT`.
 
 ## Test it
 
@@ -324,7 +332,7 @@ tests use whatever jar is there. Each run leaves two more invented patients on t
 ```text
 backend/    Java application
 frontend/   operator UI (React, TypeScript)
-infra/      Docker Compose stack
+infra/      Docker Compose stack, and the interface engine for a walkthrough
 fixtures/   synthetic data
 scripts/    start, seed, regenerate fixtures
 docs/       roadmap, decision records, mapping documents, walkthroughs, screenshots
@@ -334,8 +342,9 @@ docs/       roadmap, decision records, mapping documents, walkthroughs, screensh
 
 Nothing here has authentication yet, so every service listens on the loopback interface only. That includes MLLP, which
 has neither a login nor encryption (TLS): whoever can reach the port can send messages in the name of any hospital. The
-default database passwords are for local use; set `FHIR_DB_PASSWORD` and `APP_DB_PASSWORD` to change them. Do not
-expose this stack to a network.
+default passwords of the databases and of the engine's administrator are for local use; set `FHIR_DB_PASSWORD`,
+`APP_DB_PASSWORD` and, before the engine's first start, `ENGINE_ADMIN_PASSWORD` to change them. Do not expose this
+stack to a network.
 
 ## License
 
