@@ -72,7 +72,7 @@ class MessageProcessor {
             "A newer message has already said whether this visit has ended, so the discharge in this one was not used");
 
     /** Every key starts with its kind, so that different kinds never share one. This one needs nothing else. */
-    private static final String PATIENT_KEY = "patient";
+    static final String PATIENT_KEY = "patient";
 
     private final MessageStore messages;
     private final MessageParser parser;
@@ -130,7 +130,9 @@ class MessageProcessor {
                 // and the writer never runs.
                 yield recordAndWrite(claim, admission.type(), parsed,
                         new PatientWrites(key(admission.medicalRecordNumber()), keys, mapped.recordedAt()),
-                        mapped.issues(), overtaken -> writeAdmission(mapped.changes(), overtaken));
+                        mapped.issues(), overtaken -> writeAdmission(mapped.changes(), overtaken,
+                                // Only an update can be approved. The type is checked before, and again here.
+                                claim.birthDateApproved() && admission.type() == MessageType.PATIENT_UPDATE));
             }
             case LabResults results -> {
                 MappedLabResults mapped = LabResultsMapper.map(results, units::isValid);
@@ -145,7 +147,9 @@ class MessageProcessor {
         };
     }
 
-    private List<MessageIssue> writeAdmission(AdmissionChanges changes, Set<String> overtaken) {
+    /** @param birthDateApproved whether a supervisor has let this attempt replace a contradicting birth date */
+    private List<MessageIssue> writeAdmission(
+            AdmissionChanges changes, Set<String> overtaken, boolean birthDateApproved) {
         var parts = EnumSet.allOf(AdmissionPart.class);
         var warnings = new ArrayList<MessageIssue>();
         if (overtaken.contains(PATIENT_KEY)) {
@@ -163,7 +167,9 @@ class MessageProcessor {
             warnings.add(END_SUPERSEDED);
         }
         // Also if nothing is left to write, because the checks can still find something wrong.
-        return join(warnings, admissionWriter.write(changes, parts));
+        return join(warnings, birthDateApproved
+                ? admissionWriter.writeWithApprovedBirthDate(changes, parts)
+                : admissionWriter.write(changes, parts));
     }
 
     /**

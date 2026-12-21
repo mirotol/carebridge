@@ -146,6 +146,24 @@ class MessageProcessorTest {
         verify(messages).recordSuccess(new Claim(ID, 2, 0, RECEIVED, PAYLOAD), List.of());
     }
 
+    /** Only the attempt that a supervisor approved skips the birth-date check, and only for an update. */
+    @Test
+    void skipsTheBirthDateCheckOnlyForAnApprovedUpdate() {
+        isReadable();
+        parses(patientUpdate());
+        when(writer.writeWithApprovedBirthDate(any(), any())).thenReturn(List.of());
+
+        processor.process(new Claim(ID, 2, 1, RECEIVED, PAYLOAD, true));
+        verify(writer).writeWithApprovedBirthDate(any(), any());
+
+        clearInvocations(writer);
+        parses(admission("I", new Absent<>()));
+        when(writer.write(any(), any())).thenReturn(List.of());
+        processor.process(new Claim(ID, 3, 2, RECEIVED, PAYLOAD, true));
+        verify(writer).write(any(), any());
+        verify(writer, never()).writeWithApprovedBirthDate(any(), any());
+    }
+
     @Test
     void keepsWarningsWhenItSucceeds() {
         isReadable();

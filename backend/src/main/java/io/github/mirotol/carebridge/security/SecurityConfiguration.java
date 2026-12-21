@@ -118,6 +118,8 @@ public class SecurityConfiguration {
                         .requestMatchers(GET, "/api/messages", "/api/messages/{id}", "/api/messages/{id}/attempts")
                                 .hasAnyRole(OPERATOR, SUPERVISOR)
                         .requestMatchers(POST, "/api/messages/{id}/retry").hasAnyRole(OPERATOR, SUPERVISOR)
+                        // Lets an update replace a birth date that could belong to somebody else (ADR 23).
+                        .requestMatchers(POST, "/api/messages/{id}/birth-date-approval").hasRole(SUPERVISOR)
                         // Patient data (ADR 13).
                         .requestMatchers(GET, "/api/messages/{id}/payload", "/api/messages/{id}/patients")
                                 .hasRole(SUPERVISOR)

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { type MessageDetails, type ProcessingAttempt, retryMessage } from '../api'
+import { type MessageDetails, type ProcessingAttempt, type RetryAnswer, retryMessage } from '../api'
 import { isUnfinished } from './status'
 
 export type RetryResult =
@@ -11,15 +11,18 @@ export type RetryResult =
   /** No answer came back, or not in time. Nobody knows yet what has become of the retry. */
   | { kind: 'lost'; at: number; attemptsBefore: number }
 
-/** Retries a message when the operator asks for it, and loads it again whatever the answer is. */
-export function useRetry(id: string) {
+/**
+ * Retries a message when the operator asks for it, and loads it again whatever the answer is. A supervisor's approval
+ * of another birth date is a retry too, with its own request and name.
+ */
+export function useRetry(id: string, send: (id: string) => Promise<RetryAnswer> = retryMessage, name = 'retry') {
   const queryClient = useQueryClient()
-  const mutationKey = ['retry', id]
+  const mutationKey = [name, id]
   const { mutate, data, isPending } = useMutation({
     mutationKey,
     mutationFn: async (attemptsBefore: number): Promise<RetryResult> => {
       try {
-        const answer = await retryMessage(id)
+        const answer = await send(id)
         if (answer.kind !== 'tried') {
           return answer
         }

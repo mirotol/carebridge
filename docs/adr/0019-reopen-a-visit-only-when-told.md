@@ -93,5 +93,5 @@ to fail a correct message, or to invent a time.
 - A hospital that uses a visit number again for the next stay gets a wrong record: the old end stays, or the message is
   rejected because the new admission is after it.
 - The validator compares in UTC, so "the same day" can also be the next day for an admission late in the evening.
-- An update with another birth date is rejected, even if it corrects a mistake. Letting a person approve it needs to
-  know who that person is, so it has to wait for the login.
+- An update with another birth date is rejected, even if it corrects a mistake. Since [ADR
+  23](0023-let-a-supervisor-approve-another-birth-date.md), a supervisor can approve it.

@@ -2,12 +2,13 @@ import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
-import { fetchMessageDetails, type InboundMessage, type MessageIssue, type ProcessingAttempt } from '../api'
+import { approveBirthDate, fetchMessageDetails, type InboundMessage, type MessageIssue, type ProcessingAttempt } from '../api'
 import { NotFound } from '../NotFound'
 import { POLL_INTERVAL_MS } from '../queryClient'
 import { Loading, NotReachable, OutOfDate } from '../Refreshing'
 import { useUser } from '../session/Session'
 import { Time } from '../time'
+import { BirthDateApproval } from './BirthDateApproval'
 import { MessagePatients } from './MessagePatients'
 import { OriginalMessage } from './OriginalMessage'
 import { Retry } from './Retry'
@@ -24,11 +25,14 @@ export function MessageDetailPage() {
 function MessageDetail({ id }: { id: string }) {
   const user = useUser()
   const retry = useRetry(id)
+  const approval = useRetry(id, approveBirthDate, 'birth-date-approval')
   const details = useQuery({
     queryKey: ['message', id],
     queryFn: ({ signal }) => fetchMessageDetails(id, signal),
     refetchInterval: ({ state: { data, status } }) =>
-      data === undefined || status === 'error' || (data !== null && mayChange(data, retry.result))
+      data === undefined ||
+      status === 'error' ||
+      (data !== null && (mayChange(data, retry.result) || mayChange(data, approval.result)))
         ? POLL_INTERVAL_MS
         : false,
   })
@@ -62,6 +66,7 @@ function MessageDetail({ id }: { id: string }) {
         <EarlierMessage message={message} />
       </section>
       <Retry details={details.data} loadedAt={details.dataUpdatedAt} retry={retry} />
+      {user.role === 'SUPERVISOR' && <BirthDateApproval details={details.data} approval={approval} />}
       <dl className="facts">
         <dt>Received</dt>
         <dd>
@@ -198,6 +203,7 @@ function Attempt({ attempt, over }: { attempt: ProcessingAttempt; over: boolean 
         <Time value={attempt.startedAt} />
       </span>
       {explanation && <p>{explanation}</p>}
+      {attempt.birthDateApprovedBy && <p>{attempt.birthDateApprovedBy} approved another birth date for this attempt.</p>}
     </>
   )
 }

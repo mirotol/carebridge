@@ -165,7 +165,7 @@ A less precise date, such as `1970`, does not replace `1970-05-17`.
 
 | Situation | Reported at |
 |---|---|
-| The patient with this record number has another birth date | PID-7 |
+| The patient with this record number has another birth date. A supervisor can [approve it for an update](../adr/0023-let-a-supervisor-approve-another-birth-date.md) | PID-7 |
 | More than one patient has this record number | PID-3 |
 | The visit number belongs to another patient, or to more than one visit | PV1-19 |
 | The visit would end before it starts | PV1-45 or PV1-44 |

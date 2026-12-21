@@ -10,8 +10,16 @@ import java.time.Instant;
  *                   or a newer attempt replaced it
  * @param outcome    null as long as finishedAt is
  * @param reason     why the attempt failed, or null if it did not. Never contains patient data.
+ * @param birthDateApprovedBy the user name of the supervisor who let this attempt replace a contradicting birth date,
+ *                   or null. The attempt started when they approved it
  */
-public record ProcessingAttempt(int number, Instant startedAt, Instant finishedAt, Outcome outcome, String reason) {
+public record ProcessingAttempt(int number, Instant startedAt, Instant finishedAt, Outcome outcome, String reason,
+        String birthDateApprovedBy) {
+
+    /** An attempt that nobody approved anything for. */
+    public ProcessingAttempt(int number, Instant startedAt, Instant finishedAt, Outcome outcome, String reason) {
+        this(number, startedAt, finishedAt, outcome, reason, null);
+    }
 
     public enum Outcome {
         SUCCEEDED,

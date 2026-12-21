@@ -52,6 +52,8 @@ export interface ProcessingAttempt {
   finishedAt: string | null
   outcome: AttemptOutcome | null
   reason: string | null
+  /** The supervisor who let this attempt replace a birth date that contradicts the known one, or null. */
+  birthDateApprovedBy: string | null
 }
 
 export interface MessageDetails {
@@ -341,7 +343,18 @@ export type RetryAnswer =
  * not mean that the retry failed: the attempt may be running, or finished with its answer lost.
  */
 export async function retryMessage(id: string): Promise<RetryAnswer> {
-  const path = `/api/messages/${encodeURIComponent(id)}/retry`
+  return restart(`/api/messages/${encodeURIComponent(id)}/retry`)
+}
+
+/**
+ * Lets a rejected patient update replace a birth date that contradicts the known one, and makes one attempt at once.
+ * Supervisors only. Answered like a retry.
+ */
+export async function approveBirthDate(id: string): Promise<RetryAnswer> {
+  return restart(`/api/messages/${encodeURIComponent(id)}/birth-date-approval`)
+}
+
+async function restart(path: string): Promise<RetryAnswer> {
   const response = await post(path, { signal: AbortSignal.timeout(FHIR_TIMEOUT_MS) })
   if (response.status === 409 || response.status === 403) {
     const problem: { detail: string } = await response.json()
@@ -406,6 +419,7 @@ export type AuditEvent =
   | 'PATIENT_VIEWED'
   | 'LAB_REPORTS_VIEWED'
   | 'RETRY_REQUESTED'
+  | 'BIRTH_DATE_APPROVED'
   | 'MESSAGE_REFUSED'
   | 'AUDIT_TRAIL_READ'
   | 'USER_CREATED'

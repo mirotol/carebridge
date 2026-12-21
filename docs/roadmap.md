@@ -59,8 +59,10 @@ happens to such messages today. None of these has a milestone yet:
 - **M6, answered:** How is an update that arrives late recognized? By [the time when it was
   recorded](adr/0018-judge-age-by-the-recorded-time.md). Can the visit in an overtaken message still be used? Yes,
   without the patient's outdated data.
-- **M7:** An update that corrects a birth date is rejected, because it could be about somebody else. Who may approve it?
-  A supervisor, since only supervisors see patient data. How the approval works is still open.
+- **M7, answered:** An update that corrects a birth date is rejected, because it could be about somebody else. Who may
+  approve it? A supervisor, since only supervisors see patient data. [ADR
+  23](adr/0023-let-a-supervisor-approve-another-birth-date.md) says how: for one attempt of one update, recorded in the
+  audit trail before anything is written.
 - **M7, answered:** Wrong credentials count as a permanent failure. What should happen to messages when a login
   expires? Nothing changes yet: the FHIR server [still has no login](adr/0010-retry-from-the-database.md), only the
   people who use CareBridge do. It has to be decided if the FHIR server ever gets one.
@@ -86,6 +88,8 @@ happens to such messages today. None of these has a milestone yet:
   ([ADR 22](adr/0022-keep-an-append-only-audit-trail.md)).
 - Order numbers of lab results in the FHIR server's log, and the searches that the FHIR server stores in its own
   database.
+- Approving an admission or lab results with another birth date, a second approver, and a note with the approval
+  ([ADR 23](adr/0023-let-a-supervisor-approve-another-birth-date.md)).
 
 ## Out of scope for now
 

@@ -32,4 +32,10 @@ public class IngestionStandIns {
                 UUID.randomUUID(), MessageStatus.RECEIVED, Instant.EPOCH, null, null, null, null, List.of()));
         return intake;
     }
+
+    /** Finds no message, so an approval that gets past the rules ends in 404. */
+    @Bean
+    BirthDateApproval birthDateApproval() {
+        return mock(BirthDateApproval.class);
+    }
 }
