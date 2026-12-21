@@ -26,7 +26,7 @@ the wrong order, and passes CareBridge's answers back.
 
 | Works today | Planned |
 |---|---|
-| FHIR R4 server on PostgreSQL, started and seeded with one command | A supervisor approves a corrected birth date |
+| FHIR R4 server on PostgreSQL, started and seeded with one command | A guided demo |
 | Reproducible synthetic dataset | |
 | Patient search by name or identifier; a patient's visits and lab results | |
 | HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked | |
@@ -45,6 +45,7 @@ the wrong order, and passes CareBridge's answers back.
 | [A login with two roles](docs/adr/0020-log-in-with-a-session-and-two-roles.md): operators work with messages, supervisors also see patient data | |
 | [A token for each sending system](docs/adr/0021-give-each-sender-a-token.md), for its own sources only | |
 | [An audit trail](docs/adr/0022-keep-an-append-only-audit-trail.md) of who saw which patient, pressed retry, logged in or changed a user, which the database will not let anybody change | |
+| [A supervisor approves an update with another birth date](docs/adr/0023-let-a-supervisor-approve-another-birth-date.md), which is otherwise rejected in case it is about somebody else | |
 | Tests against a real FHIR server and databases in containers, and of the main paths in a real browser | |
 
 See the [roadmap](docs/roadmap.md) for the order and scope.
@@ -146,7 +147,7 @@ A user has one of two roles:
 | Role | May |
 |---|---|
 | `OPERATOR` | See the messages, their problems and attempts, and try a failed one again. No patient data |
-| `SUPERVISOR` | All of that, and see original messages, find the patient of a message, and search and look at patients |
+| `SUPERVISOR` | All of that, and see original messages, find the patient of a message, search and look at patients, approve an update with another birth date, and read the audit trail |
 
 The same script changes the users. They are kept in CareBridge's own database, and CareBridge need not be running:
 
@@ -206,6 +207,8 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 
 Lab results for the same patient are in `oru-r01-electrolytes.hl7`. Send them in the same way, after the admission.
 `adt-a03-discharge.hl7` ends the visit, and `adt-a08-new-name.hl7` changes the patient's surname on the next morning.
+`adt-a08-corrected-birth-date.hl7` then gives another birth date and is rejected, until a supervisor approves it on the
+message's page.
 
 Without a token, or with one that is unknown or revoked, the answer is `401`. A message from a source that the token is
 not for gets `403` and is not stored, so a system cannot send in the name of another one. Logging in does not help:
@@ -347,10 +350,11 @@ rm "$cookies"
 | `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
-| `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent |
+| `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent. `birthDateApprovedBy` names the supervisor who approved that attempt, or is null |
 | `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Supervisor | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
 | `POST /api/messages/{id}/retry` | Operator, supervisor. Needs `X-XSRF-TOKEN` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, an update or a discharge, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
+| `POST /api/messages/{id}/birth-date-approval` | Supervisor. Needs `X-XSRF-TOKEN` | Approve a `REJECTED` patient update (A08) whose only error is another birth date than the known patient's, and try it again at once without that check. Recorded in the audit trail first. `200`: tried, and the status tells how it went. `409`: not possible, for example because it is not such an update, a newer message has written the patient's data, or the FHIR server no longer has exactly one patient with the record number. The approval counts for this attempt only |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Supervisor | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search |
 | `GET /api/patients/{id}` | Supervisor | Show a patient and their latest visits, newest first, at most 50. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
 | `GET /api/patients/{id}/lab-reports` | Supervisor | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
@@ -404,9 +408,10 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run typecheck` | Checks the types |
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
-Five more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
+Six more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
 visit and from a lab result to its correction, an operator cannot reach patient data or the audit trail, a supervisor
-finds in the audit trail that they opened an original message, and a wrong password is refused.
+finds in the audit trail that they opened an original message, a supervisor approves an update with another birth date
+that an operator cannot approve, and a wrong password is refused.
 They need the FHIR server and databases from `./scripts/start.sh`. Before they start CareBridge themselves, on port
 8081, they create the users `e2e-supervisor` and `e2e-operator` in the message database, each with a new random
 password that is never written down, and a sender token named `e2e-sender-` and the time. Afterwards they disable both
@@ -421,8 +426,9 @@ npm run test:browser
 ```
 
 The download is needed only once for each version of Playwright. Build the jar again after every change, because the
-tests use whatever jar is there. Each run leaves two more invented patients on the FHIR server. If a test fails,
-`npx playwright show-report` shows each step. Nobody has tried the UI in Safari or Firefox, or with a screen reader.
+tests use whatever jar is there. Each run leaves a few more invented patients on the FHIR server, one for each test
+that sends an admission. If a test fails, `npx playwright show-report` shows each step. Nobody has tried the UI in
+Safari or Firefox, or with a screen reader.
 
 ## Layout
 

@@ -45,16 +45,30 @@ public class AdmissionWriter {
      * @throws UnknownVisitException    if only the end of the visit is to be written, but the visit is not there
      */
     public List<MessageIssue> write(AdmissionChanges changes, Set<AdmissionPart> parts) {
-        return resources.repeatAfterConflict(() -> readMergeWrite(changes, parts));
+        return resources.repeatAfterConflict(() -> readMergeWrite(changes, parts, false));
     }
 
-    private List<MessageIssue> readMergeWrite(AdmissionChanges changes, Set<AdmissionPart> parts) {
+    /**
+     * Like {@link #write}, but a birth date that contradicts the known one replaces it. Only for an update that a
+     * supervisor has approved (ADR 23). Every other check still applies.
+     */
+    public List<MessageIssue> writeWithApprovedBirthDate(AdmissionChanges changes, Set<AdmissionPart> parts) {
+        return resources.repeatAfterConflict(() -> readMergeWrite(changes, parts, true));
+    }
+
+    /** Whether an issue says that the patient has another birth date, which a supervisor can approve for an update. */
+    public static boolean isOtherBirthDate(MessageIssue issue) {
+        return issue.equals(PatientChecks.OTHER_BIRTH_DATE);
+    }
+
+    private List<MessageIssue> readMergeWrite(
+            AdmissionChanges changes, Set<AdmissionPart> parts, boolean birthDateApproved) {
         List<Patient> patients = resources.find(Patient.class, Patient.IDENTIFIER, changes.medicalRecordNumber());
         VisitChanges visit = changes.visit();
         List<Encounter> encounters = visit == null
                 ? List.of()
                 : resources.find(Encounter.class, Encounter.IDENTIFIER, visit.visitNumber());
-        List<MessageIssue> doubts = doubts(changes, patients, encounters);
+        List<MessageIssue> doubts = doubts(changes, patients, encounters, birthDateApproved);
         if (!doubts.isEmpty()) {
             return doubts;
         }
@@ -126,15 +140,15 @@ public class AdmissionWriter {
     }
 
     /** Anything that could put this admission into the wrong person's record. */
-    private static List<MessageIssue> doubts(
-            AdmissionChanges changes, List<Patient> patients, List<Encounter> encounters) {
+    private static List<MessageIssue> doubts(AdmissionChanges changes, List<Patient> patients,
+            List<Encounter> encounters, boolean birthDateApproved) {
         if (patients.size() > 1) {
             return List.of(PatientChecks.SEVERAL_PATIENTS);
         }
         if (encounters.size() > 1) {
             return List.of(MessageIssue.error(AMBIGUOUS_VISIT, "PV1-19", "More than one visit has this visit number"));
         }
-        if (!patients.isEmpty() && changes.contradictsBirthDateOf(patients.getFirst())) {
+        if (!birthDateApproved && !patients.isEmpty() && changes.contradictsBirthDateOf(patients.getFirst())) {
             return List.of(PatientChecks.OTHER_BIRTH_DATE);
         }
         if (!encounters.isEmpty() && (patients.isEmpty()

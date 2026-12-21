@@ -1,6 +1,7 @@
 package io.github.mirotol.carebridge.ingestion;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
@@ -233,6 +234,40 @@ class MessageIntakeIntegrationTest {
         Encounter visit = only(Encounter.class, "https://hospital-a.example/visit", "EVENTS");
         assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
         assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
+    /** ADR 23. The update is rejected, a supervisor approves it, and the FHIR server gets the new birth date. */
+    @Test
+    void writesAnUpdateWithAnotherBirthDateOnceASupervisorApprovesIt() {
+        send(admissionOf("BIRTH"), HttpStatus.CREATED);
+        InboundMessage update = send(changed(exampleOf("adt-a08-corrected-birth-date.hl7", "BIRTH"),
+                "MSG00006", "BIRTH-A08"), HttpStatus.UNPROCESSABLE_CONTENT);
+        assertThat(update.issues()).extracting(MessageIssue::location).containsExactly("PID-7");
+        long lastEntry = lastAuditEntry();
+
+        InboundMessage approved = http.post().uri("/api/messages/{id}/birth-date-approval", update.id()).exchange()
+                .expectStatus().isOk()
+                .expectBody(InboundMessage.class).returnResult().getResponseBody();
+
+        assertThat(approved.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(approved.issues()).isEmpty();
+        Patient patient = only(Patient.class, "https://hospital-a.example/mrn", "BIRTH");
+        assertThat(patient.getBirthDateElement().getValueAsString()).isEqualTo("1970-07-15");
+        assertThat(patient.getNameFirstRep().getFamily()).isEqualTo("Married");
+        assertThat(attempts(update.id())).extracting(ProcessingAttempt::outcome, ProcessingAttempt::birthDateApprovedBy)
+                .containsExactly(tuple(Outcome.REJECTED, null), tuple(Outcome.SUCCEEDED, "test-supervisor"));
+        assertThat(jdbc.sql("""
+                        select concat_ws(' ', event, actor_type, actor_name, message_id, patient_id, detail)
+                        from audit_entry where id > :last order by id
+                        """)
+                .param("last", lastEntry).query(String.class).list())
+                .containsExactly("BIRTH_DATE_APPROVED USER test-supervisor " + update.id() + " "
+                        + patient.getIdElement().getIdPart());
+
+        // Once is enough: the message is no longer rejected.
+        http.post().uri("/api/messages/{id}/birth-date-approval", update.id()).exchange()
+                .expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.detail").isEqualTo("Only a rejected message can be approved");
     }
 
     @Test
@@ -481,6 +516,10 @@ class MessageIntakeIntegrationTest {
         return List.of(http.get().uri("/api/messages/{id}/attempts", id).exchange()
                 .expectStatus().isOk()
                 .expectBody(ProcessingAttempt[].class).returnResult().getResponseBody());
+    }
+
+    private long lastAuditEntry() {
+        return jdbc.sql("select coalesce(max(id), 0) from audit_entry").query(Long.class).single();
     }
 
     private int duplicatesOf(UUID id) {

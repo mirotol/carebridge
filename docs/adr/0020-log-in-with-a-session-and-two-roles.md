@@ -31,7 +31,7 @@ starter](https://docs.spring.io/spring-boot/reference/web/spring-security.html) 
 | See the original message, find the patient of a message | No | Yes |
 | Search patients, see their visits and lab results | No | Yes |
 | Read the audit trail ([ADR 22](0022-keep-an-append-only-audit-trail.md)) | No | Yes |
-| Later: approve a corrected birth date | No | Yes |
+| Approve an update with another birth date ([ADR 23](0023-let-a-supervisor-approve-another-birth-date.md)) | No | Yes |
 
 That follows ADR 13: the screens without patient data are for everybody who works with messages, and patient data is
 for fewer people. The rules are in one place, `SecurityConfiguration`, by address. **Every address that is not listed

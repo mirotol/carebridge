@@ -11,6 +11,7 @@ export const EVENTS: Record<AuditEvent, string> = {
   PATIENT_VIEWED: 'Viewed a patient',
   LAB_REPORTS_VIEWED: 'Viewed lab results',
   RETRY_REQUESTED: 'Asked for a retry',
+  BIRTH_DATE_APPROVED: 'Approved another birth date',
   MESSAGE_REFUSED: 'Message refused',
   AUDIT_TRAIL_READ: 'Read the audit trail',
   USER_CREATED: 'Created a user',
@@ -39,7 +40,7 @@ export const EVENT_GROUPS: EventGroup[] = [
     ],
   },
   { label: 'Logins', events: ['LOGIN', 'LOGIN_FAILED', 'LOGOUT'] },
-  { label: 'Messages', events: ['RETRY_REQUESTED', 'MESSAGE_REFUSED'] },
+  { label: 'Messages', events: ['RETRY_REQUESTED', 'BIRTH_DATE_APPROVED', 'MESSAGE_REFUSED'] },
   {
     label: 'Users and sender tokens',
     events: [

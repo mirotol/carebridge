@@ -38,6 +38,16 @@ public record AuditRecord(
         return new AuditRecord(event, actor, null, Objects.requireNonNull(patientId), null, null, null, null);
     }
 
+    /**
+     * A supervisor approved an update with another birth date. Names the message and the patient, never a birth date.
+     *
+     * @param patientId the FHIR server's ID of the patient whose birth date the update replaces
+     */
+    public static AuditRecord birthDateApproved(Actor actor, UUID messageId, String patientId) {
+        return new AuditRecord(AuditEvent.BIRTH_DATE_APPROVED, actor, Objects.requireNonNull(messageId),
+                Objects.requireNonNull(patientId), null, null, null, null);
+    }
+
     /** The patients who have the record number of a message: how many, not who. */
     public static AuditRecord patientsOfMessage(Actor actor, UUID messageId, int found) {
         return new AuditRecord(AuditEvent.MESSAGE_PATIENTS_FOUND, actor, Objects.requireNonNull(messageId), null,

@@ -127,6 +127,7 @@ export function anAttempt(changes: Partial<ProcessingAttempt> = {}): ProcessingA
     finishedAt: '2026-12-19T08:30:01Z',
     outcome: 'SUCCEEDED',
     reason: null,
+    birthDateApprovedBy: null,
     ...changes,
   }
 }

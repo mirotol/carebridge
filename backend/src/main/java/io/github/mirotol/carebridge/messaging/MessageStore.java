@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -37,6 +38,10 @@ public class MessageStore {
 
     private static final String SUPERSEDED =
             "A newer message for the same patient has been used already, so this one could undo newer data";
+
+    private static final String PATIENT_SUPERSEDED =
+            "A newer message has already written this patient's data, so what this one says about the patient is "
+                    + "outdated";
 
     /** The message that used a control ID first, compared with a later one. */
     private record Original(UUID id, boolean sameContent) {
@@ -138,24 +143,72 @@ public class MessageStore {
             if (hasNothingLeftToWrite(message.get())) {
                 throw new RestartRefusedException(SUPERSEDED);
             }
-            if (queue.wouldDisturbAnother(id)) {
-                throw new RestartRefusedException("Another message that changes the same data of this patient is not "
-                        + "finished yet. Try again when it is");
-            }
-            return jdbc.sql("""
-                            update inbound_message
-                            set status = 'RETRY_PENDING', attempts_before_restart = attempt, attempt = attempt + 1,
-                                due_at = now() + :lease * interval '1 millisecond'
-                            where id = :id and status = 'FAILED'
-                            returning attempt, attempts_before_restart, received_at, payload
-                            """)
-                    .param("lease", lease.toMillis())
-                    .param("id", id)
-                    .query((row, rowNumber) -> new Claim(id, row.getInt("attempt"),
-                            row.getInt("attempts_before_restart"), receivedAt(row), row.getBytes("payload")))
-                    .optional()
-                    .map(this::startAttempt);
+            refuseIfItWouldDisturbAnother(id);
+            return restart(id, MessageStatus.FAILED, null, lease);
         });
+    }
+
+    /**
+     * Claims a message that a supervisor has approved, so that one check is skipped in the attempt that this starts,
+     * and in no other (ADR 23). Returns nothing if there is no such message. Joins the caller's transaction, if there
+     * is one, so that the caller can record the approval with the claim.
+     *
+     * @param refusalOf   why the message cannot be approved, or nothing if it can. Asked again here, while the
+     *                    patient's messages are locked, because the message may have changed since the caller looked
+     * @param patientPart the part that the approval is about, one of the keys in {@link PatientWrites}. Refused if a
+     *                    newer message has written it, because then what this one says about it is outdated
+     * @param approvedBy  the user name of the supervisor, which the attempt keeps
+     * @throws RestartRefusedException if it cannot be approved, or if it could undo a newer message
+     */
+    public Optional<Claim> claimForApproval(UUID id, Function<InboundMessage, Optional<String>> refusalOf,
+            String patientPart, String approvedBy, Duration lease) {
+        return transaction.execute(status -> {
+            findPatientKey(id).ifPresent(queue::lock);
+            Optional<InboundMessage> message = find(id);
+            if (message.isEmpty()) {
+                return Optional.empty();
+            }
+            refusalOf.apply(message.get()).ifPresent(reason -> {
+                throw new RestartRefusedException(reason);
+            });
+            // A message that does not write the part has nothing to approve either.
+            if (queue.overtakenParts(id).getOrDefault(patientPart, true)) {
+                throw new RestartRefusedException(PATIENT_SUPERSEDED);
+            }
+            refuseIfItWouldDisturbAnother(id);
+            return restart(id, message.get().status(), approvedBy, lease);
+        });
+    }
+
+    private void refuseIfItWouldDisturbAnother(UUID id) {
+        if (queue.wouldDisturbAnother(id)) {
+            throw new RestartRefusedException("Another message that changes the same data of this patient is not "
+                    + "finished yet. Try again when it is");
+        }
+    }
+
+    /**
+     * Lets the message have all its attempts once more, and starts the first of them.
+     *
+     * @param from       the status that the caller has seen. Nothing happens if it has changed since
+     * @param approvedBy who approved this attempt, or null
+     */
+    private Optional<Claim> restart(UUID id, MessageStatus from, String approvedBy, Duration lease) {
+        return jdbc.sql("""
+                        update inbound_message
+                        set status = 'RETRY_PENDING', attempts_before_restart = attempt, attempt = attempt + 1,
+                            due_at = now() + :lease * interval '1 millisecond'
+                        where id = :id and status = :from
+                        returning attempt, attempts_before_restart, received_at, payload
+                        """)
+                .param("lease", lease.toMillis())
+                .param("id", id)
+                .param("from", from.name())
+                .query((row, rowNumber) -> new Claim(id, row.getInt("attempt"),
+                        row.getInt("attempts_before_restart"), receivedAt(row), row.getBytes("payload"),
+                        approvedBy != null))
+                .optional()
+                .map(claim -> startAttempt(claim, approvedBy));
     }
 
     /**
@@ -220,7 +273,7 @@ public class MessageStore {
     /** Every attempt to process a message, oldest first. */
     public List<ProcessingAttempt> findAttempts(UUID id) {
         return jdbc.sql("""
-                        select number, started_at, finished_at, outcome, reason
+                        select number, started_at, finished_at, outcome, reason, birth_date_approved_by
                         from processing_attempt
                         where message_id = :id
                         order by number
@@ -231,9 +284,18 @@ public class MessageStore {
     }
 
     private Claim startAttempt(Claim claim) {
-        jdbc.sql("insert into processing_attempt (message_id, number) values (:id, :attempt)")
+        return startAttempt(claim, null);
+    }
+
+    /** @param birthDateApprovedBy the supervisor who approved this attempt, or null */
+    private Claim startAttempt(Claim claim, String birthDateApprovedBy) {
+        jdbc.sql("""
+                        insert into processing_attempt (message_id, number, birth_date_approved_by)
+                        values (:id, :attempt, :approvedBy)
+                        """)
                 .param("id", claim.messageId())
                 .param("attempt", claim.attempt())
+                .param("approvedBy", birthDateApprovedBy)
                 .update();
         return claim;
     }
@@ -458,7 +520,8 @@ public class MessageStore {
                 row.getObject("started_at", OffsetDateTime.class).toInstant(),
                 finishedAt == null ? null : finishedAt.toInstant(),
                 outcome == null ? null : Outcome.valueOf(outcome),
-                row.getString("reason"));
+                row.getString("reason"),
+                row.getString("birth_date_approved_by"));
     }
 
     private static Instant receivedAt(ResultSet row) throws SQLException {

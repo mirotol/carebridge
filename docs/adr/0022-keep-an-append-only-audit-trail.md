@@ -44,6 +44,7 @@ it, and what it concerns:
 | `PATIENTS_SEARCHED` | The user | A patient search: the field and how many were found, never the value |
 | `PATIENT_VIEWED`, `LAB_REPORTS_VIEWED` | The user | A patient's page or lab results, by the FHIR server's ID. A patient who does not exist is not recorded |
 | `RETRY_REQUESTED` | The user | **Try again now**, before the attempt |
+| `BIRTH_DATE_APPROVED` | The user | A supervisor approved an update with another birth date: the message and the FHIR server's ID of the patient, never a date. In one transaction with the claim of the attempt ([ADR 23](0023-let-a-supervisor-approve-another-birth-date.md)) |
 | `MESSAGE_REFUSED` | The sender, or unknown | HTTP intake refused: no token, an unknown or revoked token, or another source |
 | `AUDIT_TRAIL_READ` | The user | A page of the audit trail was read |
 | `USER_*`, `SENDER_TOKEN_*` | The operating-system user, `COMMAND_LINE` | `scripts/users.sh` and `scripts/senders.sh` created, changed, disabled, enabled or revoked something |
@@ -80,7 +81,7 @@ MLLP has no token, so `sent_by` is empty there.
 
 | Action | Then | Why |
 |---|---|---|
-| Patient data, the original message, the patient of a message, the audit trail, a retry | Nothing is shown or done. `500` that says so | Data that was seen without a record is what the trail is for |
+| Patient data, the original message, the patient of a message, the audit trail, a retry, an approval | Nothing is shown or done. `500` that says so | Data that was seen without a record is what the trail is for |
 | Login, failed login, logout | It goes ahead, and the error is logged | Otherwise a full or broken audit table locks everybody out, also the supervisor who must look at it |
 | Refused intake | The message is refused anyway, and the error is logged | A refusal changes nothing. Failing it would not help |
 | Commands of the jar | The change and the entry are in one transaction. Without the entry, nothing changes | Nobody waits on a command |

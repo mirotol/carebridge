@@ -17,6 +17,11 @@ public enum AuditEvent {
     LAB_REPORTS_VIEWED,
     /** A person asked to try a failed message again. What came of it is in the message's attempts. */
     RETRY_REQUESTED,
+    /**
+     * A supervisor let a rejected patient update replace a birth date that contradicts the known one. Recorded with
+     * the claim of the attempt, before it writes anything. What came of it is in the message's attempts.
+     */
+    BIRTH_DATE_APPROVED,
     /** HL7 over HTTP that was refused before it was stored, so there is no message to point to. */
     MESSAGE_REFUSED,
     AUDIT_TRAIL_READ,

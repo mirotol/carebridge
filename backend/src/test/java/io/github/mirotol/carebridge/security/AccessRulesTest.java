@@ -103,6 +103,7 @@ class AccessRulesTest {
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID, Allowed.OPERATOR),
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID + "/attempts", Allowed.OPERATOR),
             new Endpoint(HttpMethod.POST, "/api/messages/" + ID + "/retry", Allowed.OPERATOR),
+            new Endpoint(HttpMethod.POST, "/api/messages/" + ID + "/birth-date-approval", Allowed.SUPERVISOR),
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID + "/payload", Allowed.SUPERVISOR),
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID + "/patients", Allowed.SUPERVISOR),
             new Endpoint(HttpMethod.GET, "/api/patients?family=koss", Allowed.SUPERVISOR),
@@ -210,6 +211,14 @@ class AccessRulesTest {
         http.perform(request(HttpMethod.POST, "/api/messages/{id}/retry", ID).with(user("ada").roles("SUPERVISOR")))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("The request has no valid CSRF token. Load the page again"));
+    }
+
+    @Test
+    void refusesAnApprovalWithoutACsrfToken() throws Exception {
+        http.perform(request(HttpMethod.POST, "/api/messages/{id}/birth-date-approval", ID)
+                        .with(user("ada").roles("SUPERVISOR")))
+                .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.detail").value("The request has no valid CSRF token. Load the page again"));
     }
 
