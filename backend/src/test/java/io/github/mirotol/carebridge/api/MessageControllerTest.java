@@ -44,9 +44,10 @@ import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
 import io.github.mirotol.carebridge.messaging.MessageType;
 import io.github.mirotol.carebridge.security.SecurityConfiguration;
+import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(MessageController.class)
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, TestSenderTokens.class})
 // Who may call what is in AccessRulesTest. Here, somebody who may call everything.
 @WithMockUser(roles = "SUPERVISOR")
 @ExtendWith(OutputCaptureExtension.class)

@@ -9,10 +9,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.web.servlet.HandlerExceptionResolver;
@@ -28,6 +32,9 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>The API answers {@code 401} when nobody is logged in and {@code 403} when the role is not enough, as JSON like
  * its other errors. It never redirects to a login page, because the operator UI shows that page by itself.
+ *
+ * <p>There are two chains of filters. The first is only for HL7 over HTTP, which takes a sender token and nothing
+ * else (ADR 21). The second is for people, who log in with a session (ADR 20).
  */
 @Configuration(proxyBeanMethods = false)
 // Tests that start CareBridge without a web server have nobody to log in.
@@ -42,12 +49,49 @@ public class SecurityConfiguration {
 
     private static final String HL7_INTAKE = "/api/messages/hl7";
 
+    /** The challenge of RFC 6750, section 3. Without an error code when the request had no token at all. */
+    static final String NO_TOKEN = "Bearer realm=\"CareBridge\"";
+    static final String INVALID_TOKEN = "Bearer realm=\"CareBridge\", error=\"invalid_token\"";
+
     private static final String OPERATOR = Role.OPERATOR.name();
     private static final String SUPERVISOR = Role.SUPERVISOR.name();
 
     @Bean
     PasswordEncoder passwordEncoder() {
         return Passwords.encoder();
+    }
+
+    /**
+     * HL7 over HTTP, from programs rather than people: a sender token, and nothing else. A session cookie is not
+     * even read, so a logged-in user cannot post messages, and there is no CSRF token, because senders are not
+     * browsers. Whether the message comes from a source that the token may send for is decided where messages are
+     * read, because this package knows nothing about HL7.
+     */
+    @Bean
+    @Order(1)
+    SecurityFilterChain senderFilterChain(
+            HttpSecurity http,
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors,
+            SenderTokens tokens) throws Exception {
+        var answers = new ProblemAnswers(errors);
+        http
+                .securityMatcher(pathPattern(POST, HL7_INTAKE))
+                .authorizeHttpRequests(requests -> requests.anyRequest().hasAuthority(SenderTokenFilter.AUTHORITY))
+                // Spring Security's word for "never read a session, never make one". The context of each request is
+                // thrown away after it.
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(csrf -> csrf.disable())
+                .requestCache(cache -> cache.disable())
+                .addFilterBefore(new SenderTokenFilter(tokens, answers), AnonymousAuthenticationFilter.class)
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint((request, response, exception) -> answers.send(request, response,
+                                HttpStatus.UNAUTHORIZED,
+                                "Sending messages needs a sender token, in the header Authorization: Bearer <token>",
+                                NO_TOKEN))
+                        // Cannot happen today: a sender has the one authority that this chain asks for.
+                        .accessDeniedHandler((request, response, exception) -> answers.send(request, response,
+                                HttpStatus.FORBIDDEN, "This sender may not do this")));
+        return http.build();
     }
 
     @Bean
@@ -59,9 +103,6 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(requests -> requests
                         // Lets Spring Boot show an error that happened elsewhere, instead of a 401 in its place.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        // Still open until senders get their own tokens (M7, PR 2). MLLP is not HTTP and is not
-                        // affected by any of this.
-                        .requestMatchers(POST, HL7_INTAKE).permitAll()
                         .requestMatchers(GET, "/api/session").authenticated()
                         .requestMatchers(GET, "/api/messages", "/api/messages/{id}", "/api/messages/{id}/attempts")
                                 .hasAnyRole(OPERATOR, SUPERVISOR)
@@ -94,8 +135,8 @@ public class SecurityConfiguration {
                 // planted before the login is worthless afterwards.
                 .sessionManagement(session -> session.sessionFixation(fixation -> fixation.changeSessionId()))
                 // The token is in a cookie that the UI reads and sends back in a header (Spring Security's
-                // guidance for single-page applications). Senders of HL7 are not browsers, and have no cookie.
-                .csrf(csrf -> csrf.spa().ignoringRequestMatchers(pathPattern(POST, HL7_INTAKE)))
+                // guidance for single-page applications).
+                .csrf(csrf -> csrf.spa())
                 // Spring Security would otherwise keep the refused request in a new session, to repeat it after a
                 // login. The UI does that by itself.
                 .requestCache(cache -> cache.disable())
@@ -110,10 +151,17 @@ public class SecurityConfiguration {
     }
 
     /** Lets Spring MVC write the answer, so that it looks like every other error of the API. */
-    private record ProblemAnswers(HandlerExceptionResolver errors) {
+    record ProblemAnswers(HandlerExceptionResolver errors) {
 
         void send(HttpServletRequest request, HttpServletResponse response, HttpStatus status, String detail) {
             errors.resolveException(request, response, null, new ResponseStatusException(status, detail));
+        }
+
+        /** With a challenge in WWW-Authenticate, which RFC 6750 requires with a 401 to a bearer token. */
+        void send(HttpServletRequest request, HttpServletResponse response, HttpStatus status, String detail,
+                String challenge) {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
+            send(request, response, status, detail);
         }
     }
 }

@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
-import { JAR } from './jar'
+import { command } from './jar'
+import { createSenderToken } from './senders'
 
 /** The users that the browser tests log in as. */
 export const USERS = {
@@ -16,26 +16,24 @@ export function passwordVariable(role: Role): string {
   return `CAREBRIDGE_E2E_${role}_PASSWORD`
 }
 
-function users(input: string, ...args: string[]) {
+export function users(input: string, ...args: string[]) {
   // The password goes to standard input, as the README says for scripts, never as an argument.
-  return spawnSync('java', ['-jar', JAR, 'users', ...args, '--password-stdin', '--logging.level.root=warn'], {
-    input,
-    encoding: 'utf8',
-  })
+  return command('users', [...args, '--password-stdin'], input)
 }
 
 /**
- * Creates both users with new random passwords, or gives them new ones if an earlier run made them. Works in CI as
- * on a laptop, and no password is ever in the repository.
+ * Creates both users with new random passwords, or gives them new ones if an earlier run made them, and a sender
+ * token for this run. Works in CI as on a laptop, and no password or token is ever in the repository. The global
+ * teardown disables the users and revokes the token again.
  */
-export default function createUsers() {
+export default function createUsersAndSender() {
   for (const role of Object.keys(USERS) as Role[]) {
     const password = randomBytes(24).toString('base64url')
     let result = users(`${password}\n`, 'create', USERS[role], role)
     if (result.status !== 0 && result.stderr.includes('There is already a user named')) {
       result = users(`${password}\n`, 'password', USERS[role])
       if (result.status === 0) {
-        users('', 'enable', USERS[role])
+        result = users('', 'enable', USERS[role])
       }
     }
     if (result.status !== 0) {
@@ -44,4 +42,5 @@ export default function createUsers() {
     // Test processes inherit what global setup puts here.
     process.env[passwordVariable(role)] = password
   }
+  createSenderToken()
 }

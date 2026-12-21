@@ -10,12 +10,19 @@ import java.util.UUID;
 
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 
+import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 
-/** For tests in other packages that load the controllers of this one. The intake is not visible from there. */
+/**
+ * For tests in other packages that load the controllers of this one. The intake is not visible from there. The
+ * parser is the real one, with the sources in application.yaml, because the HTTP intake asks it which source a
+ * message names.
+ */
 @TestConfiguration(proxyBeanMethods = false)
+@Import(MessageParser.class)
 public class IngestionStandIns {
 
     @Bean

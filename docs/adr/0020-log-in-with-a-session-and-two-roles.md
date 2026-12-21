@@ -82,9 +82,10 @@ every five seconds, which would keep the session alive for as long as the page i
 15 minutes without any input, and takes the time from `/api/session`, so that both always agree. Fifteen minutes is our
 own choice: short enough for a screen with patient data, and long enough to read a message and look into the cause.
 
-**HTTP intake stays open for now.** `POST /api/messages/hl7` needs neither a login nor a CSRF token, because senders are
-programs, not people with a browser. PR 2 of M7 gives each sending system a token of its own. Until then, anybody who
-can reach the address can send messages in the name of any hospital. MLLP is not HTTP, and none of this applies to it.
+**HTTP intake is not for people.** `POST /api/messages/hl7` needs neither a login nor a CSRF token, because senders are
+programs, not people with a browser. When this was decided, it stayed open to anybody. Since [ADR
+21](0021-give-each-sender-a-token.md), each sending system needs a token of its own, and a login does not let anybody
+send. MLLP is not HTTP, and none of this applies to it.
 
 **The FHIR server keeps no login**, and stays on the loopback address. CareBridge is the only program that talks to it.
 

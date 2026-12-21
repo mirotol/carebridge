@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 
 import { logIn } from './login'
+import { hl7Headers } from './senders'
 
 // New numbers every time, because CareBridge would recognize a repeated control ID and find an earlier patient.
 const run = Date.now()
@@ -34,7 +35,7 @@ async function potassium(page: Page) {
 test('a supervisor sees a lab result, and later that it was corrected', async ({ page, request }) => {
   async function send(segments: string[]) {
     const answer = await request.post('/api/messages/hl7', {
-      headers: { 'Content-Type': 'application/hl7-v2' },
+      headers: hl7Headers(),
       data: segments.join('\r'),
     })
     expect(answer.status(), await answer.text()).toBe(201)

@@ -23,9 +23,10 @@ import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.RestartRefusedException;
 import io.github.mirotol.carebridge.security.SecurityConfiguration;
+import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(RetryController.class)
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, TestSenderTokens.class})
 // Who may call what is in AccessRulesTest. An operator may retry.
 @WithMockUser(roles = "OPERATOR")
 class RetryControllerTest {

@@ -23,7 +23,8 @@ spring:
           no-cache: true
 
 server:
-  # Loopback only. The API has a login, but no TLS yet, and HL7 over HTTP stays open until senders have tokens.
+  # Loopback only. The API has a login and HL7 over HTTP a sender token, but there is no TLS yet, so both would
+  # travel in plain text across a network.
   address: 127.0.0.1
   servlet:
     session:

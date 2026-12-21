@@ -66,9 +66,20 @@ happens to such messages today. None of these has a milestone yet:
   people who use CareBridge do. It has to be decided if the FHIR server ever gets one.
 - **M7, answered:** Who may see original messages? [Supervisors only](adr/0020-log-in-with-a-session-and-two-roles.md).
   Operators see a message's status, problems and attempts, but no patient data.
+- **M7, answered:** Who may send messages over HTTP? Each sending system, with a token [for its own
+  sources](adr/0021-give-each-sender-a-token.md). A login does not count. MLLP stays open on the loopback address until
+  it has TLS.
 - **M7:** Who pressed retry? CareBridge records every attempt, but not who started it.
 - **M7:** The FHIR server [logs the names and record numbers](adr/0013-show-patient-data-only-on-request.md) that
   CareBridge searches for. How can they be kept out of that log?
+
+## Left out of M7 so far
+
+[ADR 21](adr/0021-give-each-sender-a-token.md) says what happens today. None of these has a milestone yet:
+
+- Sender tokens that expire, or a reminder to rotate them.
+- A limit on how often somebody may try a token or a password.
+- A login for MLLP. It needs TLS with certificates for both sides, like MLLP over TLS in M6.
 
 ## Out of scope for now
 

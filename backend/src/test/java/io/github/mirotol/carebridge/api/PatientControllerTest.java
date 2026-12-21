@@ -33,9 +33,10 @@ import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.fhir.Visit;
 import io.github.mirotol.carebridge.security.SecurityConfiguration;
+import io.github.mirotol.carebridge.security.TestSenderTokens;
 
 @WebMvcTest(PatientController.class)
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, TestSenderTokens.class})
 // Who may call what is in AccessRulesTest. Patient data is for supervisors.
 @WithMockUser(roles = "SUPERVISOR")
 class PatientControllerTest {

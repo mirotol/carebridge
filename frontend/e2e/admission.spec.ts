@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { logIn } from './login'
+import { hl7Headers } from './senders'
 
 test('a supervisor follows an admission from the message to the visit', async ({ page, request }) => {
   // New numbers every time, because CareBridge would recognize a repeated control ID and find an earlier patient.
@@ -11,7 +12,7 @@ test('a supervisor follows an admission from the message to the visit', async ({
   const pid = `PID|1||${recordNumber}^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F`
 
   const answer = await request.post('/api/messages/hl7', {
-    headers: { 'Content-Type': 'application/hl7-v2' },
+    headers: hl7Headers(),
     data: [
       `MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|${controlId}|P|2.5.1`,
       'EVN||20261219083000',

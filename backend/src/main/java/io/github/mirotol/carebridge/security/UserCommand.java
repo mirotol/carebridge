@@ -5,11 +5,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
-import org.springframework.boot.Banner;
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
@@ -63,19 +59,9 @@ public final class UserCommand {
         String[] springArguments = all.stream()
                 .filter(argument -> argument.startsWith("--") && !argument.equals(PASSWORD_STDIN))
                 .toArray(String[]::new);
-        try (ConfigurableApplicationContext context = start(springArguments)) {
+        try (ConfigurableApplicationContext context = CommandContexts.start(Context.class, springArguments)) {
             var commands = new UserCommands(context.getBean(UserAccounts.class), Passwords.encoder(), prompt, out, err);
             return commands.run(arguments);
         }
-    }
-
-    private static ConfigurableApplicationContext start(String[] springArguments) {
-        var application = new SpringApplication(Context.class);
-        application.setWebApplicationType(WebApplicationType.NONE);
-        application.setBannerMode(Banner.Mode.OFF);
-        application.setLogStartupInfo(false);
-        // Only problems, so that the answer of the command is not lost among the messages of Spring Boot.
-        application.setDefaultProperties(Map.of("logging.level.root", "warn"));
-        return application.run(springArguments);
     }
 }
