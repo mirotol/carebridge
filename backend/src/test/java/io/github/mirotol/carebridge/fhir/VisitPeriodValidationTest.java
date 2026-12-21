@@ -56,6 +56,6 @@ class VisitPeriodValidationTest {
         return new Admission(MessageType.DISCHARGE, new Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
                 new AssignedIdentifier("https://a.example/visit", "1"), "I", new Absent<>(),
-                new Present<>(start), new Present<>(end), ZoneId.of("America/New_York"));
+                new Present<>(start), new Present<>(end), new Absent<>(), ZoneId.of("America/New_York"));
     }
 }

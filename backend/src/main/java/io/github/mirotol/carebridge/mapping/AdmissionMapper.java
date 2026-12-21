@@ -54,9 +54,14 @@ public final class AdmissionMapper {
             return null;
         }
         boolean isDischarge = admission.type() == MessageType.DISCHARGE;
-        if (isDischarge && !(admission.dischargedAt() instanceof FieldValue.Present)) {
-            issues.add(MessageIssue.warning(MISSING_VALUE, "PV1-45",
-                    "The discharge time is missing, so this message ends the visit without saying when"));
+        // HL7 asks for PV1-45 only if the discharge did not happen at the time of the event. Then EVN-6 has it.
+        boolean fromEvent = isDischarge && admission.dischargedAt() instanceof FieldValue.Absent
+                && admission.eventOccurredAt() instanceof FieldValue.Present;
+        String dischargeField = fromEvent ? "EVN-6" : "PV1-45";
+        FieldValue<String> dischargedAt = fromEvent ? admission.eventOccurredAt() : admission.dischargedAt();
+        if (isDischarge && !(dischargedAt instanceof FieldValue.Present)) {
+            issues.add(MessageIssue.warning(MISSING_VALUE, "PV1-45", "Neither PV1-45 nor EVN-6 has the discharge "
+                    + "time, so this message ends the visit without saying when"));
         }
         var patientClass = PatientClassCodes.toPatientClass(admission.patientClass()).orElse(null);
         if (patientClass == null) {
@@ -70,8 +75,8 @@ public final class AdmissionMapper {
                         "The admission type is not in HL7 table 0007, so it was left out"),
                 DateTimes.toDateTime(
                         admission.admittedAt(), admission.timeZone(), "PV1-44", "admission time", issues),
-                DateTimes.toDateTime(
-                        admission.dischargedAt(), admission.timeZone(), "PV1-45", "discharge time", issues),
+                DateTimes.toDateTime(dischargedAt, admission.timeZone(), dischargeField, "discharge time", issues),
+                dischargeField,
                 isDischarge);
     }
 

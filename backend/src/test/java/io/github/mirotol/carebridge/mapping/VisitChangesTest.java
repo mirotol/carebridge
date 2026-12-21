@@ -202,6 +202,125 @@ class VisitChangesTest {
         }
     }
 
+    /** As for birth dates: 2026-12-19 says less than 2026-12-19T08:15, but nothing else. */
+    @Test
+    void keepsAKnownTimeThatALessPreciseOneAgreesWith() {
+        for (String day : List.of("20261219", "202612", "2026")) {
+            Encounter encounter = endedVisit();
+
+            assertThat(apply(message(MessageType.PATIENT_UPDATE, "I", at(day), NOTHING), encounter)).isEmpty();
+            assertThat(apply(message(MessageType.PATIENT_UPDATE, "I", NOTHING, at(day)), encounter)).isEmpty();
+
+            assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+            assertThat(startOf(encounter)).isEqualTo("2026-12-19T08:15:00-05:00");
+            assertThat(endOf(encounter)).isEqualTo("2026-12-19T16:40:00-05:00");
+        }
+    }
+
+    @Test
+    void replacesAKnownTimeThatALessPreciseOneContradicts() {
+        Encounter encounter = endedVisit();
+
+        assertThat(apply(message(MessageType.PATIENT_UPDATE, "I", at("20261218"), NOTHING), encounter)).isEmpty();
+
+        assertThat(startOf(encounter)).isEqualTo("2026-12-18");
+        assertThat(endOf(encounter)).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
+    /** The known end may be the only record of the discharge, so the new admission time gives way. */
+    @Test
+    void leavesOutAnAdmissionTimeThatCannotBeComparedWithTheKnownEnd() {
+        var encounter = new Encounter();
+        apply(message(MessageType.DISCHARGE, "I", NOTHING, at(END)), encounter);
+
+        assertThat(apply(message(MessageType.PATIENT_UPDATE, "I", at("20261219"), NOTHING), encounter))
+                .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
+                .containsExactly(false, "PV1-44");
+
+        assertThat(encounter.getPeriod().hasStart()).isFalse();
+        assertThat(endOf(encounter)).isEqualTo("2026-12-19T16:40:00-05:00");
+        assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+    }
+
+    /** A newer message has written the visit, but has said nothing about its end. */
+    @Test
+    void appliesOnlyTheEndIfTheRestOfTheVisitIsOutdated() {
+        var encounter = new Encounter();
+        apply(message(MessageType.ADMISSION, "E", at(START), NOTHING), encounter);
+
+        Admission discharge = message(MessageType.DISCHARGE, "I", at("202612190700"), at(END));
+        assertThat(applyParts(discharge, encounter, false, true)).isEmpty();
+
+        assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+        assertThat(encounter.getClass_().getCode()).isEqualTo("EMER");
+        assertThat(startOf(encounter)).isEqualTo("2026-12-19T08:15:00-05:00");
+        assertThat(endOf(encounter)).isEqualTo("2026-12-19T16:40:00-05:00");
+
+        var tooEarly = new Encounter();
+        apply(message(MessageType.ADMISSION, "E", at(START), NOTHING), tooEarly);
+        assertThat(applyParts(message(MessageType.DISCHARGE, "I", NOTHING, at("202612190800")), tooEarly, false, true))
+                .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
+                .containsExactly(true, "PV1-45");
+    }
+
+    /** A newer message has said whether the visit has ended. Then the status follows from what is known. */
+    @Test
+    void appliesTheVisitWithoutItsEndIfTheEndIsOutdated() {
+        var open = new Encounter();
+        apply(message(MessageType.ADMISSION, "E", at(START), NOTHING), open);
+        assertThat(applyParts(message(MessageType.DISCHARGE, "I", NOTHING, at(END)), open, true, false)).isEmpty();
+        assertThat(open.getStatus()).isEqualTo(EncounterStatus.INPROGRESS);
+        assertThat(open.getClass_().getCode()).isEqualTo("IMP");
+        assertThat(open.getPeriod().hasEnd()).isFalse();
+
+        Encounter ended = endedVisit();
+        assertThat(applyParts(message(MessageType.PATIENT_UPDATE, "I", NOTHING, REMOVED), ended, true, false))
+                .isEmpty();
+        assertThat(ended.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+        assertThat(endOf(ended)).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
+    /** HL7 v2.5.1, 3.4.3.45: PV1-45 is for a discharge at another time than the event. */
+    @Test
+    void takesTheDischargeTimeFromTheEventIfADischargeHasNoOther() {
+        var encounter = new Encounter();
+        Admission discharge = message(MessageType.DISCHARGE, "I", at(START), NOTHING, at(END));
+
+        assertThat(map(discharge).issues()).isEmpty();
+        apply(discharge, encounter);
+
+        assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+        assertThat(endOf(encounter)).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
+    @Test
+    void usesTheEventOnlyForADischargeWithAnEmptyPv145() {
+        var removed = new Encounter();
+        Admission withoutEnd = message(MessageType.DISCHARGE, "I", at(START), REMOVED, at(END));
+        assertThat(map(withoutEnd).issues()).singleElement().extracting(MessageIssue::location).isEqualTo("PV1-45");
+        apply(withoutEnd, removed);
+        assertThat(removed.getPeriod().hasEnd()).isFalse();
+
+        var stated = new Encounter();
+        apply(message(MessageType.DISCHARGE, "I", at(START), at("202612191700"), at(END)), stated);
+        assertThat(endOf(stated)).isEqualTo("2026-12-19T17:00:00-05:00");
+
+        var update = new Encounter();
+        apply(message(MessageType.PATIENT_UPDATE, "I", at(START), NOTHING, at(END)), update);
+        assertThat(update.getStatus()).isEqualTo(EncounterStatus.INPROGRESS);
+        assertThat(update.getPeriod().hasEnd()).isFalse();
+    }
+
+    @Test
+    void checksADischargeTimeFromTheEventLikeAnyOther() {
+        assertThat(map(message(MessageType.DISCHARGE, "I", at(START), NOTHING, at("20261319"))).issues())
+                .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
+                .containsExactly(true, "EVN-6");
+        assertThat(apply(message(MessageType.DISCHARGE, "I", at(START), NOTHING, at("202612190800")), new Encounter()))
+                .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
+                .containsExactly(true, "EVN-6");
+    }
+
     private static Encounter endedVisit() {
         var encounter = new Encounter();
         apply(message(MessageType.DISCHARGE, "I", at(START), at(END)), encounter);
@@ -212,19 +331,29 @@ class VisitChangesTest {
         return map(message).changes().visit().applyTo(encounter, new Reference("Patient/1"));
     }
 
+    private static List<MessageIssue> applyParts(Admission message, Encounter encounter, boolean visit, boolean end) {
+        return map(message).changes().visit().applyTo(encounter, new Reference("Patient/1"), visit, end);
+    }
+
     private static MappedAdmission map(Admission message) {
         return AdmissionMapper.map(message, Instant.parse("2026-12-19T22:00:00Z"));
     }
 
     private static Admission message(
             MessageType type, String patientClass, FieldValue<String> start, FieldValue<String> end) {
+        return message(type, patientClass, start, end, NOTHING);
+    }
+
+    /** @param event EVN-6, when the event happened */
+    private static Admission message(MessageType type, String patientClass, FieldValue<String> start,
+            FieldValue<String> end, FieldValue<String> event) {
         return new Admission(type, at("20261219165000"), MRN, new Absent<>(), NOTHING, NOTHING,
-                VISIT, patientClass, NOTHING, start, end, ZoneId.of("America/New_York"));
+                VISIT, patientClass, NOTHING, start, end, event, ZoneId.of("America/New_York"));
     }
 
     private static Admission update(FieldValue<String> start, FieldValue<String> end) {
         return new Admission(MessageType.PATIENT_UPDATE, at("20261219165000"), MRN, new Absent<>(), NOTHING, NOTHING,
-                null, null, NOTHING, start, end, ZoneId.of("America/New_York"));
+                null, null, NOTHING, start, end, NOTHING, ZoneId.of("America/New_York"));
     }
 
     private static FieldValue<String> at(String time) {

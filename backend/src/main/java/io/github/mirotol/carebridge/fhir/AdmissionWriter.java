@@ -42,6 +42,7 @@ public class AdmissionWriter {
      * @throws FhirServerException      if the server gives no usable answer or refuses the admission
      * @throws InvalidResourceException if the result would not be valid FHIR
      * @throws UnknownPatientException  if only the visit is to be written, but the patient is not on the server
+     * @throws UnknownVisitException    if only the end of the visit is to be written, but the visit is not there
      */
     public List<MessageIssue> write(AdmissionChanges changes, Set<AdmissionPart> parts) {
         return resources.repeatAfterConflict(() -> readMergeWrite(changes, parts));
@@ -63,13 +64,19 @@ public class AdmissionWriter {
                 ? addPatient(transaction, changes, patients)
                 : patients.stream().findFirst().map(AdmissionWriter::referenceTo).orElse(null);
         List<MessageIssue> issues = List.of();
-        if (visit != null && parts.contains(AdmissionPart.VISIT)) {
-            if (patient == null) {
-                // A newer message has written the patient, so somebody has removed them since. This message could
-                // only bring back outdated data.
-                throw new UnknownPatientException();
-            }
-            issues = addVisit(transaction, visit, encounters, patient);
+        boolean writesVisit = visit != null && parts.contains(AdmissionPart.VISIT);
+        boolean writesEnd = visit != null && parts.contains(AdmissionPart.END) && visit.saysEnd();
+        if (writesVisit && patient == null) {
+            // A newer message has written the patient, so somebody has removed them since. This message could
+            // only bring back outdated data.
+            throw new UnknownPatientException();
+        }
+        if (!writesVisit && writesEnd && encounters.isEmpty()) {
+            // The same for the visit: an end needs a visit, and the rest of this one is outdated.
+            throw new UnknownVisitException();
+        }
+        if (writesVisit || writesEnd) {
+            issues = addVisit(transaction, visit, encounters, patient, writesVisit, writesEnd);
         }
         if (issues.stream().noneMatch(MessageIssue::isError)) {
             resources.send(transaction);
@@ -97,13 +104,16 @@ public class AdmissionWriter {
 
     /**
      * @param known the visit on the server, or none
+     * @param visit whether to write the visit itself, see {@link VisitChanges#applyTo}
+     * @param end   whether to write its end
      * @return what somebody should know. If it is an error, nothing was added
      */
-    private List<MessageIssue> addVisit(
-            Bundle transaction, VisitChanges changes, List<Encounter> known, Reference patient) {
+    private List<MessageIssue> addVisit(Bundle transaction, VisitChanges changes, List<Encounter> known,
+            Reference patient, boolean visit, boolean end) {
         Encounter encounter = known.isEmpty() ? new Encounter() : known.getFirst();
         Encounter before = encounter.copy();
-        List<MessageIssue> issues = changes.applyTo(encounter, known.isEmpty() ? patient : before.getSubject());
+        List<MessageIssue> issues = changes.applyTo(
+                encounter, known.isEmpty() ? patient : before.getSubject(), visit, end);
         if (issues.stream().anyMatch(MessageIssue::isError)) {
             return issues;
         }

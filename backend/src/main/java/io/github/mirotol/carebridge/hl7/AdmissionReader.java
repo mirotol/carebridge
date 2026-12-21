@@ -69,6 +69,7 @@ final class AdmissionReader {
                 FieldValue.of(visit.getAdmissionType().getValue()),
                 FieldValue.of(visit.getAdmitDateTime().getTime().getValue()),
                 readDischargeTime(visit, issues),
+                FieldValue.of(event.getEventOccurred().getTime().getValue()),
                 source.timeZone());
     }
 

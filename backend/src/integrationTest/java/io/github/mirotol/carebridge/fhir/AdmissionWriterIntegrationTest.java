@@ -52,6 +52,7 @@ class AdmissionWriterIntegrationTest {
     private static final Set<AdmissionPart> EVERYTHING = EnumSet.allOf(AdmissionPart.class);
     private static final Set<AdmissionPart> ONLY_THE_VISIT = Set.of(AdmissionPart.VISIT);
     private static final Set<AdmissionPart> ONLY_THE_PATIENT = Set.of(AdmissionPart.PATIENT);
+    private static final Set<AdmissionPart> ONLY_THE_END = Set.of(AdmissionPart.END);
     private static final Set<AdmissionPart> NOTHING = Set.of();
 
     private static IGenericClient client;
@@ -305,6 +306,32 @@ class AdmissionWriterIntegrationTest {
         assertThat(onlyVisit("ended-v1").getMeta().getVersionId()).isEqualTo("2");
     }
 
+    /** A newer message has written the visit, but has not said that it ended. */
+    @Test
+    void writesOnlyTheEndIfTheRestIsOutdated() {
+        writer.write(admission("end-only", "end-only-v1", "Before", "19700517"), EVERYTHING);
+
+        assertThat(writer.write(discharge("end-only", "end-only-v1", "After", "202612191640"), ONLY_THE_END))
+                .isEmpty();
+
+        Encounter visit = onlyVisit("end-only-v1");
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.FINISHED);
+        assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
+        assertThat(onlyPatient("end-only").getNameFirstRep().getFamily()).isEqualTo("Before");
+    }
+
+    /** Somebody has removed the visit that a newer message wrote. */
+    @Test
+    void neverCreatesAVisitFromAnEndAlone() {
+        writer.write(admission("no-end", "no-end-v0", "Example", "19700517"), EVERYTHING);
+
+        assertThatExceptionOfType(UnknownVisitException.class).isThrownBy(() ->
+                writer.write(discharge("no-end", "no-end-v1", "Example", "202612191640"), ONLY_THE_END));
+
+        assertThat(find(Encounter.class, VISIT_SYSTEM, "no-end-v1")).isEmpty();
+        assertThat(onlyPatient("no-end").getMeta().getVersionId()).isEqualTo("1");
+    }
+
     @Test
     void writesNothingIfTheVisitWouldEndBeforeItStarts() {
         writer.write(admission("early-1", "early-v1", "Before", "19700517"), EVERYTHING);
@@ -388,7 +415,8 @@ class AdmissionWriterIntegrationTest {
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
                 new Present<>(new PersonName(family, "Ada", null, null, null)), birth, new Present<>("F"),
                 visitNumber == null ? null : new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I",
-                new Present<>("E"), new Present<>("202612190815"), dischargedAt, ZoneId.of("America/New_York")),
+                new Present<>("E"), new Present<>("202612190815"), dischargedAt, new Absent<>(),
+                ZoneId.of("America/New_York")),
                 Instant.parse("2026-12-19T13:30:00Z")).changes();
     }
 

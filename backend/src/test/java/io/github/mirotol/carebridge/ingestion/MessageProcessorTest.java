@@ -35,6 +35,7 @@ import io.github.mirotol.carebridge.fhir.InvalidResourceException;
 import io.github.mirotol.carebridge.fhir.LabResultsWriter;
 import io.github.mirotol.carebridge.fhir.UcumUnits;
 import io.github.mirotol.carebridge.fhir.UnknownPatientException;
+import io.github.mirotol.carebridge.fhir.UnknownVisitException;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
@@ -80,6 +81,7 @@ class MessageProcessorTest {
     /** What an admission writes, as the store knows it. */
     private static final String PATIENT = "patient";
     private static final String VISIT = "visit https://a.example/visit|2";
+    private static final String END = "end https://a.example/visit|2";
     private static final TimeRange RECORDED =
             new TimeRange(Instant.parse("2026-12-19T13:30:00Z"), Instant.parse("2026-12-19T13:31:00Z"));
 
@@ -366,6 +368,39 @@ class MessageProcessorTest {
         assertWarningsAbout("PV1");
     }
 
+    @Test
+    void leavesOutAnEndThatANewerMessageHasWritten() {
+        parses(admission(MessageType.DISCHARGE, "I", new Absent<>(), new Present<>("202612191640")));
+
+        assertThat(partsWrittenAfter(PATIENT, VISIT)).containsExactly(AdmissionPart.END);
+        assertWarningsAbout("PID", "PV1");
+
+        assertThat(partsWrittenAfter(END)).containsExactly(AdmissionPart.PATIENT, AdmissionPart.VISIT);
+        assertWarningsAbout("PV1-45");
+    }
+
+    /** A message that says nothing about the end must not overtake one that does. */
+    @ParameterizedTest
+    @EnumSource(value = MessageType.class, names = {"ADMISSION", "PATIENT_UPDATE", "DISCHARGE"})
+    void comparesTheEndOnlyIfTheMessageSaysSomethingAboutIt(MessageType type) {
+        List<FieldValue<String>> ends = List.of(
+                new Absent<>(), new FieldValue.Deleted<>(), new Present<>("202612191640"));
+        for (FieldValue<String> end : ends) {
+            clearInvocations(messages);
+            parses(admission(type, "I", new Absent<>(), end));
+            when(messages.recordReading(any(), any(), any(), any(), any(), any()))
+                    .thenReturn(read(MessageStatus.WAITING));
+
+            processor.process(FIRST);
+
+            List<String> keys = type == MessageType.DISCHARGE || !(end instanceof Absent)
+                    ? List.of(PATIENT, VISIT, END)
+                    : List.of(PATIENT, VISIT);
+            verify(messages).recordReading(eq(FIRST), eq(type), eq("hospital-a"), eq("MSG1"),
+                    eq(new PatientWrites("https://a.example/mrn|1", keys, RECORDED)), any());
+        }
+    }
+
     /** Nobody has to do anything, so it is not a failure. The writer still looks for contradictions. */
     @Test
     void succeedsIfNothingIsLeftToWrite() {
@@ -400,6 +435,21 @@ class MessageProcessorTest {
         verify(messages).recordFailure(eq(FIRST), eq(false), eq("no patient"), issues.capture());
         assertThat(issues.getValue().getLast().code()).isEqualTo(Code.UNKNOWN_PATIENT);
         assertThat(issues.getValue().getLast().description()).contains("no longer has them");
+    }
+
+    @Test
+    void tellsTheOperatorIfAVisitHasDisappeared() {
+        isReadable();
+        UnknownVisitException problem = mock();
+        when(problem.getMessage()).thenReturn("no visit");
+        when(writer.write(any(), any())).thenThrow(problem);
+
+        processor.process(FIRST);
+
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordFailure(eq(FIRST), eq(false), eq("no visit"), issues.capture());
+        assertThat(issues.getValue().getLast().code()).isEqualTo(Code.UNKNOWN_VISIT);
+        assertThat(issues.getValue().getLast().description()).contains("no longer has it");
     }
 
     private Set<AdmissionPart> partsWrittenAfter(String... overtaken) {
@@ -439,7 +489,7 @@ class MessageProcessorTest {
                 MessageType.PATIENT_UPDATE,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                null, null, new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
+                null, null, new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
@@ -447,12 +497,17 @@ class MessageProcessorTest {
     }
 
     private static Admission admission(MessageType type, String patientClass, FieldValue<String> admittedAt) {
+        return admission(type, patientClass, admittedAt, new Absent<>());
+    }
+
+    private static Admission admission(
+            MessageType type, String patientClass, FieldValue<String> admittedAt, FieldValue<String> dischargedAt) {
         return new Admission(
                 type,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
                 new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
-                new Absent<>(), ZoneId.of("America/New_York"));
+                dischargedAt, new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private void failsWith(boolean temporary) {

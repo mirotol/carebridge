@@ -15,6 +15,7 @@ import io.github.mirotol.carebridge.messaging.MessageType;
  * @param patientClass  PV1-2, such as "I" for inpatient. Null if there is no visit number
  * @param admissionType PV1-4, such as "E" for emergency
  * @param dischargedAt  PV1-45
+ * @param eventOccurredAt EVN-6, when the event happened. It can differ from when it was recorded
  * @param timeZone      the source's own zone, for times that do not state an offset
  */
 public record Admission(
@@ -29,5 +30,6 @@ public record Admission(
         FieldValue<String> admissionType,
         FieldValue<String> admittedAt,
         FieldValue<String> dischargedAt,
+        FieldValue<String> eventOccurredAt,
         ZoneId timeZone) implements MessageContent {
 }

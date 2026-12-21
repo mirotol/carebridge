@@ -19,6 +19,7 @@ of them creates the patient and the visit if they are not known yet.
 | HL7 v2 | Meaning | FHIR | If missing | If not usable |
 |---|---|---|---|---|
 | EVN-2 | Recorded time | Not written. It shows [which message is newer](#when-only-a-part-of-a-message-is-used) | Warning | Warning |
+| EVN-6 | When the event occurred | In a discharge without PV1-45: [`Encounter.period.end`](#the-end-of-a-visit). Otherwise ignored | Kept | Rejected |
 | PID-3 | Medical record number (type `MR`) | `Patient.identifier` | Rejected | Rejected |
 | PID-5 | Name | `Patient.name` | Kept | |
 | PID-7 | Birth date | `Patient.birthDate` | Kept | Rejected |
@@ -60,7 +61,8 @@ A visit has ended if its discharge time (PV1-45) is known, or if a discharge (A0
 | A time | The visit ends at this time, whatever the event is |
 | Empty | What is known stays. A visit that has ended stays `finished`, also after a new admission |
 | `""` | The end is removed, and the visit is open again |
-| Empty or `""` in an A03 | The visit is `finished` without an end time, unless one was known and the field is empty. Warning |
+| Empty in an A03 | The time in EVN-6 is used. Without one, the visit is `finished` without an end time, unless one was known. Warning |
+| `""` in an A03 | The visit is `finished` without an end time. EVN-6 is not used. Warning |
 | More than one time | Rejected. HL7 v2.5.1 allows [PV1-45](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading166) to repeat, unlike PV1-44, but does not say what that means. The same time twice counts once |
 
 The admission time and the discharge time are looked at together. One of them may come from an earlier message:
@@ -71,6 +73,10 @@ The admission time and the discharge time are looked at together. One of them ma
 | `202612190815` | `202612190815` | The visit starts and ends at this time |
 | `202612190815` | `20261219` | `finished` without an end time, and a warning: FHIR cannot compare a time with a day on the same day |
 | `202612190815` | `20261221` | The visit ends on `2026-12-21` |
+| `20261219` in a later message | `202612191640`, known | Both known times stay: `20261219` agrees with `08:15` and says less |
+| `20261219` in a later message | `202612191640`, known, no known start | The end stays. The start is left out, with a warning at PV1-44 |
+
+A less precise time that agrees with the known one never replaces it, for the start and the end alike.
 
 [ADR 19](../adr/0019-reopen-a-visit-only-when-told.md) has the reasons.
 
@@ -166,9 +172,15 @@ A less precise date, such as `1970`, does not replace `1970-05-17`.
 
 ## When only a part of a message is used
 
-A message has two parts: the patient (PID) and the visit (PV1). If a newer message has already written one of them,
-that part is left out as a whole, also the fields that the newer message did not have. The other part is still used.
-Each part that is left out gives a warning with the code `SUPERSEDED`, at `PID` or `PV1`.
+A message has up to three parts: the patient (PID), the visit (PV1), and the end of the visit (PV1-45). If a newer
+message has already written one of them, that part is left out as a whole, also the fields that the newer message did
+not have. The others are still used. Each part that is left out gives a warning with the code `SUPERSEDED`, at `PID`,
+`PV1` or `PV1-45`.
+
+Only a message that says something about the end has the third part: every discharge, and an admission or update whose
+PV1-45 has a time or `""`. So an update with an empty PV1-45 never overtakes a discharge, and the order of arrival does
+not change the result. If only the end is left, it is applied to the known visit, and the visit fails with
+`UNKNOWN_VISIT` if the FHIR server no longer has it.
 
 Newer is the message that was recorded later according to EVN-2, if both come from the same source. If the times
 overlap, for example because both have the same minute, the one that arrived later is newer. The same holds if one of
@@ -269,6 +281,10 @@ is empty, so the visit stays as it is.
   not reopen a visit.
 - **Discharge (A03):** the guide has a map for the structure `ADT_A01`, but none for `ADT_A03`. CareBridge maps the
   segments EVN, PID and PV1 in the same way in both.
+- **Event occurred (EVN-6):** the guide maps it to
+  [`Provenance.occurredDateTime`](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-evn-to-provenance.html).
+  CareBridge uses it only as the end of a discharge without PV1-45, because HL7 v2.5.1 asks for PV1-45 only if the
+  discharge did not happen at the time of the event.
 - **Time of birth:** the guide keeps it in an extension. CareBridge drops it.
 - **Other identifiers and names:** the guide maps every repetition of PID-3 and PID-5. CareBridge uses one of each.
 - **Recorded time (EVN-2):** the guide maps it to

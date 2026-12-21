@@ -184,12 +184,12 @@ class AdmissionMapperTest {
     private static Admission admission(
             FieldValue<PersonName> name, FieldValue<String> birthDate, FieldValue<String> sex) {
         return new Admission(MessageType.ADMISSION, RECORDED, MRN, name, birthDate, sex, VISIT, "I",
-                new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
+                new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static Admission visit(String patientClass, FieldValue<String> type, FieldValue<String> admittedAt) {
         return new Admission(MessageType.ADMISSION, RECORDED, MRN, new Absent<>(), new Absent<>(), new Absent<>(),
-                VISIT, patientClass, type, admittedAt, new Absent<>(), ZoneId.of("America/New_York"));
+                VISIT, patientClass, type, admittedAt, new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static FieldValue<String> text(String value) {

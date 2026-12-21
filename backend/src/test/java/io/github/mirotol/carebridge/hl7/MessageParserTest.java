@@ -60,6 +60,7 @@ class MessageParserTest {
                 new FieldValue.Absent<>(),
                 new FieldValue.Absent<>(),
                 new FieldValue.Absent<>(),
+                new FieldValue.Absent<>(),
                 NEW_YORK));
     }
 
