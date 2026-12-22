@@ -43,6 +43,9 @@ public class MessageStore {
             "A newer message has already written this patient's data, so what this one says about the patient is "
                     + "outdated";
 
+    private static final String PATIENT_RETIRED = "A merge has retired the record number of this message, so what it "
+            + "says about the patient is not used";
+
     /** The message that used a control ID first, compared with a later one. */
     private record Original(UUID id, boolean sameContent) {
     }
@@ -173,8 +176,12 @@ public class MessageStore {
             refusalOf.apply(message.get()).ifPresent(reason -> {
                 throw new RestartRefusedException(reason);
             });
-            // A message that does not write the part has nothing to approve either.
-            if (queue.overtakenParts(id).getOrDefault(patientPart, true)) {
+            Boolean isOvertaken = queue.overtakenParts(id).get(patientPart);
+            if (isOvertaken == null) {
+                // The message has the number that a merge has retired, and the part is that of the surviving one.
+                throw new RestartRefusedException(PATIENT_RETIRED);
+            }
+            if (isOvertaken) {
                 throw new RestartRefusedException(PATIENT_SUPERSEDED);
             }
             refuseIfItWouldDisturbAnother(id);
@@ -426,8 +433,6 @@ public class MessageStore {
      * The record number that is used instead of this one, or nothing if no merge has retired it. After several merges
      * it is the last one, which is never retired itself. While a merge can be written, the answers for its two numbers
      * do not change, because everything else about the two patients waits. Patient data, so it must not reach a log.
-     *
-     * <p>Nobody asks yet, because CareBridge still refuses merges.
      */
     public Optional<String> findSurvivingKey(String patientKey) {
         return retired.findSurvivor(patientKey);

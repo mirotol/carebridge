@@ -25,6 +25,7 @@ public final class MessageTypes {
             case "ADT^A08" -> MessageType.PATIENT_UPDATE;
             case "ADT^A11" -> MessageType.ADMISSION_CANCELLED;
             case "ADT^A13" -> MessageType.DISCHARGE_CANCELLED;
+            case "ADT^A40" -> MessageType.PATIENT_MERGE;
             case "ORU^R01" -> MessageType.LAB_RESULTS;
             default -> null;
         });

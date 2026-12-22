@@ -81,8 +81,14 @@ class ResourceWriter {
      * so in the body of the request (see {@link SearchInBody}).
      */
     <T extends Resource> List<T> find(Class<T> type, TokenClientParam parameter, AssignedIdentifier identifier) {
+        return find(type, parameter, identifier, 2);
+    }
+
+    /** The same with another limit. */
+    <T extends Resource> List<T> find(
+            Class<T> type, TokenClientParam parameter, AssignedIdentifier identifier, int limit) {
         Bundle results = SearchInBody.execute(
-                client, type, parameter.exactly().systemAndCode(identifier.system(), identifier.value()), 2);
+                client, type, parameter.exactly().systemAndCode(identifier.system(), identifier.value()), limit);
         return resources(type, results).toList();
     }
 

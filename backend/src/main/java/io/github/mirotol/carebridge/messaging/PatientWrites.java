@@ -11,8 +11,7 @@ import java.util.List;
  *                   number in its key, because two numbers can become one patient
  * @param recordedAt when the sender recorded it, or null if that is not known or cannot be trusted
  * @param retiredKey the record number that a merge retires, or null for every other message. A merge gets in the way
- *                   of every message for the two patients, whatever its keys are. Always null for now, because
- *                   CareBridge still refuses merges
+ *                   of every message for the two patients, whatever its keys are
  */
 public record PatientWrites(String patientKey, List<String> keys, TimeRange recordedAt, String retiredKey) {
 

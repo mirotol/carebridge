@@ -12,7 +12,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
 | **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
-| **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | In progress: A13 and A11 work |
+| **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | In progress: A13, A11 and A40 work |
 
 ## Left out of M4
 

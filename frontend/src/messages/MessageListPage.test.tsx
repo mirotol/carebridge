@@ -53,6 +53,7 @@ test('says what kind of message each one is', async () => {
     'DISCHARGE',
     'DISCHARGE_CANCELLED',
     'ADMISSION_CANCELLED',
+    'PATIENT_MERGE',
     'LAB_RESULTS',
     null,
   ] as const
@@ -64,6 +65,7 @@ test('says what kind of message each one is', async () => {
   expect(await findRow('DISCHARGE')).toHaveTextContent('Discharge')
   expect(await findRow('DISCHARGE_CANCELLED')).toHaveTextContent('Discharge cancelled')
   expect(await findRow('ADMISSION_CANCELLED')).toHaveTextContent('Admission cancelled')
+  expect(await findRow('PATIENT_MERGE')).toHaveTextContent('Patient merge')
   expect(await findRow('LAB_RESULTS')).toHaveTextContent('Lab results')
   expect(await findRow('null')).toHaveTextContent('Unknown type')
 })

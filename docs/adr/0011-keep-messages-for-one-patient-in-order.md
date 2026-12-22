@@ -42,8 +42,8 @@ message could stop a whole hospital.
   one of them is retired. It waits for the earlier messages of both, and their later ones wait for it. Once it has
   succeeded, all messages of the retired number belong to the queue of the surviving one, also those that arrive later.
   Visits and orders are then compared across both numbers, but the patient's data only within one: what the hospital
-  says about the retired record is not newer data about the surviving one. The message table can do this already, but
-  CareBridge still rejects merges (ADT^A40).
+  says about the retired record is not newer data about the surviving one. [ADR
+  26](0026-merge-patients-with-the-servers-operation.md) says what a merge does.
 
 ## Consequences
 
@@ -63,4 +63,5 @@ message could stop a whole hospital.
   [ADR 18](0018-judge-age-by-the-recorded-time.md), that is accepted, because there is only test data.
 - The message table now holds the record number in a column of its own, that of a second patient in another, and the
   numbers of visits and orders in a third. Another table holds the retired numbers. They are patient data, so they stay
-  out of the logs, and the message list and details leave them out. CareBridge uses the record number to [look up the patient of a message](0013-show-patient-data-only-on-request.md) on request.
+  out of the logs, and the message list and details leave them out. CareBridge uses the record number to [look up the
+  patient of a message](0013-show-patient-data-only-on-request.md) on request.

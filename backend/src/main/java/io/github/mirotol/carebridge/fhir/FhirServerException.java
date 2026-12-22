@@ -42,6 +42,15 @@ public class FhirServerException extends RuntimeException {
         return new FhirServerException("The FHIR server answered with HTTP " + status, isTemporary(status), null);
     }
 
+    /**
+     * The server cannot do what we want, and will not be able to as long as nobody changes something.
+     *
+     * @param reason must not contain patient data
+     */
+    static FhirServerException refused(String reason, Throwable cause) {
+        return new FhirServerException(reason, false, cause);
+    }
+
     /** Whether the same request may succeed later, without anybody changing anything. */
     public boolean isTemporary() {
         return temporary;

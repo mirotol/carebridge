@@ -31,6 +31,8 @@ public record MessageIssue(Severity severity, Code code, String location, String
         /** A correction or a withdrawal of something that CareBridge never had. */
         UNKNOWN_RESULT,
         AMBIGUOUS_PATIENT,
+        /** A merge has retired the record number. As a warning: the message counts for the surviving patient. */
+        RETIRED_NUMBER,
         AMBIGUOUS_VISIT,
         AMBIGUOUS_RESULT,
         AMBIGUOUS_TIME,

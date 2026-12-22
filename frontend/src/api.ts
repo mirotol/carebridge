@@ -23,6 +23,7 @@ export type MessageType =
   | 'DISCHARGE'
   | 'DISCHARGE_CANCELLED'
   | 'ADMISSION_CANCELLED'
+  | 'PATIENT_MERGE'
   | 'LAB_RESULTS'
 
 export interface InboundMessage {

@@ -4,13 +4,17 @@ import type { InboundMessage, MessageDetails } from '../api'
 import { STATUSES } from './status'
 import type { useRetry } from './useRetry'
 
-/** Whether a supervisor may approve the message: a patient update rejected for its birth date alone (ADR 23). */
+/**
+ * Whether a supervisor may approve the message: a patient update rejected for its birth date alone (ADR 23). Not if a
+ * merge has retired its record number, because then the patient's data in it are not used at all (ADR 26).
+ */
 export function canApproveBirthDate(message: InboundMessage): boolean {
   const [error, ...others] = message.issues.filter((issue) => issue.severity === 'ERROR')
   return (
     message.status === 'REJECTED' &&
     message.type === 'PATIENT_UPDATE' &&
     others.length === 0 &&
+    message.issues.every((issue) => issue.code !== 'RETIRED_NUMBER') &&
     error?.code === 'AMBIGUOUS_PATIENT' &&
     error.location === 'PID-7'
   )

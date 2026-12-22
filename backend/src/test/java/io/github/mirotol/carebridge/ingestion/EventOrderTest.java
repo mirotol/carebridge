@@ -27,6 +27,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import io.github.mirotol.carebridge.fhir.AdmissionWriter;
 import io.github.mirotol.carebridge.fhir.LabResultsWriter;
+import io.github.mirotol.carebridge.fhir.PatientMergeWriter;
 import io.github.mirotol.carebridge.fhir.UcumUnits;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
@@ -103,7 +104,8 @@ class EventOrderTest {
     private final MessageParser parser = mock(withSettings().stubOnly());
     private final AdmissionWriter writer = mock(withSettings().stubOnly());
     private final MessageProcessor processor = new MessageProcessor(
-            store, parser, writer, mock(LabResultsWriter.class), mock(UcumUnits.class), new RetryProperties(
+            store, parser, writer, mock(PatientMergeWriter.class), mock(LabResultsWriter.class), mock(UcumUnits.class),
+            new RetryProperties(
                     Duration.ofSeconds(1), Duration.ofMinutes(5), Duration.ofSeconds(10), Duration.ofMinutes(15), 5));
 
     private final List<PatientWrites> used = new ArrayList<>();

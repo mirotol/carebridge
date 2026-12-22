@@ -18,6 +18,9 @@ public enum MessageType {
     /** The patient, and a visit that does not take place after all. Used like an admission. */
     ADMISSION_CANCELLED(true),
 
+    /** Two record numbers of one patient, of which only one stays in use. */
+    PATIENT_MERGE(false),
+
     /** One or more orders. They are used together or not at all. */
     LAB_RESULTS(false);
 
