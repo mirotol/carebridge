@@ -15,8 +15,8 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-HL7 v2 admissions, updates, discharges and lab results work from end to end: a message is stored, checked, mapped to
-FHIR and written to the FHIR server. The mapping documents for [admissions, updates and
+HL7 v2 admissions, updates, discharges, cancelled discharges and lab results work from end to end: a message is stored,
+checked, mapped to FHIR and written to the FHIR server. The mapping documents for [admissions, updates and
 discharges](docs/mappings/adt-a01.md) and for [lab results](docs/mappings/oru-r01.md) show how each field is translated.
 
 The [guided demo](docs/demo-walkthrough.md) shows the secured CareBridge in about ten minutes: one script sends the
@@ -34,12 +34,13 @@ of them in the wrong order, and passes CareBridge's answers back.
 | [CareBridge in a container](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md), so that the whole demo starts with one command and needs only Docker |
 | Reproducible synthetic dataset |
 | Patient search by name or identifier; a patient's visits and lab results |
-| HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked |
+| HL7 v2 admissions, updates, discharges, cancelled discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked |
 | Tried with a real interface engine, [Open Integration Engine](docs/engine-walkthrough.md), over MLLP |
 | HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again |
 | Rejections that name the faulty fields; repeated messages detected |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted |
 | Updates and discharges (ADT^A08 and ADT^A03); [a visit that has ended is not reopened by accident](docs/adr/0019-reopen-a-visit-only-when-told.md) |
+| Cancelled discharges (ADT^A13), which [open the visit again](docs/adr/0025-take-back-a-discharge-or-an-admission.md) |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice |
@@ -242,7 +243,8 @@ same answer, but nothing is written twice. Both copies appear in the operator UI
 ```
 
 Lab results for the same patient are in `oru-r01-electrolytes.hl7`. Send them in the same way, after the admission.
-`adt-a03-discharge.hl7` ends the visit, and `adt-a08-new-name.hl7` changes the patient's surname on the next morning.
+`adt-a03-discharge.hl7` ends the visit, `adt-a13-cancel-discharge.hl7` takes that back, and `adt-a08-new-name.hl7`
+changes the patient's surname on the next morning.
 `adt-a08-corrected-birth-date.hl7` then gives another birth date and is rejected, until a supervisor approves it on the
 message's page.
 
@@ -385,7 +387,7 @@ rm "$cookies"
 | `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
 | `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
-| `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
+| `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `DISCHARGE_CANCELLED`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent. `birthDateApprovedBy` names the supervisor who approved that attempt, or is null |
 | `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Supervisor | Find every patient who has the record number in the message. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |

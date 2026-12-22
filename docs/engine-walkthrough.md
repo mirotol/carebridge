@@ -187,7 +187,7 @@ send /tmp/adt-a11.hl7
 ```text
 MSH|^~\&|CAREBRIDGE|CB|ADT1|HOSP_A|20261221013637+0000||ACK^A11^ACK|MMN9F5C6TBDSMTAS06N|P|2.5.1
 MSA|AR|MSG00011
-ERR||MSH^1^9^1^2|201^Unsupported event code^HL70357|E|UNSUPPORTED^^L|||Only ADT\S\A01, ADT\S\A03, ADT\S\A08 and ORU\S\R01 messages are supported
+ERR||MSH^1^9^1^2|201^Unsupported event code^HL70357|E|UNSUPPORTED^^L|||Only ADT\S\A01, ADT\S\A03, ADT\S\A08, ADT\S\A13 and ORU\S\R01 messages are supported
 ```
 
 `AR`, *application reject*: CareBridge does not take this kind of message at all. ERR-2 points at MSH-9.2, the event.
@@ -282,7 +282,7 @@ In the operator UI, **Messages** now lists all six, newest first:
 | Succeeded, 2 warnings | Discharge | MSG00004 | The same |
 | Succeeded | Patient update | MSG00005 | |
 | Rejected | Admission | MSG00012 | MSH-15: Enhanced acknowledgment mode is not supported… |
-| Rejected | Unknown type | MSG00011 | MSH-9: Only ADT^A01, ADT^A03, ADT^A08 and ORU^R01 messages are supported |
+| Rejected | Unknown type | MSG00011 | MSH-9: Only ADT^A01, ADT^A03, ADT^A08, ADT^A13 and ORU^R01 messages are supported |
 | Rejected | Admission | MSG00002 | PID-3: There is no medical record number… |
 
 **With warnings** shows only the two late ones. Open the discharge, choose **Find patient**, and open the patient. Ada M

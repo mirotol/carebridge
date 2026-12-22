@@ -12,6 +12,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
 | **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
+| **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | In progress: A13 works |
 
 ## Left out of M4
 
@@ -40,9 +41,8 @@ milestone yet:
 [ADR 17](adr/0017-receive-messages-over-mllp.md) and [ADR 19](adr/0019-reopen-a-visit-only-when-told.md) say what
 happens to such messages today. None of these has a milestone yet:
 
-- [ADT^A13](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading17), cancel discharge. Until then, a visit that was
-  ended by mistake stays `finished`.
-- Other ADT events, such as A02 transfer, A04 registration, A11 cancel admission and A40 merge of two patients.
+- Other ADT events, such as A02 transfer and A04 registration. Cancelling a discharge (A13) or an admission (A11) and
+  merging two patients (A40) were left out too, and are now M8.
 - The enhanced acknowledgment mode (MSH-15 and MSH-16), in which a sender asks for one answer when a message is stored
   and another when it is used.
 - Batches (`FHS`, `BHS`) and sequence numbers (MSH-13).

@@ -236,6 +236,20 @@ class MessageIntakeIntegrationTest {
         assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
     }
 
+    @Test
+    void opensAVisitAgainWhenItsDischargeIsCancelled() {
+        send(changed(exampleOf("adt-a03-discharge.hl7", "UNDONE"), "MSG00004", "UNDONE-1"), HttpStatus.CREATED);
+
+        InboundMessage cancelled = send(exampleOf("adt-a13-cancel-discharge.hl7", "UNDONE"), HttpStatus.CREATED);
+
+        assertThat(cancelled.type()).isEqualTo(MessageType.DISCHARGE_CANCELLED);
+        assertThat(cancelled.issues()).isEmpty();
+        assertThat(lookUp(cancelled.id())).isEqualTo(cancelled);
+        Encounter visit = only(Encounter.class, "https://hospital-a.example/visit", "UNDONE");
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.INPROGRESS);
+        assertThat(visit.getPeriod().hasEnd()).isFalse();
+    }
+
     /** ADR 23. The update is rejected, a supervisor approves it, and the FHIR server gets the new birth date. */
     @Test
     void writesAnUpdateWithAnotherBirthDateOnceASupervisorApprovesIt() {

@@ -1,4 +1,4 @@
-# ADT^A01, A08 and A03 (admission, update, discharge) to FHIR R4
+# ADT^A01, A08, A03 and A13 (admission, update, discharge, cancelled discharge) to FHIR R4
 
 What CareBridge reads from the HL7 v2.5.1 messages of an admission system, and what it writes to a FHIR `Patient` and
 `Encounter`. The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/); differences are listed
@@ -9,6 +9,7 @@ What CareBridge reads from the HL7 v2.5.1 messages of an admission system, and w
 | `ADT^A01` Admission | A visit begins | `ADT_A01` | |
 | `ADT^A08` Update | Something has changed, and no other event fits | `ADT_A01` | [Can be about the patient only](#an-update-without-a-visit) |
 | `ADT^A03` Discharge | A visit has ended | `ADT_A03` | [Always ends the visit](#the-end-of-a-visit) |
+| `ADT^A13` Cancelled discharge | A visit has not ended after all | `ADT_A01` | [Always opens the visit again](#the-end-of-a-visit) |
 
 Each of them says how things are now, not what has changed. So they have the same fields and the same checks, and each
 of them creates the patient and the visit if they are not known yet.
@@ -28,13 +29,13 @@ of them creates the patient and the visit if they are not known yet.
 | PV1-4 | Admission type | `Encounter.type` | Kept | Warning, kept |
 | PV1-19 | Visit number | `Encounter.identifier` | Rejected. In an update: [no visit](#an-update-without-a-visit) | Rejected |
 | PV1-44 | Admission time | `Encounter.period.start` | Kept | Rejected |
-| PV1-45 | Discharge time | `Encounter.period.end`, and [`Encounter.status`](#the-end-of-a-visit) | Kept. In a discharge: warning | Rejected |
+| PV1-45 | Discharge time | `Encounter.period.end`, and [`Encounter.status`](#the-end-of-a-visit) | Kept. In a discharge: warning. In a cancelled discharge: removed | Rejected. In a cancelled discharge: warning |
 
 "Kept" means that an existing value stays as it was, and that a new resource is created without one.
 `Encounter.subject` refers to the patient found or created from PID-3.
 
 The header decides whether a message is read at all: the sender (MSH-3 and MSH-4) must be configured, MSH-9 must be one
-of the three in the table above, MSH-10 must hold a control ID, MSH-11 must be the configured processing ID (`P` for
+of the four in the table above, MSH-10 must hold a control ID, MSH-11 must be the configured processing ID (`P` for
 production unless it is changed), MSH-12 must be `2.5.1`, and MSH-18 must name a supported character set or be empty.
 MSH-15 and MSH-16 must not ask for enhanced acknowledgment. [ADR 17](../adr/0017-receive-messages-over-mllp.md) explains
 the rules for MSH-11, MSH-15 and MSH-16.
@@ -54,15 +55,18 @@ A field that a message must have (PID-3, PV1-2 and PV1-19) cannot be removed thi
 ## The end of a visit
 
 A visit has ended if its discharge time (PV1-45) is known, or if a discharge (A03) has said so. Its status is then
-`finished`. Otherwise the status follows from the [patient class](#codes).
+`finished`. Otherwise, or if a cancelled discharge (A13) has taken the end back, the status follows from the [patient
+class](#codes).
 
 | PV1-45 | Effect |
 |---|---|
-| A time | The visit ends at this time, whatever the event is |
+| A time | The visit ends at this time, whatever the event is, except in an A13 |
 | Empty | What is known stays. A visit that has ended stays `finished`, also after a new admission |
 | `""` | The end is removed, and the visit is open again |
 | Empty in an A03 | The time in EVN-6 is used. Without one, the visit is `finished` without an end time, unless one was known. Warning |
 | `""` in an A03 | The visit is `finished` without an end time. EVN-6 is not used. Warning |
+| Empty or `""` in an A13 | The end is removed, and the visit is open again |
+| A time in an A13 | The same. The time is not used, and not checked. Warning |
 | More than one time | Rejected. HL7 v2.5.1 allows [PV1-45](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading166) to repeat, unlike PV1-44, but does not say what that means. The same time twice counts once |
 
 The admission time and the discharge time are looked at together. One of them may come from an earlier message:
@@ -78,7 +82,8 @@ The admission time and the discharge time are looked at together. One of them ma
 
 A less precise time that agrees with the known one never replaces it, for the start and the end alike.
 
-[ADR 19](../adr/0019-reopen-a-visit-only-when-told.md) has the reasons.
+[ADR 19](../adr/0019-reopen-a-visit-only-when-told.md) has the reasons, and [ADR
+25](../adr/0025-take-back-a-discharge-or-an-admission.md) those for the A13.
 
 ## An update without a visit
 
@@ -88,7 +93,7 @@ discharge times are still rejected, and it accepts an update without that segmen
 admission time or a discharge time, there is a warning at PV1-19, because CareBridge cannot know which visit they belong
 to.
 
-An admission or a discharge without a visit number is rejected.
+An admission, a discharge or a cancelled discharge without a visit number is rejected.
 
 ## Identifiers
 
@@ -177,10 +182,10 @@ message has already written one of them, that part is left out as a whole, also 
 not have. The others are still used. Each part that is left out gives a warning with the code `SUPERSEDED`, at `PID`,
 `PV1` or `PV1-45`.
 
-Only a message that says something about the end has the third part: every discharge, and an admission or update whose
-PV1-45 has a time or `""`. So an update with an empty PV1-45 never overtakes a discharge, and the order of arrival does
-not change the result. If only the end is left, it is applied to the known visit, and the visit fails with
-`UNKNOWN_VISIT` if the FHIR server no longer has it.
+Only a message that says something about the end has the third part: every discharge, every cancelled discharge, and an
+admission or update whose PV1-45 has a time or `""`. So an update with an empty PV1-45 never overtakes a discharge, and
+the order of arrival does not change the result. If only the end is left, it is applied to the known visit, and the
+visit fails with `UNKNOWN_VISIT` if the FHIR server no longer has it.
 
 Newer is the message that was recorded later according to EVN-2, if both come from the same source. If the times
 overlap, for example because both have the same minute, the one that arrived later is newer. The same holds if one of
@@ -270,8 +275,11 @@ PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN|||||||||||||||||||||||||20261
 "period": { "start": "2026-12-19T08:15:00-05:00", "end": "2026-12-19T16:40:00-05:00" }
 ```
 
+If that was a mistake, [`adt-a13-cancel-discharge.hl7`](../../fixtures/hl7/adt-a13-cancel-discharge.hl7) takes it back,
+recorded at 17:30. The visit is `in-progress` again, and has no end. The next example does not need it.
+
 On the next morning, [`adt-a08-new-name.hl7`](../../fixtures/hl7/adt-a08-new-name.hl7) brings a new surname. Its PV1-45
-is empty, so the visit stays as it is.
+is empty, so the visit stays as it is, ended or not.
 
 ## Differences from the official guide
 
@@ -281,6 +289,9 @@ is empty, so the visit stays as it is.
   not reopen a visit.
 - **Discharge (A03):** the guide has a map for the structure `ADT_A01`, but none for `ADT_A03`. CareBridge maps the
   segments EVN, PID and PV1 in the same way in both.
+- **Cancelled discharge (A13):** the guide [maps the
+  event](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70003-to-encounter-status.html) to `in-progress`.
+  CareBridge takes the status from the patient class, which differs only for `P` (`planned`) and `U` (`unknown`).
 - **Event occurred (EVN-6):** the guide maps it to
   [`Provenance.occurredDateTime`](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-evn-to-provenance.html).
   CareBridge uses it only as the end of a discharge without PV1-45, because HL7 v2.5.1 asks for PV1-45 only if the

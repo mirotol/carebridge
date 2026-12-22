@@ -83,6 +83,41 @@ class VisitChangesTest {
         assertThat(encounter.getPeriod().hasStart()).isTrue();
     }
 
+    /** The event says that the visit is not over, whatever the field says. Even an invalid time is no error. */
+    @Test
+    void opensTheVisitAgainIfTheDischargeIsCancelled() {
+        for (FieldValue<String> end : List.of(NOTHING, REMOVED, at(END), at("20261319"))) {
+            Encounter encounter = endedVisit();
+            Admission cancelled = message(MessageType.DISCHARGE_CANCELLED, "I", at(START), end, at(END));
+
+            if (end instanceof Present) {
+                assertThat(map(cancelled).issues()).singleElement().satisfies(issue -> {
+                    assertThat(issue.isError()).isFalse();
+                    assertThat(issue.code()).isEqualTo(Code.INVALID_VALUE);
+                    assertThat(issue.location()).isEqualTo("PV1-45");
+                });
+            } else {
+                assertThat(map(cancelled).issues()).isEmpty();
+            }
+            assertThat(apply(cancelled, encounter)).isEmpty();
+
+            assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.INPROGRESS);
+            assertThat(encounter.getPeriod().hasEnd()).isFalse();
+            assertThat(startOf(encounter)).isEqualTo("2026-12-19T08:15:00-05:00");
+        }
+    }
+
+    @Test
+    void takesTheStatusFromThePatientClassIfTheDischargeIsCancelled() {
+        Encounter ended = endedVisit();
+        apply(message(MessageType.DISCHARGE_CANCELLED, "P", NOTHING, NOTHING), ended);
+        assertThat(ended.getStatus()).isEqualTo(EncounterStatus.PLANNED);
+
+        var unknown = new Encounter();
+        apply(message(MessageType.DISCHARGE_CANCELLED, "I", at(START), NOTHING), unknown);
+        assertThat(unknown.getStatus()).isEqualTo(EncounterStatus.INPROGRESS);
+    }
+
     /** The event says that the visit is over, whatever the field says. */
     @Test
     void endsTheVisitWithoutATimeIfADischargeHasNone() {

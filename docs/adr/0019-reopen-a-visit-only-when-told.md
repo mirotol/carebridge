@@ -28,15 +28,15 @@ nothing](0006-change-only-what-the-message-states.md), so the known end stays, a
 | Empty | Not ended, or new | The status for the patient class, such as `in-progress`. In a discharge: `finished`, ending at the time in EVN-6 if there is one |
 | `""` | Any | No end, and the status for the patient class. In a discharge: `finished`, without an end |
 
-So only `""` reopens a visit. This holds for a new admission with the same visit number too. HL7 has a message of its
-own for a discharge that was a mistake, [ADT^A13](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading17), which
-CareBridge does not read yet.
+So among these three messages, only `""` reopens a visit. This holds for a new admission with the same visit number too.
+HL7 has a message of its own for a discharge that was a mistake, [ADT^A13](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading17).
+Since [ADR 25](0025-take-back-a-discharge-or-an-admission.md), it has the same effect as `""`.
 
 **The end of a visit is compared as a part of its own.** [ADR 18](0018-judge-age-by-the-recorded-time.md) leaves out a
 part that a newer message has written. If the end belonged to the visit, an update recorded after the discharge, but
 arriving before it, would overtake the discharge, although its empty PV1-45 says nothing about the end. The same two
 messages would then give another result in another order. So a message writes the end only if it says something about
-it: every discharge, and an admission or update whose PV1-45 has a time or `""`.
+it: every discharge, every cancelled discharge, and an admission or update whose PV1-45 has a time or `""`.
 
 | A newer message has written | What is used |
 |---|---|
@@ -88,8 +88,8 @@ to fail a correct message, or to invent a time.
 - A discharge that failed can be restarted after a newer update, because its end is still left to write.
 - If somebody has removed the visit that a newer message wrote, a message with only the end left fails with
   `UNKNOWN_VISIT`, as one with only the visit left fails when the patient is gone.
-- If somebody is discharged by mistake and the hospital sends only an A13, the visit stays `finished`. CareBridge
-  rejects the A13, and the sender gets an `AR`.
+- If somebody is discharged by mistake, the hospital has to say so, with an A13 or with `""` in PV1-45. Otherwise the
+  visit stays `finished`.
 - A hospital that uses a visit number again for the next stay gets a wrong record: the old end stays, or the message is
   rejected because the new admission is after it.
 - The validator compares in UTC, so "the same day" can also be the next day for an admission late in the evening.

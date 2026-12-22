@@ -69,7 +69,8 @@ class MessageProcessor {
     private static final MessageIssue VISIT_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1",
             "A newer message has already written this visit, so the visit data in this one was not used");
     private static final MessageIssue END_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1-45",
-            "A newer message has already said whether this visit has ended, so the discharge in this one was not used");
+            "A newer message has already said whether this visit has ended, so what this one says about that was "
+                    + "not used");
 
     /** Every key starts with its kind, so that different kinds never share one. This one needs nothing else. */
     static final String PATIENT_KEY = "patient";
@@ -180,8 +181,10 @@ class MessageProcessor {
         if (admission.visitNumber() == null) {
             return List.of(PATIENT_KEY);
         }
-        boolean saysEnd = admission.type() == MessageType.DISCHARGE
-                || !(admission.dischargedAt() instanceof FieldValue.Absent);
+        boolean saysEnd = switch (admission.type()) {
+            case DISCHARGE, DISCHARGE_CANCELLED -> true;
+            default -> !(admission.dischargedAt() instanceof FieldValue.Absent);
+        };
         return saysEnd
                 ? List.of(PATIENT_KEY, visitKey(admission.visitNumber()), endKey(admission.visitNumber()))
                 : List.of(PATIENT_KEY, visitKey(admission.visitNumber()));
@@ -270,6 +273,7 @@ class MessageProcessor {
             case ADMISSION -> "The admission";
             case PATIENT_UPDATE -> "The patient update";
             case DISCHARGE -> "The discharge";
+            case DISCHARGE_CANCELLED -> "The cancelled discharge";
             case LAB_RESULTS -> "The lab results";
         };
     }
