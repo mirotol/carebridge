@@ -27,9 +27,11 @@ of them creates the patient and the visit if they are not known yet.
 | PID-5 | Name | `Patient.name` | Kept, or [marked as unknown](#missing-values) | |
 | PID-7 | Birth date | `Patient.birthDate` | Kept | Rejected |
 | PID-8 | Administrative sex | `Patient.gender` | Kept, or [`unknown`](#missing-values) | Warning, as if missing |
+| PID-10 | Race | [Extension `us-core-race`](#race-and-ethnicity). Never shown | Kept | Warning. The text is used, or else as if missing |
 | PID-11 | Address | [`Patient.address`](#address) | Kept | Warning, as if missing |
 | PID-13 | Home phone, also mobile and email | [`Patient.telecom`](#phone-and-email) | Kept | Warning, as if missing |
 | PID-14 | Business phone | [`Patient.telecom`](#phone-and-email) | Kept | Warning, as if missing |
+| PID-22 | Ethnic group | [Extension `us-core-ethnicity`](#race-and-ethnicity). Never shown | Kept | Warning. The text is used, or else as if missing |
 | PV1-2 | Patient class | `Encounter.class`, and `Encounter.status` unless the visit has ended or is cancelled | Rejected | Rejected |
 | PV1-4 | Admission type | `Encounter.type` | Kept, or [marked as unknown](#missing-values) | Warning, as if missing |
 | PV1-19 | Visit number | `Encounter.identifier` | Rejected. In an update: [no visit](#an-update-without-a-visit) | Rejected |
@@ -239,6 +241,67 @@ same way is not added again. [ADR 29](../adr/0029-remember-which-field-a-phone-n
 If they are missing, they are left out, without a [placeholder](#missing-values) and without a warning: US Core does not
 demand them.
 
+## Race and ethnicity
+
+PID-10 and PID-22 become the US Core extensions
+[`us-core-race`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-race.html) and
+[`us-core-ethnicity`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-ethnicity.html) of the patient.
+
+**CareBridge stores them on the FHIR server, but never shows them or uses them for a decision.** They are in no API
+answer that is made from FHIR data, not in the UI, a log, a warning or the audit trail. The original message still
+contains them, and a supervisor can open it, as before. [ADR
+30](../adr/0030-store-race-and-ethnicity-without-showing-them.md) has the reasons.
+
+| In PID-10 or PID-22 | Effect |
+|---|---|
+| Nothing, or only empty repetitions | What is known stays |
+| `""` and no value | The extension is removed, whoever wrote it |
+| Values | They replace the extension, whoever wrote it |
+| Values, but none with a text or a code that can be used | As if there was nothing, with a warning |
+
+**PID-10, race.** The codes are those of the CDC, with the system `urn:oid:2.16.840.1.113883.6.238`:
+
+| HL7 v2 | `ombCategory` |
+|---|---|
+| `1002-5` | American Indian or Alaska Native |
+| `2028-9` | Asian |
+| `2054-5` | Black or African American |
+| `2076-8` | Native Hawaiian or Other Pacific Islander |
+| `2106-3` | White |
+| `2131-1` | Other Race |
+
+These are the codes of [table 0005](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html), if the third component (CE-3) is
+`HL70005` or empty. With `CDCREC`, the name of the CDC's list in [table
+0396](https://terminology.hl7.org/CodeSystem-v2-0396.html), a more detailed code is allowed too, such as `2034-7`
+Chinese. It becomes `detailed`. The category that it belongs to is not added, because nobody has said it.
+
+**PID-22, ethnic group**
+
+| HL7 v2 | `ombCategory` | Code system |
+|---|---|---|
+| `H` Hispanic or Latino | `2135-2` | `urn:oid:2.16.840.1.113883.6.238` |
+| `N` Not Hispanic or Latino | `2186-5` | `urn:oid:2.16.840.1.113883.6.238` |
+| `U` Unknown | `UNK` | [v3-NullFlavor](http://terminology.hl7.org/CodeSystem/v3-NullFlavor) |
+
+These are the codes of [table 0189](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html), if CE-3 is `HL70189` or empty.
+With `CDCREC`, `2135-2`, `2186-5` and the details of the CDC's list are allowed, such as `2148-5` Mexican.
+
+For both fields:
+
+- **Two codes in one value.** HL7 lets a sender give a code of its own and one of the government for the same thing. It
+  is enough if CareBridge knows one of them, wherever it is. If it knows both, both are used.
+- **A code that it does not know**, or that is from another list, is left out with the warning `UNKNOWN_CODE`. The text
+  stays.
+- **The text** is what the message says in CE-2 or else CE-5, or else the name of the code. Several are joined with a
+  comma.
+- **Several races** become several codes in one extension. The same one twice counts once. US Core 6.1.0 allows five
+  categories, so if a message has all six, "Other Race" becomes a `detailed` code.
+- **Several ethnicities.** US Core allows one category. If the values contradict each other, such as `H` and `N`, only
+  their texts are used, with the warning `INVALID_VALUE`. A detail contradicts `N` and `U` too, because all of them are
+  kinds of "Hispanic or Latino".
+
+If they are missing, they are left out, without a [placeholder](#missing-values) and without a warning.
+
 ## Codes
 
 **PID-8, administrative sex** (table 0001)
@@ -344,7 +407,7 @@ only the visit is left, but the patient is no longer on the FHIR server, the mes
 ```text
 MSH|^~\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|MSG00001|P|2.5.1
 EVN||20261219083000
-PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F|||12 Example Street^Apt 4^Exampletown^NY^99999^USA^H||^PRN^PH^^1^212^5550100~^PRN^CP^^1^212^5550102~^NET^Internet^ada.example@example.com|^WPN^PH^^1^212^5550123^45
+PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F||2028-9^Asian^HL70005~2106-3^White^HL70005|12 Example Street^Apt 4^Exampletown^NY^99999^USA^H||^PRN^PH^^1^212^5550100~^PRN^CP^^1^212^5550102~^NET^Internet^ada.example@example.com|^WPN^PH^^1^212^5550123^45||||||||N^Not Hispanic or Latino^HL70189
 PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN|||||||||||||||||||||||||202612190815
 ```
 
@@ -354,6 +417,36 @@ becomes:
 {
   "resourceType": "Patient",
   "meta": { "profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"] },
+  "extension": [
+    {
+      "extension": [
+        {
+          "url": "ombCategory",
+          "valueCoding": { "system": "urn:oid:2.16.840.1.113883.6.238", "code": "2028-9", "display": "Asian" }
+        },
+        {
+          "url": "ombCategory",
+          "valueCoding": { "system": "urn:oid:2.16.840.1.113883.6.238", "code": "2106-3", "display": "White" }
+        },
+        { "url": "text", "valueString": "Asian, White" }
+      ],
+      "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-race"
+    },
+    {
+      "extension": [
+        {
+          "url": "ombCategory",
+          "valueCoding": {
+            "system": "urn:oid:2.16.840.1.113883.6.238",
+            "code": "2186-5",
+            "display": "Not Hispanic or Latino"
+          }
+        },
+        { "url": "text", "valueString": "Not Hispanic or Latino" }
+      ],
+      "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity"
+    }
+  ],
   "identifier": [
     {
       "type": {
@@ -475,6 +568,9 @@ In another story, the patient is not admitted after all. Instead of the discharg
   discharge did not happen at the time of the event.
 - **Missing name, gender or admission type:** the guide does not say what to write. CareBridge follows [US
   Core](#missing-values).
+- **Race and ethnicity:** the [guide](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-pid-to-patient.html) says
+  that a country should use an extension of its own, such as those of US Core, and has no map for the codes. The rules
+  for [codes, texts and several values](#race-and-ethnicity) are our own.
 - **Address ([XAD](https://hl7.org/fhir/uv/v2mappings/ConceptMap-datatype-xad-to-address.html)):** the guide writes the
   street name and the number as lines of their own, also if the first line has them. It keeps every type of address, and
   says nothing about those that are not where the patient is. It maps the county (XAD-9) by its text, but in v2.5.1 it
