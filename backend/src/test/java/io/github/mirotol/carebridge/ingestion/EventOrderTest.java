@@ -38,6 +38,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
+import io.github.mirotol.carebridge.hl7.RaceAndEthnicity;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
 import io.github.mirotol.carebridge.messaging.Claim;
@@ -92,6 +93,7 @@ class EventOrderTest {
             return new Admission(event.type, new Present<>("20261219170" + recorded),
                     new AssignedIdentifier("https://a.example/mrn", "1"),
                     new Absent<>(), new Absent<>(), new Absent<>(), ContactDetails.NOT_MENTIONED,
+                    RaceAndEthnicity.NOT_MENTIONED,
                     new AssignedIdentifier("https://a.example/visit", "2"), CLASSES[recorded], new Absent<>(),
                     new Present<>("202612190815"), end, new Absent<>(), ZoneId.of("America/New_York"));
         }

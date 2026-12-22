@@ -49,6 +49,7 @@ import io.github.mirotol.carebridge.hl7.MessageContent;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
 import io.github.mirotol.carebridge.hl7.PatientMerge;
+import io.github.mirotol.carebridge.hl7.RaceAndEthnicity;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
 import io.github.mirotol.carebridge.mapping.LabResultsChanges;
@@ -685,7 +686,8 @@ class MessageProcessorTest {
                 MessageType.PATIENT_UPDATE,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                ContactDetails.NOT_MENTIONED, null, null, new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
+                null, null, new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
@@ -702,7 +704,8 @@ class MessageProcessorTest {
                 type,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                ContactDetails.NOT_MENTIONED, new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
+                ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
+                new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
                 dischargedAt, new Absent<>(), ZoneId.of("America/New_York"));
     }
 

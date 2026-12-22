@@ -13,6 +13,7 @@ import io.github.mirotol.carebridge.messaging.MessageType;
  * @param type          which of the five it is
  * @param recordedAt    EVN-2, when the sender recorded the event. It is not when the event happened
  * @param contactDetails PID-11, PID-13 and PID-14
+ * @param raceAndEthnicity PID-10 and PID-22
  * @param visitNumber   null if an update is about the patient only. The others always have one
  * @param patientClass  PV1-2, such as "I" for inpatient. Null if there is no visit number
  * @param admissionType PV1-4, such as "E" for emergency
@@ -28,6 +29,7 @@ public record Admission(
         FieldValue<String> birthDate,
         FieldValue<String> administrativeSex,
         ContactDetails contactDetails,
+        RaceAndEthnicity raceAndEthnicity,
         AssignedIdentifier visitNumber,
         String patientClass,
         FieldValue<String> admissionType,

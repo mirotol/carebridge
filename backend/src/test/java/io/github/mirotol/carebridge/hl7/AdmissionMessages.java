@@ -23,6 +23,18 @@ public final class AdmissionMessages {
                 + "PID|1||12345^^^HOSP_A^MR||Example^Ada||19700517|F|||" + address + "||" + home + "|" + work + "\r");
     }
 
+    /**
+     * Reads an update for the same patient that says nothing else about them.
+     *
+     * @param race      PID-10, as in a message
+     * @param ethnicity PID-22
+     */
+    public static Admission withRaceAndEthnicity(String race, String ethnicity) {
+        return read("MSH|^~\\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A08^ADT_A01|MSG1|P|2.5.1\r"
+                + "EVN||20261219083000\r"
+                + "PID|1||12345^^^HOSP_A^MR||Example^Ada||19700517|F||" + race + "||||||||||||" + ethnicity + "\r");
+    }
+
     /** Reads a message that has no errors. */
     public static Admission read(String message) {
         ParsedMessage parsed = new MessageParser(LabMessages.settings()).parse(message.getBytes(StandardCharsets.UTF_8));

@@ -12,7 +12,7 @@ package io.github.mirotol.carebridge.hl7;
  * @param localNumber       XTN-7
  * @param extension         XTN-8
  * @param unformattedNumber XTN-12, a number that the sender could not take apart
- * @param cut               whether the library has dropped a part, see {@link ContactReader}
+ * @param cut               whether the library has dropped a part, see {@link Repetitions#isCut}
  */
 public record PhoneOrEmail(
         String number,
