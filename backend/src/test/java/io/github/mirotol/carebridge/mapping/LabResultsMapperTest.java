@@ -62,8 +62,7 @@ class LabResultsMapperTest {
             assertThat(identifier.getType().hasCoding("http://terminology.hl7.org/CodeSystem/v2-0203", "FILL")).isTrue();
         });
         assertThat(report.getStatus()).isEqualTo(DiagnosticReportStatus.FINAL);
-        assertThat(report.getCategory()).singleElement().satisfies(category ->
-                assertThat(category.hasCoding("http://terminology.hl7.org/CodeSystem/v2-0074", "CH")).isTrue());
+        assertThat(categoriesOf(report)).containsExactly("CH", "LAB");
         assertThat(report.getCode().hasCoding("http://loinc.org", "24326-1")).isTrue();
         assertThat(report.getCode().getText()).isEqualTo("Electrolytes");
         assertThat(report.getSubject().getReference()).isEqualTo("Patient/1");
@@ -384,7 +383,7 @@ class LabResultsMapperTest {
         assertThat(updated.getConclusion()).isEqualTo("ours");
         assertThat(updated.hasEffective()).isTrue();
         assertThat(updated.hasIssued()).isTrue();
-        assertThat(updated.getCategoryFirstRep().getCodingFirstRep().getCode()).isEqualTo("CH");
+        assertThat(categoriesOf(updated)).containsExactly("CH", "LAB");
         assertThat(updated.getIdentifier()).hasSize(1);
         assertThat(updated.getResult()).extracting(Reference::getReference)
                 .containsExactly("Observation/2", "Observation/1");
@@ -395,7 +394,67 @@ class LabResultsMapperTest {
         DiagnosticReport report = reportAfter(new DiagnosticReport(), OBR, SODIUM);
 
         assertThat(reportAfter(report, OBR, SODIUM).getResult()).hasSize(1);
-        assertThat(report.getCategory()).hasSize(1);
+        assertThat(categoriesOf(report)).containsExactly("CH", "LAB");
+    }
+
+    /** CareBridge has not always written LAB, and other systems may not either. */
+    @Test
+    void addsLabToAReportThatHasOnlyItsSection() {
+        for (String obr : List.of(OBR, OBR.replace("|CH|", "||"))) {
+            DiagnosticReport existing = withCategories("CH");
+
+            assertThat(categoriesOf(reportAfter(existing, obr, SODIUM))).containsExactly("CH", "LAB");
+            assertThat(categoriesOf(reportAfter(existing, obr, SODIUM))).containsExactly("CH", "LAB");
+        }
+    }
+
+    /** Another order of the same categories would be a new version of the report. */
+    @Test
+    void keepsTheOrderOfTheCategories() {
+        assertThat(categoriesOf(reportAfter(withCategories("LAB", "CH"), OBR, SODIUM))).containsExactly("LAB", "CH");
+        assertThat(categoriesOf(reportAfter(withCategories("LAB", "HM"), OBR, SODIUM))).containsExactly("LAB", "CH");
+        assertThat(categoriesOf(reportAfter(withCategories("LAB"), OBR.replace("|CH|", "|LAB|"), SODIUM)))
+                .containsExactly("LAB");
+    }
+
+    @Test
+    void callsNoOtherServiceALaboratory() {
+        String radiology = OBR.replace("|CH|", "|RAD|");
+
+        assertThat(categoriesOf(reportAfter(new DiagnosticReport(), radiology, SODIUM))).containsExactly("RAD");
+        assertThat(categoriesOf(reportAfter(withCategories("CH", "LAB"), radiology, SODIUM))).containsExactly("RAD");
+        assertThat(categoriesOf(reportAfter(withCategories("RAD"), OBR.replace("|CH|", "||"), SODIUM)))
+                .containsExactly("RAD");
+    }
+
+    /** FHIR allows a coding without a code, so another system may have written one. */
+    @Test
+    void acceptsAStoredCategoryWithoutACode() {
+        for (String system : new String[] {"http://terminology.hl7.org/CodeSystem/v2-0074", null}) {
+            var stored = new DiagnosticReport()
+                    .addCategory(new CodeableConcept(new Coding(system, null, "Chemistry")));
+
+            // The message does not say more, so the category stays as it is.
+            DiagnosticReport kept = reportAfter(stored.copy(), OBR.replace("|CH|", "||"), SODIUM);
+            assertThat(kept.getCategory()).singleElement().satisfies(category ->
+                    assertThat(category.getCodingFirstRep().getDisplay()).isEqualTo("Chemistry"));
+
+            DiagnosticReport replaced = reportAfter(stored.copy(), OBR, SODIUM);
+            assertThat(categoriesOf(replaced)).endsWith("CH", "LAB").hasSize(system == null ? 3 : 2);
+        }
+    }
+
+    private static DiagnosticReport withCategories(String... sections) {
+        var report = new DiagnosticReport();
+        for (String section : sections) {
+            report.addCategory(new CodeableConcept(
+                    new Coding("http://terminology.hl7.org/CodeSystem/v2-0074", section, null)));
+        }
+        return report;
+    }
+
+    private static List<String> categoriesOf(DiagnosticReport report) {
+        return report.getCategory().stream().map(category -> category.getCodingFirstRep().getCode()).toList();
     }
 
     @Test

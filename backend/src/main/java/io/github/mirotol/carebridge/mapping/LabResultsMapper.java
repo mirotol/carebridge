@@ -83,6 +83,11 @@ public final class LabResultsMapper {
                         .toList());
     }
 
+    /** The category of a result that comes from a laboratory. */
+    public static Coding laboratory() {
+        return LABORATORY.copy();
+    }
+
     private Coding section(LabOrder order) {
         if (!(order.serviceSection() instanceof Present<String>(var code))) {
             return null;
@@ -145,7 +150,7 @@ public final class LabResultsMapper {
         FieldValue<String> observedAt = DateTimes.toDateTime(
                 result.observedAt(), timeZone, location + "-14", "observation time", issues);
         var changes = new ObservationChanges(location, result.identifier(), result.status(), status, test,
-                laboratory ? LABORATORY : null, value, interpretation, result.referenceRange(),
+                laboratory ? laboratory() : null, value, interpretation, result.referenceRange(),
                 observedAt instanceof Present ? dateTime(observedAt) : reportTime);
         if (status != null && needsOutcome(status)) {
             // A value that is there but not usable is already an issue.

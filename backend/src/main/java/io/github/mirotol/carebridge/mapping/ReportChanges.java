@@ -21,7 +21,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue;
  * @param identifier the laboratory's order number
  * @param statusCode OBR-25 as sent
  * @param status     what OBR-25 means in FHIR. {@link ReportRules} decides whether the report gets it
- * @param category   null if the message does not say which part of the laboratory did the work
+ * @param category   the section from OBR-24, null if the message does not say which one did the work
  */
 public record ReportChanges(
         String location,
@@ -55,14 +55,7 @@ public record ReportChanges(
         if (encounter != null) {
             report.setEncounter(encounter);
         }
-        if (category != null) {
-            // Categories from other code systems are not what OBR-24 is about.
-            report.getCategory().removeIf(known -> known.getCoding().stream()
-                    .anyMatch(coding -> category.getSystem().equals(coding.getSystem())));
-            report.addCategory(new CodeableConcept(category.copy()));
-        } else if (!report.hasCategory()) {
-            report.addCategory(new CodeableConcept(ServiceSectionCodes.laboratory()));
-        }
+        applyCategoryTo(report);
         applyTimeTo(report);
         switch (issued) {
             case FieldValue.Absent<String>() -> { }
@@ -73,6 +66,32 @@ public record ReportChanges(
             if (report.getResult().stream().noneMatch(known -> result.getReference().equals(known.getReference()))) {
                 report.addResult(result);
             }
+        }
+    }
+
+    /** Only adds and removes, so that a repeated message does not change the order, which would be a new version. */
+    private void applyCategoryTo(DiagnosticReport report) {
+        Coding laboratory = ServiceSectionCodes.laboratory();
+        if (category != null) {
+            boolean isLaboratory = ServiceSectionCodes.isLaboratory(category);
+            // Categories from other code systems are not what OBR-24 is about.
+            report.getCategory().removeIf(known -> known.getCoding().stream()
+                    .filter(coding -> category.getSystem().equals(coding.getSystem()))
+                    .anyMatch(coding -> !category.getCode().equals(coding.getCode())
+                            && !(isLaboratory && laboratory.getCode().equals(coding.getCode()))));
+            addIfMissing(report, category);
+        }
+        // US Core looks for this one, whatever the section is.
+        if (!report.hasCategory() || report.getCategory().stream()
+                .flatMap(known -> known.getCoding().stream()).anyMatch(ServiceSectionCodes::isLaboratory)) {
+            addIfMissing(report, laboratory);
+        }
+    }
+
+    private static void addIfMissing(DiagnosticReport report, Coding category) {
+        if (report.getCategory().stream()
+                .noneMatch(known -> known.hasCoding(category.getSystem(), category.getCode()))) {
+            report.addCategory(new CodeableConcept(category.copy()));
         }
     }
 
