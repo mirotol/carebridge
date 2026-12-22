@@ -1,5 +1,7 @@
 package io.github.mirotol.carebridge.fhir;
 
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.Duration;
 
 import org.testcontainers.containers.GenericContainer;
@@ -48,6 +50,34 @@ public final class FhirStack implements AutoCloseable {
     /** Everything that the FHIR server has written to its log so far. */
     public String serverLog() {
         return server.getLogs();
+    }
+
+    /**
+     * Lets the server answer reads but no writes, like a database whose disk is full. Unlike a stopped database, this
+     * always shows as an answer with 500, and never as a timeout.
+     */
+    public void refuseWrites() {
+        runOnDatabase("""
+                create function refuse_write() returns trigger language plpgsql as
+                $$ begin raise exception 'No space left' using errcode = 'disk_full'; end $$;
+                create trigger refuse_write before insert on hfj_res_ver
+                for each statement execute function refuse_write();
+                """);
+    }
+
+    /** Ends what {@link #refuseWrites} has started. */
+    public void allowWrites() {
+        runOnDatabase("drop function refuse_write() cascade");
+    }
+
+    private void runOnDatabase(String sql) {
+        try (var connection = DriverManager.getConnection(
+                database.getJdbcUrl(), database.getUsername(), database.getPassword());
+                var statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public String baseUrl() {

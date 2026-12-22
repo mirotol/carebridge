@@ -49,6 +49,7 @@ import ca.uhn.fhir.rest.client.api.IClientInterceptor;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
 import ca.uhn.fhir.rest.client.api.IHttpRequest;
 import ca.uhn.fhir.rest.client.api.IHttpResponse;
+import ca.uhn.fhir.rest.server.exceptions.InvalidRequestException;
 import io.github.mirotol.carebridge.ComposeFile;
 import io.github.mirotol.carebridge.audit.Actor;
 import io.github.mirotol.carebridge.fhir.FhirRequests;
@@ -289,6 +290,88 @@ class PatientMergeIntegrationTest {
         assertNotMerged("LINKED-A", "LINKED-B");
     }
 
+    /**
+     * The server answers 500, as in an outage. If this test fails after an upgrade because the merge succeeds, that is
+     * good news, as above.
+     */
+    @Test
+    void givesUpAtOnceIfAContainedResourceRefersToTheRetiredPatientToo() {
+        admit("INSIDE-A", "INSIDE-B");
+        String retired = idOf("INSIDE-B");
+        DiagnosticReport report = reportWithAContainedResult(retired).setSubject(new Reference("Patient/" + retired));
+        String reportId = direct.create().resource(report).execute().getId().getIdPart();
+        DiagnosticReport other = report.copy();
+        other.setId("DiagnosticReport/chosen-by-another-system");
+        direct.update().resource(other).execute();
+
+        InboundMessage merge = send(merge("INSIDE-A", "INSIDE-B"));
+
+        assertFailedAtOnce(merge, "inside a contained resource");
+        assertThat(messages.findAttempts(merge.id()).getFirst().reason())
+                .contains("DiagnosticReport/" + reportId, "DiagnosticReport (with an ID that is not shown)")
+                .doesNotContain("chosen-by-another-system");
+        assertNotMerged("INSIDE-A", "INSIDE-B");
+        assertThat(read(DiagnosticReport.class, reportId).getSubject().getReference()).isEqualTo("Patient/" + retired);
+        // Nobody has to wait for it.
+        for (String number : List.of("INSIDE-A", "INSIDE-B")) {
+            assertThat(send(admission(number, number + "-3", "Example", BORN)).status())
+                    .isEqualTo(MessageStatus.SUCCEEDED);
+        }
+
+        // What the operator can do about it.
+        for (String id : List.of(reportId, "chosen-by-another-system")) {
+            DiagnosticReport changed = read(DiagnosticReport.class, id);
+            ((Observation) changed.getContained().getFirst()).setSubject(null);
+            direct.update().resource(changed).execute();
+        }
+        assertThat(intake.retry(merge.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(patientOf("V-INSIDE-B-3")).isEqualTo(idOf("INSIDE-A"));
+        assertThat(read(DiagnosticReport.class, reportId).getSubject().getReference())
+                .isEqualTo("Patient/" + idOf("INSIDE-A"));
+    }
+
+    /** The record that the server keeps of such a merge contains a reference to the survivor. */
+    @Test
+    void givesUpAtOnceOnASurvivorWhomAnotherSystemHasMergedById() {
+        admit("BYID-A", "BYID-B", "BYID-Z");
+        mergeDirectly("BYID-A", "BYID-B");
+
+        assertFailedAtOnce(send(merge("BYID-Z", "BYID-A")), "Provenance/");
+
+        assertNotMerged("BYID-Z", "BYID-A");
+    }
+
+    /**
+     * A known gap, not something that we want. If only the contained resource refers to the retired patient, the server
+     * does not know of the reference, reports success and leaves it behind. If this test fails after an upgrade, that
+     * is good news too.
+     */
+    @Test
+    void leavesAReferenceBehindThatOnlyAContainedResourceHas() {
+        admit("LEFT-A", "LEFT-B");
+        String retired = idOf("LEFT-B");
+        String reportId = direct.create().resource(reportWithAContainedResult(retired)).execute().getId().getIdPart();
+
+        InboundMessage merge = send(merge("LEFT-A", "LEFT-B"));
+
+        assertThat(merge.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(merge.issues()).isEmpty();
+        assertThat(patientOf("V-LEFT-B")).isEqualTo(idOf("LEFT-A"));
+        var result = (Observation) read(DiagnosticReport.class, reportId).getContained().getFirst();
+        assertThat(result.getSubject().getReference()).isEqualTo("Patient/" + retired);
+    }
+
+    /** So an ID of digits only cannot come from another system, and is safe to show. */
+    @Test
+    void letsNobodyElseChooseAnIdOfDigitsOnly() {
+        var patient = new Patient();
+        patient.setId("Patient/4711");
+
+        assertThatExceptionOfType(InvalidRequestException.class)
+                .isThrownBy(() -> direct.update().resource(patient).execute())
+                .withMessageContaining("HAPI-0960");
+    }
+
     /** An earlier attempt had been given up on after a timeout, and finishes just before the next one is sent. */
     @Test
     void recognizesAMergeThatWasDoneSinceThePatientsWereRead() {
@@ -422,6 +505,19 @@ class PatientMergeIntegrationTest {
         direct.transaction().withBundle(results).execute();
     }
 
+    /** A report without a patient of its own, and in it a result of this patient. */
+    private static DiagnosticReport reportWithAContainedResult(String patient) {
+        var result = new Observation().setStatus(Observation.ObservationStatus.FINAL)
+                .setSubject(new Reference("Patient/" + patient));
+        result.setId("result");
+        result.getCode().setText("Example");
+        var report = new DiagnosticReport().setStatus(DiagnosticReport.DiagnosticReportStatus.FINAL);
+        report.getCode().setText("Example");
+        report.addContained(result);
+        report.addResult(new Reference("#result"));
+        return report;
+    }
+
     private static void assertRejected(InboundMessage message, Code code, String location) {
         assertThat(message.status()).isEqualTo(MessageStatus.REJECTED);
         assertThat(message.issues()).filteredOn(MessageIssue::isError).singleElement().satisfies(issue -> {
@@ -480,7 +576,11 @@ class PatientMergeIntegrationTest {
     }
 
     private static Patient read(String id) {
-        return direct.read().resource(Patient.class).withId(id).execute();
+        return read(Patient.class, id);
+    }
+
+    private static <T extends Resource> T read(Class<T> type, String id) {
+        return direct.read().resource(type).withId(id).execute();
     }
 
     private static <T extends Resource> T only(Class<T> type, String identifier) {

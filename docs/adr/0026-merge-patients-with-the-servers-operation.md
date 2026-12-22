@@ -122,15 +122,45 @@ patients would wait for a day.
   The most likely one is an `Appointment` with a patient and a doctor. A `Group` with several members is another.
 - **A third merge in a row.** B can be merged into A, and A into Z. If Z is then merged into Y, the server finds two
   links on A and answers `400` for the same reason.
+- **A resource refers to the retired patient, and another one [contained](https://hl7.org/fhir/R4/references.html#contained)
+  in it does too.** An example is a `DiagnosticReport` with its `Observation` inside. The server answers `500`, because it
+  [cannot build the path](https://github.com/hapifhir/hapi-fhir/blob/v9.0.0/hapi-fhir-storage/src/main/java/ca/uhn/fhir/replacereferences/ReplaceReferencesPatchBundleSvc.java)
+  to a reference in there. The same happens to a survivor whom another system has merged by ID, because the `Provenance`
+  of that merge contains the request.
+
+### A 500 that will not pass
+
+A server whose database is gone also answers a merge with `500`, in the same form. Only the text of the error differs, and
+that can change with any version. So **CareBridge looks for the cause after a `500`**: it asks for the retired patient
+and [everything that refers to them](https://hl7.org/fhir/R4/search.html#revinclude). If one of those resources contains
+such a reference, the message is `FAILED` at once. If none does, or if the search fails too, the merge is tried again
+[like after any outage](0010-retry-from-the-database.md).
+
+| | Look after a `500` | Look before every merge | Give up sooner on a `500` |
+|---|---|---|---|
+| A merge that works | Costs nothing more | Reads everything that refers to the patient | Costs nothing more |
+| A contained reference | `FAILED` at once, with the cause | The same | `FAILED` after some tries, without the cause |
+| An outage | Tried for a day | Tried for a day | `FAILED` if it takes longer than that |
+
+- **If the patient has been replaced by then, there is no cause to look for.** The server has done the merge and only
+  failed to say so. Its new `Provenance` contains a reference to the retired patient and would look like the cause.
+- **The reason names up to five resources, so that somebody can change them.** An ID is shown only if it has nothing but
+  digits. Another system can choose the ID of what it writes, and may use something that identifies a person. But the
+  server [refuses](https://github.com/hapifhir/hapi-fhir/blob/v9.0.0/hapi-fhir-storage/src/main/java/ca/uhn/fhir/jpa/dao/BaseStorageDao.java)
+  one of digits only, as long as `client_id_strategy` has its
+  [default](https://github.com/hapifhir/hapi-fhir-jpaserver-starter/blob/image/v9.0.0-1/src/main/java/ca/uhn/fhir/jpa/starter/AppProperties.java),
+  `ALPHANUMERIC`. Whoever changes that has to change this as well.
 
 ## Consequences
 
 - CareBridge depends on HAPI FHIR for merges. With another FHIR server, it would need a transaction of its own.
-- The four cases above need somebody who changes the record on the FHIR server, and then presses retry. Asynchronous
+- The five cases above need somebody who changes the record on the FHIR server, and then presses retry. Asynchronous
   merging of large records would remove the first one.
-- If a resource contains another one that refers to the retired patient, the server answers `500`. CareBridge cannot
-  tell this from a failure that passes, so it tries for a day, and both patients wait. The same happens to a survivor
-  whom another system has merged by ID. CareBridge writes no such resources itself.
+- **A reference can stay behind without anybody noticing.** If only the contained resource refers to the retired patient,
+  and the one around it does not, the server does not know of the reference. It answers `200` and leaves it as it is, and
+  the message is `SUCCEEDED`. A search does not find such a resource either. CareBridge writes no contained resources
+  itself, so this needs another system.
+- A `500` that never passes for a reason that we do not know is still tried for a day, and both patients wait.
 - Between our check and the merge there is a moment in which another system could change a birth date. CareBridge's own
   messages cannot, because they wait.
 - Another system can write to the retired patient while the merge runs, or later. That stays there. Only messages that

@@ -3,20 +3,29 @@ package io.github.mirotol.carebridge.fhir;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS_PATIENT;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.RETIRED_NUMBER;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.UNKNOWN_PATIENT;
+import static java.util.stream.Collectors.joining;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.Bundle.BundleEntryComponent;
+import org.hl7.fhir.r4.model.IdType;
 import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Patient.LinkType;
 import org.hl7.fhir.r4.model.Reference;
+import org.hl7.fhir.r4.model.Resource;
 import org.hl7.fhir.r4.model.UnsignedIntType;
 import org.springframework.stereotype.Service;
 
+import ca.uhn.fhir.model.api.Include;
 import ca.uhn.fhir.rest.api.CacheControlDirective;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
+import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
+import ca.uhn.fhir.rest.server.exceptions.InternalErrorException;
 import ca.uhn.fhir.rest.server.exceptions.PreconditionFailedException;
 import ca.uhn.fhir.rest.server.exceptions.UnprocessableEntityException;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
@@ -63,6 +72,15 @@ public class PatientMergeWriter {
 
     /** Every merge leaves the retired number with one more patient. So many in a row cannot be right. */
     private static final int TOO_MANY = 10;
+
+    /** How many of the resources that stand in the way are named. An operator may find the others in the same way. */
+    private static final int MAX_NAMED = 5;
+
+    /**
+     * An ID that only the FHIR server can have given out. It refuses such an ID from anybody else, because its
+     * {@code client_id_strategy} is {@code ALPHANUMERIC}, which is the default that we keep.
+     */
+    private static final Pattern GIVEN_BY_SERVER = Pattern.compile("[0-9]+");
 
     private final ResourceWriter resources;
     private final IGenericClient client;
@@ -187,6 +205,71 @@ public class PatientMergeWriter {
             // Elsewhere, this is a conflict that passes. Here, trying again would only hold up both patients.
             throw FhirServerException.refused("More than " + MAX_REFERENCES + " resources refer to the retired "
                     + "patient, which is too many for the FHIR server to move at once", e);
+        } catch (InternalErrorException e) {
+            List<Resource> obstacles = findObstacles(source);
+            if (obstacles.isEmpty()) {
+                // As far as we can tell, it may pass.
+                throw e;
+            }
+            throw FhirServerException.refused("The FHIR server cannot move a reference to the retired patient that is "
+                    + "inside a contained resource. Somebody has to change this first: " + describe(obstacles), e);
         }
+    }
+
+    /**
+     * The resources that make the server answer every attempt with 500. It does so if a resource refers to the retired
+     * patient, and another one that is contained in it does too. A failure that passes gives the same answer, so only
+     * the resources can tell.
+     *
+     * @return nothing if there are none, or if we cannot find out
+     */
+    private List<Resource> findObstacles(Patient source) {
+        String retired = "Patient/" + source.getIdElement().getIdPart();
+        Bundle found;
+        try {
+            found = client.search().forResource(Patient.class)
+                    .where(Patient.RES_ID.exactly().code(source.getIdElement().getIdPart()))
+                    .revInclude(new Include("*"))
+                    .cacheControl(new CacheControlDirective().setNoCache(true))
+                    .returnBundle(Bundle.class)
+                    .execute();
+        } catch (BaseServerResponseException e) {
+            // Probably the same outage. What counts is the answer to the merge.
+            return List.of();
+        }
+        List<Resource> resources = found.getEntry().stream().map(BundleEntryComponent::getResource).toList();
+        // The server may have finished the merge and only failed to say so. The record that it keeps of a merge contains
+        // a reference to the retired patient too, and must not be taken for the cause. The next attempt sees the link.
+        boolean isStillThere = resources.stream().anyMatch(resource -> resource instanceof Patient patient
+                && isSame(patient, source) && !isReplaced(patient));
+        // Everything that the search has added refers to the patient, and only that is what the server has to change.
+        return isStillThere
+                ? resources.stream()
+                        .filter(resource -> !(resource instanceof Patient patient && isSame(patient, source)))
+                        .filter(resource -> containsReferenceTo(retired, resource))
+                        .toList()
+                : List.of();
+    }
+
+    /** Looks at the references in the same way as the server when it moves them. */
+    private boolean containsReferenceTo(String patient, Resource resource) {
+        return client.getFhirContext().newTerser().getAllResourceReferences(resource).stream()
+                .filter(reference -> reference.getName().startsWith("contained."))
+                .map(reference -> reference.getResourceReference().getReferenceElement().toUnqualified().getValue())
+                .anyMatch(patient::equals);
+    }
+
+    /** Another system can choose the ID of what it writes, and may use something that identifies a person. */
+    private static String describe(List<Resource> resources) {
+        String named = resources.stream().limit(MAX_NAMED)
+                .map(resource -> {
+                    IdType id = resource.getIdElement();
+                    return GIVEN_BY_SERVER.matcher(id.getIdPart()).matches()
+                            ? resource.fhirType() + "/" + id.getIdPart()
+                            : resource.fhirType() + " (with an ID that is not shown)";
+                })
+                .collect(joining(", "));
+        int others = resources.size() - MAX_NAMED;
+        return others > 0 ? named + " and " + others + " more" : named;
     }
 }
