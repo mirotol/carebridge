@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -15,18 +16,26 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.hl7.fhir.instance.model.api.IBaseBundle;
+import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Identifier;
+import org.hl7.fhir.r4.model.Observation;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Patient.LinkType;
 import org.hl7.fhir.r4.model.Reference;
+import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.rest.api.CacheControlDirective;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
+import ca.uhn.fhir.rest.client.exceptions.FhirClientConnectionException;
 import ca.uhn.fhir.rest.gclient.IOperationUntypedWithInputAndPartialOutput;
+import ca.uhn.fhir.rest.gclient.IQuery;
+import ca.uhn.fhir.rest.server.exceptions.InternalErrorException;
 import ca.uhn.fhir.rest.server.exceptions.PreconditionFailedException;
 import ca.uhn.fhir.rest.server.exceptions.UnprocessableEntityException;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
@@ -47,6 +56,7 @@ class PatientMergeWriterTest {
     private final ResourceWriter resources = mock();
     private final IGenericClient client = mock(RETURNS_DEEP_STUBS);
     private final IOperationUntypedWithInputAndPartialOutput<Parameters> request = mock();
+    private final IQuery<IBaseBundle> search = mock(RETURNS_SELF);
     private final ArgumentCaptor<Parameters> sent = ArgumentCaptor.captor();
     private final PatientMergeWriter writer = new PatientMergeWriter(resources, client);
 
@@ -55,6 +65,8 @@ class PatientMergeWriterTest {
         when(resources.repeatAfterConflict(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(client.operation().onType(Patient.class).named(any()).withParameters(sent.capture())).thenReturn(request);
         when(request.cacheControl(any(CacheControlDirective.class))).thenReturn(request);
+        when(client.getFhirContext()).thenReturn(FhirContext.forR4Cached());
+        when(client.search().forResource(Patient.class)).thenReturn(search);
     }
 
     @Test
@@ -200,6 +212,91 @@ class PatientMergeWriterTest {
         survivor.addLink().setType(LinkType.SEEALSO).setOther(new Reference("Patient/B"));
         assertThatExceptionOfType(FhirServerException.class).isThrownBy(() -> writer.write(merge(BORN)))
                 .withMessageContaining("link").satisfies(e -> assertThat(e.isTemporary()).isFalse());
+    }
+
+    /** Seven of them, because no more than five are named. */
+    @Test
+    void givesUpOnA500IfAContainedResourceIsTheCause() {
+        serverHas(List.of(survivor), List.of(source));
+        when(request.execute()).thenThrow(new InternalErrorException("cannot be cast"));
+        refersToTheSource(result("1", "Patient/C"), result("2", "Patient/B"), result("jane-doe", "Patient/B"),
+                result("4", "Patient/B"), result("5", "Patient/B"), result("6", "Patient/B"),
+                result("7", "Patient/B"), result("8", "Patient/B"));
+
+        assertThatExceptionOfType(FhirServerException.class).isThrownBy(() -> writer.write(merge(BORN)))
+                .withMessageEndingWith("first: Observation/2, Observation (with an ID that is not shown), "
+                        + "Observation/4, Observation/5, Observation/6 and 2 more")
+                .satisfies(e -> assertThat(e.isTemporary()).isFalse());
+    }
+
+    @Test
+    void takesA500ForAnOutageIfNoContainedResourceIsTheCause() {
+        serverHas(List.of(survivor), List.of(source));
+        var outage = new InternalErrorException("no database");
+        when(request.execute()).thenThrow(outage);
+
+        refersToTheSource(result("1", "Patient/C"), result("2", null));
+        assertStays(outage);
+        // Not what the server has to change, because it does not refer to the patient from outside.
+        source.addContained(result("3", "Patient/B"));
+        refersToTheSource();
+        assertStays(outage);
+        when(search.execute()).thenThrow(new FhirClientConnectionException("no answer"));
+        assertStays(outage);
+    }
+
+    /** The record that the server keeps of the merge would look like the cause. */
+    @Test
+    void takesA500ForAnOutageIfTheMergeIsDoneAllTheSame() {
+        serverHas(List.of(survivor), List.of(source));
+        var outage = new InternalErrorException("lost the database while committing");
+        when(request.execute()).thenThrow(outage);
+        var bundle = new Bundle();
+        bundle.addEntry().setResource(replacedBy("A", patient("B", BORN)));
+        bundle.addEntry().setResource(result("1", "Patient/B"));
+        when(search.execute()).thenReturn(bundle);
+
+        assertStays(outage);
+    }
+
+    /** The merge is done by then, whatever goes wrong afterwards. */
+    @Test
+    void looksForNoCauseIfOnlyTheCheckAfterTheMergeGetsA500() {
+        serverHas(List.of(survivor), List.of(source));
+        var outage = new InternalErrorException("no database");
+        when(resources.takeBackFalseClaim(any(), any())).thenThrow(outage);
+        refersToTheSource(result("1", "Patient/B"));
+
+        assertStays(outage);
+
+        verify(request).execute();
+        verifyNoInteractions(search);
+    }
+
+    /** {@link ResourceWriter#repeatAfterConflict} makes a temporary failure of it. */
+    private void assertStays(InternalErrorException outage) {
+        assertThatExceptionOfType(InternalErrorException.class).isThrownBy(() -> writer.write(merge(BORN)))
+                .isSameAs(outage);
+    }
+
+    /** What the server finds if it is asked for the retired patient and everything that refers to them. */
+    private void refersToTheSource(Resource... others) {
+        var bundle = new Bundle();
+        bundle.addEntry().setResource(source);
+        for (Resource other : others) {
+            bundle.addEntry().setResource(other);
+        }
+        when(search.execute()).thenReturn(bundle);
+    }
+
+    /** @param contained whom the contained result refers to, or null for a result without a contained one */
+    private static Observation result(String id, String contained) {
+        var result = new Observation().setSubject(new Reference("Patient/B"));
+        result.setId("Observation/" + id + "/_history/1");
+        if (contained != null) {
+            result.addContained(new Observation().setSubject(new Reference(contained)));
+        }
+        return result;
     }
 
     private void assertRefused(String birthDate, MessageIssue issue) {

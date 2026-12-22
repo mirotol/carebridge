@@ -42,7 +42,7 @@ nothing here, because CareBridge does not store any. The original message is sto
 
 | Resource | After the merge |
 |---|---|
-| Everything that referred to the retired patient | Refers to the survivor |
+| Everything that referred to the retired patient | Refers to the survivor. [One kind of reference stays behind](../adr/0026-merge-patients-with-the-servers-operation.md#consequences) |
 | The surviving `Patient` | Has a link `replaces` to the other, and also the retired number, with the use `old`. All other data stay, also a [name or a gender that is marked as unknown](adt-a01.md#missing-values) |
 | The retired `Patient` | Is not `active`, and has a link `replaced-by` to the survivor. All other data stay, such as the name, the address, and the race and ethnicity |
 | A new `Provenance` | Lists what was changed |

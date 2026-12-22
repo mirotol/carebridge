@@ -919,6 +919,31 @@ class RecoveryIntegrationTest {
                 .isEqualTo(visit("V-MERGEOUT-3").getSubject().getReference());
     }
 
+    /** A merge that can never work gives the same answer, 500 (ADR 26). This one must not be given up. */
+    @Test
+    void mergesAfterTheServerHasAnsweredWith500() {
+        intake.receive(admission("MERGE500-A"));
+        intake.receive(admission("MERGE500-B"));
+
+        FHIR.refuseWrites();
+        InboundMessage merge;
+        try {
+            merge = intake.receive(merge("MERGE500-A", "MERGE500-B"));
+            makeDue(merge.id());
+            worker.processDueMessages();
+        } finally {
+            FHIR.allowWrites();
+        }
+        assertThat(messages.find(merge.id()).orElseThrow().status()).isEqualTo(MessageStatus.RETRY_PENDING);
+        assertThat(messages.findAttempts(merge.id())).hasSize(2).allSatisfy(attempt -> {
+            assertThat(attempt.outcome()).isEqualTo(Outcome.TEMPORARY_FAILURE);
+            assertThat(attempt.reason()).isEqualTo("The FHIR server answered with HTTP 500");
+        });
+
+        retryUntilWritten(merge.id());
+        assertMergedOnce("MERGE500-A", "MERGE500-B");
+    }
+
     /** The visit has moved, and neither patient was changed a second time. */
     private static void assertMergedOnce(String survivor, String retired) {
         assertThat(find(Patient.class, "https://hospital-a.example/mrn|" + survivor)).singleElement()

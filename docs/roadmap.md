@@ -108,10 +108,11 @@ yet:
 - Merging a record that more than 512 resources refer to. The server can do that in the background, and CareBridge would
   have to wait for the result.
 - [What the server cannot merge](adr/0026-merge-patients-with-the-servers-operation.md#what-the-server-cannot-merge) at
-  all: an appointment with a patient and a doctor, a third merge in a row, or two patients who are linked already.
-- A merge that can never work but is tried for a day, because the server answers `500` when a resource contains another
-  one that refers to the retired patient. CareBridge could look for such resources before the merge, or give up sooner
-  on a merge that gets `500`.
+  all: an appointment with a patient and a doctor, a third merge in a row, two patients who are linked already, or a
+  resource that refers to the retired patient and contains another one that does too.
+- Finding [a reference that a merge leaves behind](adr/0026-merge-patients-with-the-servers-operation.md#consequences). If
+  only a contained resource refers to the retired patient, the server reports success and does not move it. A search does
+  not find it either, so somebody would have to read every resource that contains another one.
 - Approving a merge of two patients with different birth dates. Today an update has to correct the date first.
 - Transfer (A02) and registration (A04), and the other events that merge, move or renumber patients, accounts and visits
   (A41 to A51).

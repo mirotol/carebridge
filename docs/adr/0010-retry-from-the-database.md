@@ -28,7 +28,8 @@ from the stored bytes.
 
 **Retry only what may pass.** These failures are temporary: no usable answer, HTTP 408, 409, 412, 429, and 5xx except
 501, which means that the server [lacks the function](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2).
-A 412 to [a merge](0026-merge-patients-with-the-servers-operation.md) is permanent.
+A 412 to [a merge](0026-merge-patients-with-the-servers-operation.md) is permanent, and so is a 500 if [its cause will
+not pass](0026-merge-patients-with-the-servers-operation.md#a-500-that-will-not-pass).
 Other refusals and invalid resources are permanent. When in doubt a failure is temporary, because a pointless retry
 costs less than giving up on an admission.
 
