@@ -91,9 +91,9 @@ class MessageController {
     }
 
     /**
-     * Everybody on the FHIR server who has the record number in the message. That can be several people,
-     * which is a reason to reject a message, or nobody, for example if it has not been written yet. Shown only once
-     * the audit trail has how many were found.
+     * Everybody on the FHIR server who has the record number in the message, or the number that has replaced it in a
+     * merge. That can be several people, which is a reason to reject a message, or nobody, for example if it has not
+     * been written yet. Shown only once the audit trail has how many were found.
      */
     @GetMapping("/api/messages/{id}/patients")
     ResponseEntity<List<PatientSummary>> findPatients(@PathVariable UUID id, Actor actor) {

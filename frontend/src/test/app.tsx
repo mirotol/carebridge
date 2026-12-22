@@ -139,6 +139,9 @@ export function aPatient(changes: Partial<PatientSummary> = {}): PatientSummary 
     birthDate: '1970-05-17',
     gender: 'female',
     medicalRecordNumbers: [{ system: 'https://hospital-a.example/mrn', value: '12345' }],
+    retiredRecordNumbers: [],
+    replaced: false,
+    replacedBy: [],
     ...changes,
   }
 }

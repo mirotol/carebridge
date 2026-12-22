@@ -30,7 +30,21 @@ test('is looked up only on request, and linked', async () => {
 
   expect(await screen.findByRole('link', { name: 'Ada M Example' })).toHaveAttribute('href', '/patients/1000')
   expect(screen.getByText('12345')).toBeVisible()
-  expect(screen.queryByText(/share this record number/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/share the same record number/)).not.toBeInTheDocument()
+})
+
+test('is the one who stayed after a merge, without saying that the message had their number', async () => {
+  const retired = [{ system: 'https://hospital-a.example/mrn', value: '67890' }]
+  const { user } = open([aPatient({ retiredRecordNumbers: retired })])
+  expect(await screen.findByText(/or for the one that has replaced it since in a merge/)).toBeVisible()
+
+  await user.click(await find())
+
+  const [, row] = within(await screen.findByRole('table')).getAllByRole('row')
+  expect(within(row!).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+    '12345 from https://hospital-a.example/mrn',
+    'Retired: 67890 from https://hospital-a.example/mrn',
+  ])
 })
 
 test('can be several, who are all shown with the reason why CareBridge does not choose', async () => {
@@ -38,7 +52,7 @@ test('can be several, who are all shown with the reason why CareBridge does not 
 
   await user.click(await find())
 
-  expect(await screen.findByText('2 patients share this record number.')).toBeVisible()
+  expect(await screen.findByText('2 patients share the same record number.')).toBeVisible()
   expect(screen.getByText(/does not guess between them/)).toBeVisible()
   const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
   expect(rows).toHaveLength(2)

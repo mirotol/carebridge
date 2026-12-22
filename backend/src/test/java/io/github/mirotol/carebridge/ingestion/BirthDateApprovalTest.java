@@ -146,7 +146,7 @@ class BirthDateApprovalTest {
     }
 
     private static PatientSummary patient() {
-        return new PatientSummary("1000", null, null, null, List.of());
+        return new PatientSummary("1000", null, null, null, List.of(), List.of(), false, List.of());
     }
 
     private static InboundMessage update(MessageStatus status, MessageIssue... issues) {

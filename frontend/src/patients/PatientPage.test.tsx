@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
-import type { PatientDetails, Visit } from '../api'
-import { aPatient, cached, openApp } from '../test/app'
+import type { PatientDetails, PatientSummary, Visit } from '../api'
+import { type Answer, aPatient, cached, openApp } from '../test/app'
 import { formatRecorded } from '../time'
 
 const ADDRESS = '/patients/1000'
@@ -60,7 +60,7 @@ describe('the patient', () => {
   })
 
   test('can have nothing but an ID', async () => {
-    open({ patient: { resourceId: '1000', name: null, birthDate: null, gender: null, medicalRecordNumbers: [] } })
+    open({ patient: aPatient({ name: null, birthDate: null, gender: null, medicalRecordNumbers: [] }) })
 
     expect(await screen.findByRole('heading', { name: 'Patient without a name' })).toBeVisible()
     expect(screen.getAllByText('Not recorded')).toHaveLength(2)
@@ -79,7 +79,97 @@ describe('the patient', () => {
   })
 })
 
+/** Several patients, by their IDs. Nobody else exists. */
+function serve(...patients: PatientSummary[]): Answer {
+  return (path) => {
+    if (path.endsWith('/lab-reports')) {
+      return { reports: [], hasMore: false }
+    }
+    const patient = patients.find(({ resourceId }) => path === `/api/patients/${resourceId}`)
+    return patient ? { patient, visits: [], hasMoreVisits: false } : new Response(null, { status: 404 })
+  }
+}
+
+const REPLACED = 'This is an old record that was replaced. Do not use it any more.'
+
+describe('a merge', () => {
+  test('makes the old record say first that it was replaced, and by which one', async () => {
+    const { user } = openApp(
+      '/patients/1002',
+      serve(aPatient({ resourceId: '1002', name: 'Old', replaced: true, replacedBy: ['1000'] }), aPatient()),
+    )
+
+    expect(await screen.findByText(REPLACED)).toBeVisible()
+    const heading = screen.getByRole('heading', { name: 'Old' })
+    expect(heading.nextElementSibling).toHaveTextContent(REPLACED)
+    // Nobody must believe that this person has none.
+    expect(await screen.findAllByText(/^None in this old record. That does not mean that the person has none/)).toHaveLength(2)
+    expect(screen.queryByText('None on the FHIR server.')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: 'Open the record that replaced it' }))
+
+    expect(await screen.findByRole('heading', { name: 'Ada M Example' })).toBeVisible()
+    expect(screen.queryByText(REPLACED)).not.toBeInTheDocument()
+    expect(screen.getByText('None on the FHIR server.')).toBeVisible()
+  })
+
+  test('leaves the current number and the retired ones on the record that stays', async () => {
+    open({ patient: aPatient({ retiredRecordNumbers: [{ system: 'https://hospital-a.example/mrn', value: '67890' }] }) })
+
+    const current = await screen.findByText('Record numbers')
+    expect(current.nextElementSibling).toHaveTextContent(/^12345 from \S+$/)
+    expect(screen.getByText('Retired record numbers').nextElementSibling).toHaveTextContent(/^67890 from \S+$/)
+  })
+
+  test('that another system wrote can lead in a circle, which is shown step by step', async () => {
+    const { user, requests } = openApp(
+      '/patients/1',
+      serve(
+        aPatient({ resourceId: '1', name: 'One', replaced: true, replacedBy: ['2'] }),
+        aPatient({ resourceId: '2', name: 'Two', replaced: true, replacedBy: ['1'] }),
+      ),
+    )
+    await screen.findByRole('heading', { name: 'One' })
+    expect(requests).not.toContain('/api/patients/2')
+
+    await user.click(screen.getByRole('link', { name: 'Open the record that replaced it' }))
+
+    expect(await screen.findByRole('heading', { name: 'Two' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open the record that replaced it' })).toHaveAttribute('href', '/patients/1')
+  })
+
+  test('can name a record that does not exist', async () => {
+    const { user } = openApp('/patients/1', serve(aPatient({ resourceId: '1', replaced: true, replacedBy: ['gone'] })))
+
+    await user.click(await screen.findByRole('link', { name: 'Open the record that replaced it' }))
+
+    expect(await screen.findByRole('heading', { name: 'Patient not found' })).toBeVisible()
+  })
+
+  test.each([
+    [[], 0],
+    [['1000', '2000'], 2],
+  ])('can name %j as the new record', async (replacedBy, links) => {
+    openApp('/patients/1', serve(aPatient({ resourceId: '1', replaced: true, replacedBy })))
+
+    expect(await screen.findByText(REPLACED)).toBeVisible()
+    expect(screen.queryAllByRole('link', { name: 'Open the record that replaced it' })).toHaveLength(links)
+    expect(screen.queryAllByText(/does not say which record that is/)).toHaveLength(links === 0 ? 1 : 0)
+  })
+})
+
 describe('a visit', () => {
+  test.each([
+    ['cancelled', true],
+    ['entered-in-error', true],
+    ['in-progress', false],
+    ['finished', false],
+  ])('that is %s stands out: %s', async (status, standsOut) => {
+    open({ visits: [{ ...ADMISSION, status }] })
+
+    expect((await screen.findByText(status)).classList.contains('badge')).toBe(standsOut)
+  })
+
   test('is shown at the hospital’s own time', async () => {
     expect(await cellsOf(ADMISSION)).toEqual([
       '19 Dec 2026, 08:15:00 UTC−05:00',

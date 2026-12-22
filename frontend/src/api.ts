@@ -82,6 +82,12 @@ export interface PatientSummary {
   birthDate: string | null
   gender: string | null
   medicalRecordNumbers: PatientIdentifier[]
+  /** No longer valid, for example since a merge. */
+  retiredRecordNumbers: PatientIdentifier[]
+  /** Another record of the same person has replaced this one, which must no longer be used. */
+  replaced: boolean
+  /** The FHIR server's IDs of those records. They can be replaced too, or not exist. Empty if none is known here. */
+  replacedBy: string[]
 }
 
 export interface PatientMatches {
@@ -392,7 +398,7 @@ async function patientsFrom<T>(response: Response): Promise<T> {
   return response.json()
 }
 
-/** Everybody who has the record number in the message. */
+/** Everybody who has the record number in the message, or the one that has replaced it in a merge. */
 export async function fetchPatientsOfMessage(id: string, signal: AbortSignal): Promise<PatientSummary[]> {
   return patientsFrom(await requestPatients(`/api/messages/${encodeURIComponent(id)}/patients`, signal))
 }

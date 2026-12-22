@@ -42,7 +42,8 @@ class PatientDirectoryIntegrationTest {
     private static final PatientIdentifier PATIENT_MRN =
             new PatientIdentifier("http://hospital.smarthealthit.org", PATIENT_ID);
     private static final PatientSummary PATIENT = new PatientSummary(
-            PATIENT_ID, "Ms. Raye931 Charline650 Koss676", "1960-06-03", "female", List.of(PATIENT_MRN));
+            PATIENT_ID, "Ms. Raye931 Charline650 Koss676", "1960-06-03", "female", List.of(PATIENT_MRN),
+            List.of(), false, List.of());
 
     @Autowired
     private PatientDirectory directory;

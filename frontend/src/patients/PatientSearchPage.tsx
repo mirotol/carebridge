@@ -158,5 +158,17 @@ function Count({ matches: { patients, hasMore }, byName }: { matches: PatientMat
       </p>
     )
   }
-  return <p role="status">{patients.length === 1 ? '1 patient matches.' : `${patients.length} patients match.`}</p>
+  const replaced = patients.filter((patient) => patient.replaced).length
+  return (
+    <p role="status">
+      {patients.length === 1 ? '1 patient matches.' : `${patients.length} patients match.`}
+      {/* An old record is not one more person, so the count alone would be wrong. */}
+      {replaced > 0 &&
+        (patients.length === 1
+          ? ' It is an old record that was replaced.'
+          : replaced === 1
+            ? ' One of them is an old record that was replaced.'
+            : ` ${replaced} of them are old records that were replaced.`)}
+    </p>
+  )
 }

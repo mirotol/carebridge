@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 
 import type { PatientSummary } from '../api'
+import { Badge } from '../Badge'
 import { RecordedTime } from '../time'
 import { Numbers } from './Numbers'
 
@@ -17,9 +18,10 @@ export function PatientTable({ patients }: { patients: PatientSummary[] }) {
       </thead>
       <tbody>
         {patients.map((patient) => (
-          <tr key={patient.resourceId}>
+          <tr key={patient.resourceId} className={patient.replaced ? 'replaced' : undefined}>
             <td>
-              <Link to={`/patients/${encodeURIComponent(patient.resourceId)}`}>{patient.name ?? 'No name recorded'}</Link>
+              <Link to={`/patients/${encodeURIComponent(patient.resourceId)}`}>{patient.name ?? 'No name recorded'}</Link>{' '}
+              {patient.replaced && <Badge kind="warning">Replaced, do not use</Badge>}
             </td>
             <td data-label="Born">
               {patient.birthDate === null ? <NotRecorded /> : <RecordedTime value={patient.birthDate} />}
@@ -27,6 +29,7 @@ export function PatientTable({ patients }: { patients: PatientSummary[] }) {
             <td data-label="Gender">{patient.gender ?? <NotRecorded />}</td>
             <td data-label="Record numbers">
               <Numbers numbers={patient.medicalRecordNumbers} />
+              {patient.retiredRecordNumbers.length > 0 && <Numbers numbers={patient.retiredRecordNumbers} label="Retired" />}
             </td>
           </tr>
         ))}

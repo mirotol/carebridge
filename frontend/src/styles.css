@@ -225,6 +225,7 @@ main {
 
 .notice {
   max-width: none;
+  margin: 0 0 0.75rem;
   padding: 0.6rem 0.9rem;
   border-left: 4px solid;
   border-radius: 4px;
@@ -452,6 +453,11 @@ main {
 .numbers .unknown {
   font-size: 0.875rem;
   overflow-wrap: anywhere;
+}
+
+/* Not one more person. The badge says the same in words. */
+.records .replaced {
+  background: var(--neutral-soft);
 }
 
 .report {

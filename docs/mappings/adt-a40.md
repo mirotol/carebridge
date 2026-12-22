@@ -44,7 +44,7 @@ nothing here, because CareBridge does not store any. The original message is sto
 |---|---|
 | Everything that referred to the retired patient | Refers to the survivor |
 | The surviving `Patient` | Has a link `replaces` to the other, and also the retired number, with the use `old`. All other data stay |
-| The retired `Patient` | Is not `active`, and has a link `replaced-by` to the survivor |
+| The retired `Patient` | Is not `active`, and has a link `replaced-by` to the survivor. Name, birth date and number stay |
 | A new `Provenance` | Lists what was changed |
 
 Before the merge CareBridge checks the birth dates of the message and of both patients. As
@@ -102,3 +102,6 @@ IDs, so they will differ:
 ```
 
 The visit V9004 now refers to `Patient/1000`. The name in the A40 is not used.
+
+The [merge walkthrough](../merge-walkthrough.md) sends these messages, and shows the answers and what the operator UI
+makes of the two records.

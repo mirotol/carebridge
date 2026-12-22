@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.LocalDate;
@@ -16,6 +17,7 @@ import org.hl7.fhir.r4.model.DateTimeType;
 import org.hl7.fhir.r4.model.DiagnosticReport;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.Reference;
 import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -46,9 +48,11 @@ import io.github.mirotol.carebridge.fhir.FhirStack;
 import io.github.mirotol.carebridge.fhir.LabReport;
 import io.github.mirotol.carebridge.fhir.LabReports;
 import io.github.mirotol.carebridge.fhir.PatientDetails;
+import io.github.mirotol.carebridge.fhir.PatientIdentifier;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.fhir.Visit;
+import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.security.Role;
 import io.github.mirotol.carebridge.security.TestLogins;
 import io.github.mirotol.carebridge.security.TestSenders;
@@ -74,6 +78,7 @@ class PatientApiIntegrationTest {
 
     private static final FhirStack FHIR = new FhirStack();
     private static final int LIMIT = 50;
+    private static final String MRN = "https://hospital-a.example/mrn";
 
     @DynamicPropertySource
     static void fhirServer(DynamicPropertyRegistry registry) {
@@ -132,6 +137,74 @@ class PatientApiIntegrationTest {
                 "2026-12-19T08:15:00-05:00",
                 null)));
         assertThat(output).doesNotContain("Ada", "12345", "V9001");
+    }
+
+    @Test
+    void saysAfterAMergeWhichOfTheTwoRecordsWasReplaced(CapturedOutput output) {
+        send("adt-a01-admission.hl7", "12345^", "merge-1^", "V9001^", "V-merge-1^", "MSG00001", "MSG-merge-1");
+        String late = send("adt-a01-second-record.hl7",
+                "67890^", "merge-2^", "V9004^", "V-merge-2^", "MSG00009", "MSG-merge-2");
+        String retired = search("identifier", MRN + "|merge-2").patients().getFirst().resourceId();
+        send("adt-a40-merge.hl7", "12345^", "merge-1^", "67890^", "merge-2^", "MSG00010", "MSG-merge-3");
+
+        List<PatientSummary> found = search("identifier", MRN + "|merge-2").patients();
+
+        assertThat(found).hasSize(2);
+        PatientSummary survivor = found.stream().filter(patient -> !patient.replaced()).findFirst().orElseThrow();
+        assertThat(survivor.medicalRecordNumbers()).containsExactly(new PatientIdentifier(MRN, "merge-1"));
+        assertThat(survivor.retiredRecordNumbers()).containsExactly(new PatientIdentifier(MRN, "merge-2"));
+        assertThat(survivor.replacedBy()).isEmpty();
+        assertThat(find(survivor.resourceId()).visits()).hasSize(2);
+
+        PatientDetails left = find(retired);
+        assertThat(found).contains(left.patient());
+        assertThat(left.patient().replaced()).isTrue();
+        assertThat(left.patient().replacedBy()).containsExactly(survivor.resourceId());
+        assertThat(left.patient().medicalRecordNumbers()).containsExactly(new PatientIdentifier(MRN, "merge-2"));
+        assertThat(left.patient().retiredRecordNumbers()).isEmpty();
+        assertThat(left.visits()).isEmpty();
+
+        // The message was sent with the number that is retired now.
+        http.get().uri("/api/messages/{id}/patients", late).exchange()
+                .expectStatus().isOk()
+                .expectBody(PatientSummary[].class)
+                .value(patients -> assertThat(patients).containsExactly(survivor));
+        assertThat(output).doesNotContain("merge-1^", "merge-2^", MRN + "|");
+    }
+
+    /** B into A, and A into Z. The server changes the link of B, so that each of the two leads straight to Z. */
+    @Test
+    void leadsFromEveryRecordOfAChainOfMergesToTheLastOne() {
+        for (String number : List.of("chain-A", "chain-B", "chain-Z")) {
+            send("adt-a01-admission.hl7",
+                    "12345^", number + "^", "V9001^", "V-" + number + "^", "MSG00001", "MSG-" + number);
+        }
+        String first = search("identifier", MRN + "|chain-B").patients().getFirst().resourceId();
+        String second = search("identifier", MRN + "|chain-A").patients().getFirst().resourceId();
+        String last = search("identifier", MRN + "|chain-Z").patients().getFirst().resourceId();
+
+        send("adt-a40-merge.hl7", "12345^", "chain-A^", "67890^", "chain-B^", "MSG00010", "MSG-chain-1");
+        send("adt-a40-merge.hl7", "12345^", "chain-Z^", "67890^", "chain-A^", "MSG00010", "MSG-chain-2");
+
+        assertThat(find(first).patient().replacedBy()).containsExactly(last);
+        assertThat(find(second).patient().replacedBy()).containsExactly(last);
+        PatientSummary survivor = find(last).patient();
+        assertThat(survivor.replaced()).isFalse();
+        assertThat(survivor.medicalRecordNumbers()).containsExactly(new PatientIdentifier(MRN, "chain-Z"));
+        assertThat(survivor.retiredRecordNumbers()).containsExactlyInAnyOrder(
+                new PatientIdentifier(MRN, "chain-A"), new PatientIdentifier(MRN, "chain-B"));
+        assertThat(find(last).visits()).hasSize(3);
+    }
+
+    /** Written by another system, and allowed by FHIR. Each record shows only its own link, so this ends. */
+    @Test
+    void showsLinksInACircleAsTheyAre() {
+        String one = create(new Patient());
+        String other = create(replacedBy(one, new Patient()));
+        fhir.update().resource(replacedBy(other, (Patient) new Patient().setId(one))).execute();
+
+        assertThat(find(one).patient().replacedBy()).containsExactly(other);
+        assertThat(find(other).patient().replacedBy()).containsExactly(one);
     }
 
     @Test
@@ -223,7 +296,7 @@ class PatientApiIntegrationTest {
         String id = create(bare);
 
         assertThat(find(patient)).isEqualTo(new PatientDetails(
-                new PatientSummary(patient, null, null, null, List.of()),
+                new PatientSummary(patient, null, null, null, List.of(), List.of(), false, List.of()),
                 List.of(new Visit(id, List.of(), null, null, List.of(), null, null)),
                 false));
     }
@@ -303,6 +376,28 @@ class PatientApiIntegrationTest {
         http.get().uri("/api/patients/{id}", id).exchange()
                 .expectStatus().isNotFound()
                 .expectBody().jsonPath("$.detail").isEqualTo("No patient has this ID");
+    }
+
+    /** Sends an example with other numbers, and returns the message's ID. */
+    private String send(String file, String... replacements) {
+        String message;
+        try {
+            message = Files.readString(ComposeFile.REPO_ROOT.resolve("fixtures/hl7/" + file));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        for (int i = 0; i < replacements.length; i += 2) {
+            message = message.replace(replacements[i], replacements[i + 1]);
+        }
+        return sender.post().uri("/api/messages/hl7")
+                .contentType(MediaType.valueOf("application/hl7-v2")).body(message.getBytes(StandardCharsets.UTF_8))
+                .exchange().expectStatus().isCreated()
+                .expectBody(InboundMessage.class).returnResult().getResponseBody().id().toString();
+    }
+
+    private static Patient replacedBy(String other, Patient patient) {
+        patient.addLink().setType(Patient.LinkType.REPLACEDBY).setOther(new Reference("Patient/" + other));
+        return patient;
     }
 
     private static Patient patient(String familyName) {

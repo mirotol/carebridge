@@ -16,8 +16,8 @@ export function MessagePatients({ message }: { message: InboundMessage }) {
       {message.duplicateOf === null ? (
         <>
           <p>
-            Looks on the FHIR server for the record number in this message. You see the patient as they are now, not as
-            this message left them.
+            Looks on the FHIR server for the record number in this message, or for the one that has replaced it since in
+            a merge. You see the patient as they are now, not as this message left them.
           </p>
           <button type="button" aria-expanded={shown} aria-controls={resultId} onClick={() => setShown(!shown)}>
             {shown ? 'Hide patient' : 'Find patient'}
@@ -61,7 +61,9 @@ function Patients({ message }: { message: InboundMessage }) {
           <strong>No patient found.</strong> There are two possible reasons:
         </p>
         <ul>
-          <li>Nobody on the FHIR server has the record number in this message.</li>
+          <li>
+            Nobody on the FHIR server has the record number in this message, or the one that has replaced it in a merge.
+          </li>
           <li>
             CareBridge has no record number for this message. It stores none if it rejects a message while reading it, and
             messages from before it began to store them have none either.
@@ -74,8 +76,8 @@ function Patients({ message }: { message: InboundMessage }) {
     <>
       {patients.data.length > 1 && (
         <p className="notice notice-warning" role="status">
-          <strong>{patients.data.length} patients share this record number.</strong> It should belong to one person.
-          CareBridge does not guess between them, so it rejects messages with this number until somebody has corrected the
+          <strong>{patients.data.length} patients share the same record number.</strong> It should belong to one person.
+          CareBridge does not guess between them, so it rejects messages with that number until somebody has corrected the
           patients on the FHIR server.
         </p>
       )}

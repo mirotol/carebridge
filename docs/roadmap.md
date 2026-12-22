@@ -12,7 +12,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M5 Lab results** | ORU^R01 messages become linked reports and observations, including corrections, and can be seen in the patient view | Done |
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
 | **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
-| **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | In progress: A13, A11 and A40 work |
+| **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | Done |
 
 ## Left out of M4
 
@@ -42,7 +42,7 @@ milestone yet:
 happens to such messages today. None of these has a milestone yet:
 
 - Other ADT events, such as A02 transfer and A04 registration. Cancelling a discharge (A13) or an admission (A11) and
-  merging two patients (A40) were left out too, and are now M8.
+  merging two patients (A40) were left out too, and came with M8.
 - The enhanced acknowledgment mode (MSH-15 and MSH-16), in which a sender asks for one answer when a message is stored
   and another when it is used.
 - Batches (`FHS`, `BHS`) and sequence numbers (MSH-13).
@@ -96,6 +96,25 @@ yet:
   ([ADR 22](adr/0022-keep-an-append-only-audit-trail.md)). A user who gets `403` is not an entry.
 - Order numbers of lab results in the FHIR server's log, and the searches that the FHIR server stores in its own
   database (`hfj_search`).
+
+## Left out of M8
+
+[ADR 25](adr/0025-take-back-a-discharge-or-an-admission.md) and [ADR
+26](adr/0026-merge-patients-with-the-servers-operation.md) say what happens today. None of these has a milestone yet:
+
+- Undoing a merge. The FHIR server keeps the earlier versions, but somebody has to put them back by hand. The server's
+  own operation for it failed in our trial.
+- Merging a record that more than 512 resources refer to. The server can do that in the background, and CareBridge would
+  have to wait for the result.
+- [What the server cannot merge](adr/0026-merge-patients-with-the-servers-operation.md#what-the-server-cannot-merge) at
+  all: an appointment with a patient and a doctor, a third merge in a row, or two patients who are linked already.
+- A merge that can never work but is tried for a day, because the server answers `500` when a resource contains another
+  one that refers to the retired patient. CareBridge could look for such resources before the merge, or give up sooner
+  on a merge that gets `500`.
+- Approving a merge of two patients with different birth dates. Today an update has to correct the date first.
+- Transfer (A02) and registration (A04), and the other events that merge, move or renumber patients, accounts and visits
+  (A41 to A51).
+- Record numbers without the type `MR` in a merge. The examples in the standard have none, but CareBridge rejects them.
 
 ## Out of scope for now
 
