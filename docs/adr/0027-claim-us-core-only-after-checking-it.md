@@ -56,6 +56,12 @@ and always uses the same rules.
   added could stop a message.
 - **The cost.** On a laptop, 1,000 results took 5.5 seconds, and 5.3 with base FHIR alone. If all of them break the
   profile, they take 10.7. The [lease of a message](0010-retry-from-the-database.md) is still long enough.
+- **A value outside an extensible list is no error.** FHIR has [two strict kinds of
+  list](https://hl7.org/fhir/R4/terminologies.html#strength): a code *must* be from a required one, and from an
+  extensible one only if a code there fits. The validator cannot judge what fits, and only warns. But for a plain text,
+  which in the four profiles is only the state of an address, it adds an error: "unknown code". CareBridge ignores this
+  one error where the validator also gives its warning about an extensible list, and tells both by their message IDs. A
+  code that must be from its list, or that does not exist in the code system it names, still counts.
 - **Taking a claim back** depends on the server. HAPI replaces the profiles of a resource on an update, but keeps its
   tags. Its documentation says this only [about the
   tags](https://hapifhir.io/hapi-fhir/docs/server_plain/rest_operations.html), so `LabResultsWriterIntegrationTest`
@@ -67,6 +73,11 @@ and always uses the same rules.
   fill](https://hl7.org/fhir/us/core/STU6.1/general-requirements.html) every element that the guide marks as mandatory
   or Must Support, and offer its searches. CareBridge does not.
 - The validator has no list of LOINC codes, so a wrong one does not cost the claim.
+- **A pass does not prove that the best code was used.** If a code in an extensible list fits, the profile wants that
+  code. For a US address with the state written in full, such as `New York`, it wants `NY`. CareBridge cannot check that:
+  it keeps the state as sent, and the patient has the claim although they do not follow the profile there. The same
+  goes for every other extensible list, such as the one for the type of a visit. The package of 9.0.0 does not even
+  contain the list of states.
 - **Race, ethnicity and birth sex.** With only the package of 6.1.0, the validator refuses correct codes for these too,
   because lists that it needs are not in there. CareBridge does not write these fields yet. But if another system has
   added them, the patient loses the claim, with a warning, although it may be true.

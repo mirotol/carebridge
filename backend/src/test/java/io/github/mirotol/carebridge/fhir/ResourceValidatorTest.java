@@ -125,6 +125,60 @@ class ResourceValidatorTest {
         assertThat(claimsOf(patient)).isEmpty();
     }
 
+    /**
+     * US Core wants the two-letter code of a US state, but its list is only extensible, so any other text is allowed.
+     * The package of 6.1.0 has the list, and the one of 9.0.0 does not.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"NY", "ON", "Bavaria", "New York", "ny"})
+    void allowsAStateThatIsNotInTheListOfUsCore(String state) {
+        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+            Patient patient = patient();
+            patient.addAddress().setCity("Exampletown").setState("NY");
+            patient.addAddress().setCity("Exampletown").setState(state);
+
+            assertFollows(validator, patient, "us-core-patient");
+            assertThat(patient.getAddress().get(1).getState()).isEqualTo(state);
+        }
+    }
+
+    @Test
+    void stillReportsEverythingElseAboutAPatientWithSuchAState() {
+        // A code that must be from its list. Only the package of 6.1.0 has one that base FHIR does not demand too.
+        Patient wrongCode = patient();
+        wrongCode.addAddress().setState("ON");
+        wrongCode.addExtension(US_CORE + "us-core-birthsex", new CodeType("Q"));
+        assertThat(VALIDATOR.validate(wrongCode)).contains("Patient.extension[0].value.ofType(code)");
+        assertThat(claimsOf(wrongCode)).isEmpty();
+
+        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+            Patient incomplete = patient();
+            incomplete.addAddress().setState("ON");
+            incomplete.getIdentifierFirstRep().setSystem(null);
+            assertThat(validator.validate(incomplete)).contains("Patient.identifier[0]");
+            assertThat(claimsOf(incomplete)).isEmpty();
+        }
+    }
+
+    @Test
+    void stillStopsAPatientWithSuchAStateThatIsNotValidFhir() {
+        Patient noSystem = patient();
+        noSystem.addTelecom().setValue("5550100");
+        // This list is extensible too, but the code system that the coding names does not have the code.
+        Patient unknownCode = patient().setMaritalStatus(new CodeableConcept(
+                new Coding("http://terminology.hl7.org/CodeSystem/v3-MaritalStatus", "nonsense", null)));
+
+        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+            for (Patient patient : List.of(noSystem, unknownCode)) {
+                patient.addAddress().setState("ON");
+
+                assertThatExceptionOfType(InvalidResourceException.class)
+                        .isThrownBy(() -> validator.validate(patient))
+                        .withMessageContaining("Patient.").withMessageNotContaining("address");
+            }
+        }
+    }
+
     /** CareBridge writes a type for every visit, and says so if it is unknown (ADR 28). */
     @Test
     void reportsAVisitWithoutAType() {

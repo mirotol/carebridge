@@ -53,7 +53,9 @@ left out.
 [claim of US Core](0027-claim-us-core-only-after-checking-it.md).** US Core asks for none of them, so nothing is written
 if they are missing, [no placeholder](0028-say-that-a-value-is-missing.md) and no warning. But every entry in `telecom`
 [must have a system and a value](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html), so
-CareBridge writes only entries that have both.
+CareBridge writes only entries that have both. A state is kept as sent. US Core has a list of two-letter codes for it,
+but [allows another text](0027-claim-us-core-only-after-checking-it.md#how-it-is-checked) if none of them fits, as for an
+address in Canada.
 
 **Only supervisors see them, and only on the patient's page.** The API has them in the answer for one patient. The
 search, and the patient of a message, leave them out also for supervisors, because nobody needs them to find a patient.
@@ -61,6 +63,8 @@ Operators get [no patient data at all](0020-log-in-with-a-session-and-two-roles.
 
 ## Consequences
 
+- **For a US address with the state written in full, the profile wants the two-letter code.** CareBridge does not
+  translate it and cannot check it, so the claim of US Core does not prove that the state is right.
 - If another system drops the extension, CareBridge can no longer take the entry back. A later new number is then added
   next to the old one. That is the safe side: too much is kept, and nothing of somebody else is deleted.
 - For the same reason, `""` does not remove a number that another system has written too.

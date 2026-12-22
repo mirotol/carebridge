@@ -181,6 +181,12 @@ PID-11 can have several addresses ([XAD](https://www.hl7.eu/HL7v2x/v251/std251/c
 
 An address needs a street, city, state, postal code or country. One of them is enough.
 
+**The state is not checked or translated.** [US
+Core](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) wants the two-letter USPS code if
+there is one, and allows any other text if not. `ON` for Ontario is fine. `New York` or `ny` should be `NY`, but is kept
+as sent, without a warning, and the patient still claims the profile. [ADR
+27](../adr/0027-claim-us-core-only-after-checking-it.md) says why.
+
 ## Phone and email
 
 PID-13 and PID-14 can have several values too ([XTN](https://www.hl7.eu/HL7v2x/v251/std251/ch02a.html)). Each becomes

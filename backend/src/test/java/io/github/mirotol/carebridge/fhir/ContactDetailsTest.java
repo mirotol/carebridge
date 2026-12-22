@@ -189,6 +189,18 @@ class ContactDetailsTest {
         assertThat(contacts(patient)).containsExactly("- phone home: +1 212 5550100");
     }
 
+    /** US Core wants the two-letter code of a US state, but allows any other text if none of them fits. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ON", "Bavaria", "New York", "ny"})
+    void keepsAStateAsSentAndTheClaimOfUsCore(String state) {
+        var patient = new Patient();
+        patient.addAddress().setCity("Sampletown").setState(state);
+
+        assertThat(apply(patient, "12 Example Street^^Exampletown^" + state, PHONE, NOTHING)).isEmpty();
+
+        assertThat(patient.getAddress()).extracting(Address::getState).containsExactly(state, state);
+    }
+
     /** What another system writes can lack anything, and it can use extensions of its own. */
     @Test
     void copesWithIncompleteEntriesOfAnotherSystem() {
