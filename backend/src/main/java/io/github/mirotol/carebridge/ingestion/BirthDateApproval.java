@@ -84,6 +84,10 @@ class BirthDateApproval {
             return Optional.of("Only a patient update (ADT^A08) can be approved. An admission or lab results with "
                     + "another birth date have to be corrected by the system that sent them");
         }
+        if (message.issues().stream().anyMatch(issue -> issue.code() == MessageIssue.Code.RETIRED_NUMBER)) {
+            return Optional.of("A merge has retired the record number of this message, so what it says about the "
+                    + "patient is not used");
+        }
         List<MessageIssue> errors = message.issues().stream().filter(MessageIssue::isError).toList();
         if (errors.size() != 1 || !AdmissionWriter.isOtherBirthDate(errors.getFirst())) {
             return Optional.of("Only an update that was rejected for its birth date alone can be approved");

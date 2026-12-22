@@ -215,7 +215,7 @@ class MllpIntegrationTest {
         assertThat(get(type, "/MSA-1")).isEqualTo("AR");
         assertThat(get(type, "/ERR-3-1")).isEqualTo("201");
         assertThat(get(type, "/ERR-8")).isEqualTo(
-                "Only ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13 and ORU^R01 messages are supported");
+                "Only ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13, ADT^A40 and ORU^R01 messages are supported");
 
         Message training = send(admission("TRAINING", "REFUSED").replace("|P|2.5.1", "|T|2.5.1"));
         assertThat(get(training, "/MSA-1")).isEqualTo("AR");

@@ -27,4 +27,9 @@ public record LabResultsChanges(
     public boolean contradictsBirthDateOf(Patient existing) {
         return BirthDates.contradict(birthDate, existing);
     }
+
+    /** The same for the patient with another record number, because a merge has retired this one. */
+    public LabResultsChanges withMedicalRecordNumber(AssignedIdentifier surviving) {
+        return new LabResultsChanges(surviving, birthDate, visitNumber, reports);
+    }
 }

@@ -150,8 +150,8 @@ public final class Acknowledgment {
             case INVALID_VALUE, AMBIGUOUS_TIME, CONFLICTING_STATUS -> ErrorCondition.DATA_TYPE;
             case UNKNOWN_SOURCE, UNKNOWN_AUTHORITY, UNKNOWN_CODE -> ErrorCondition.TABLE_VALUE;
             // The identifier does not lead to exactly one record.
-            case UNKNOWN_PATIENT, UNKNOWN_VISIT, UNKNOWN_RESULT, AMBIGUOUS_PATIENT, AMBIGUOUS_VISIT, AMBIGUOUS_RESULT ->
-                    ErrorCondition.UNKNOWN_KEY;
+            case UNKNOWN_PATIENT, UNKNOWN_VISIT, UNKNOWN_RESULT, AMBIGUOUS_PATIENT, AMBIGUOUS_VISIT, AMBIGUOUS_RESULT,
+                    RETIRED_NUMBER -> ErrorCondition.UNKNOWN_KEY;
             case CONFLICTING_RESULT, REUSED_CONTROL_ID -> ErrorCondition.DUPLICATE_KEY;
             case SUPERSEDED, NOT_WRITTEN -> ErrorCondition.INTERNAL;
         };

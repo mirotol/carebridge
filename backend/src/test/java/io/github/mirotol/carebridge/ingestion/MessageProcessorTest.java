@@ -33,6 +33,7 @@ import io.github.mirotol.carebridge.fhir.AdmissionWriter;
 import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.InvalidResourceException;
 import io.github.mirotol.carebridge.fhir.LabResultsWriter;
+import io.github.mirotol.carebridge.fhir.PatientMergeWriter;
 import io.github.mirotol.carebridge.fhir.UcumUnits;
 import io.github.mirotol.carebridge.fhir.UnknownPatientException;
 import io.github.mirotol.carebridge.fhir.UnknownVisitException;
@@ -46,7 +47,11 @@ import io.github.mirotol.carebridge.hl7.LabResults;
 import io.github.mirotol.carebridge.hl7.MessageContent;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.hl7.ParsedMessage;
+import io.github.mirotol.carebridge.hl7.PatientMerge;
+import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
+import io.github.mirotol.carebridge.mapping.LabResultsChanges;
+import io.github.mirotol.carebridge.mapping.PatientMergeChanges;
 import io.github.mirotol.carebridge.messaging.Claim;
 import io.github.mirotol.carebridge.messaging.ClaimLostException;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
@@ -72,6 +77,8 @@ class MessageProcessorTest {
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A13|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CANCELLED_ADMISSION_PAYLOAD =
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A11|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] MERGE_PAYLOAD =
+            "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A40|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] LAB_PAYLOAD =
             "MSH|^~\\&|LAB1|HOSP_A|||||ORU^R01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final Instant RECEIVED = Instant.parse("2026-12-19T13:30:00Z");
@@ -84,6 +91,8 @@ class MessageProcessorTest {
 
     /** What an admission writes, as the store knows it. */
     private static final String PATIENT = "patient https://a.example/mrn|1";
+    private static final String MRN_1 = "https://a.example/mrn|1";
+    private static final String MRN_9 = "https://a.example/mrn|9";
     private static final String VISIT = "visit https://a.example/visit|2";
     private static final String END = "end https://a.example/visit|2";
     private static final String TAKES_PLACE = "takes-place https://a.example/visit|2";
@@ -94,10 +103,11 @@ class MessageProcessorTest {
     private final MessageStore messages = mock();
     private final MessageParser parser = mock();
     private final AdmissionWriter writer = mock();
+    private final PatientMergeWriter mergeWriter = mock();
     private final LabResultsWriter labResultsWriter = mock();
     private final UcumUnits units = mock();
     private final MessageProcessor processor =
-            new MessageProcessor(messages, parser, writer, labResultsWriter, units, RETRY);
+            new MessageProcessor(messages, parser, writer, mergeWriter, labResultsWriter, units, RETRY);
 
     @BeforeEach
     void parsesAnAdmissionWithOneWarning() {
@@ -267,17 +277,19 @@ class MessageProcessorTest {
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, DISCHARGE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, CANCELLED_DISCHARGE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, CANCELLED_ADMISSION_PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, MERGE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, LAB_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, new byte[] {1}));
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages, times(7)).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        verify(messages, times(8)).recordFailure(any(), anyBoolean(), any(), issues.capture());
         assertThat(issues.getAllValues()).extracting(all -> all.getFirst().description()).containsExactly(
                 "The admission could not be written to the FHIR server",
                 "The patient update could not be written to the FHIR server",
                 "The discharge could not be written to the FHIR server",
                 "The cancelled discharge could not be written to the FHIR server",
                 "The cancelled admission could not be written to the FHIR server",
+                "The merge could not be written to the FHIR server",
                 "The lab results could not be written to the FHIR server",
                 "The message could not be written to the FHIR server");
     }
@@ -432,7 +444,7 @@ class MessageProcessorTest {
 
     /** A message must not overtake another in something that it does not mention. */
     @ParameterizedTest
-    @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = "LAB_RESULTS")
+    @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = {"PATIENT_MERGE", "LAB_RESULTS"})
     void comparesOnlyWhatTheMessageSaysSomethingAbout(MessageType type) {
         List<FieldValue<String>> ends = List.of(
                 new Absent<>(), new FieldValue.Deleted<>(), new Present<>("202612191640"));
@@ -453,7 +465,7 @@ class MessageProcessorTest {
                 case DISCHARGE -> List.of(PATIENT, VISIT, END, DISCHARGED);
                 case DISCHARGE_CANCELLED -> List.of(PATIENT, VISIT, END);
                 case ADMISSION_CANCELLED -> List.of(PATIENT, VISIT, END, TAKES_PLACE, DISCHARGED);
-                case LAB_RESULTS -> throw new IllegalArgumentException();
+                case PATIENT_MERGE, LAB_RESULTS -> throw new IllegalArgumentException();
             };
             verify(messages).recordReading(eq(FIRST), eq(type), eq("hospital-a"), eq("MSG1"),
                     eq(new PatientWrites("https://a.example/mrn|1", keys, RECORDED)), any());
@@ -480,7 +492,7 @@ class MessageProcessorTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = "LAB_RESULTS")
+    @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = {"PATIENT_MERGE", "LAB_RESULTS"})
     void tellsTheOperatorIfAPatientHasDisappeared(MessageType type) {
         parses(admission(type, "I", new Absent<>()));
         isReadable();
@@ -509,6 +521,124 @@ class MessageProcessorTest {
         verify(messages).recordFailure(eq(FIRST), eq(false), eq("no visit"), issues.capture());
         assertThat(issues.getValue().getLast().code()).isEqualTo(Code.UNKNOWN_VISIT);
         assertThat(issues.getValue().getLast().description()).contains("no longer has it");
+    }
+
+    @Test
+    void mergesTwoPatients() {
+        parses(merge());
+        isReadable();
+        var nothing = MessageIssue.warning(Code.UNKNOWN_PATIENT, "MRG-1", "nobody has it");
+        when(mergeWriter.write(any())).thenReturn(List.of(nothing));
+
+        processor.process(FIRST);
+
+        verify(messages).recordReading(eq(FIRST), eq(MessageType.PATIENT_MERGE), eq("hospital-a"), eq("MSG1"),
+                eq(new PatientWrites(MRN_1, List.of("merge " + MRN_9), RECORDED, MRN_9)), any());
+        verify(mergeWriter).write(new PatientMergeChanges(
+                new AssignedIdentifier("https://a.example/mrn", "1"),
+                new AssignedIdentifier("https://a.example/mrn", "9"), new Present<>("1970-05-17")));
+        verify(messages).recordSuccess(FIRST, List.of(WARNING, nothing));
+    }
+
+    /** What the store remembers counts, also if the FHIR server never had the retired patient. */
+    @Test
+    void rejectsAMergeWithANumberThatIsRetired() {
+        parses(merge());
+        readsWithSurvivor("https://a.example/mrn|3");
+        processor.process(FIRST);
+        verify(messages).recordRejection(FIRST, List.of(WARNING, PatientMergeWriter.SURVIVOR_RETIRED));
+
+        clearInvocations(messages);
+        isReadable();
+        when(messages.findSurvivingKey(MRN_9)).thenReturn(Optional.of("https://a.example/mrn|3"));
+        processor.process(FIRST);
+        verify(messages).recordRejection(FIRST, List.of(WARNING, PatientMergeWriter.MERGED_INTO_ANOTHER));
+        verifyNoInteractions(mergeWriter);
+
+        // This one is done already. The FHIR server knows best whether there is anything left to do.
+        when(messages.findSurvivingKey(MRN_9)).thenReturn(Optional.of(MRN_1));
+        processor.process(FIRST);
+        verify(messages).recordSuccess(FIRST, List.of(WARNING));
+    }
+
+    @Test
+    void tellsTheOperatorToWaitForTheAdmissionOfTheSurvivor() {
+        parses(merge());
+        isReadable();
+        UnknownPatientException problem = mock();
+        when(mergeWriter.write(any())).thenThrow(problem);
+
+        processor.process(FIRST);
+
+        assertFailedWith("that should stay");
+    }
+
+    /** Also if a supervisor has approved the attempt a moment before the merge was recorded. */
+    @Test
+    void neverWritesThePatientOfARetiredNumber() {
+        for (boolean approved : List.of(false, true)) {
+            clearInvocations(messages, writer);
+            parses(admission(MessageType.PATIENT_UPDATE, "I", new Absent<>()));
+            // A newer message about the retired record makes no difference, and needs no second warning.
+            when(messages.recordReading(any(), any(), any(), any(), any(), any())).thenReturn(new Reading(
+                    message(MessageStatus.RECEIVED), Set.of(PATIENT), "https://a.example/mrn|3"));
+            var claim = new Claim(ID, 2, 1, RECEIVED, PAYLOAD, approved);
+
+            processor.process(claim);
+
+            ArgumentCaptor<AdmissionChanges> changes = ArgumentCaptor.captor();
+            verify(writer).write(changes.capture(), eq(Set.of(AdmissionPart.VISIT)));
+            assertThat(changes.getValue().medicalRecordNumber().value()).isEqualTo("3");
+            verify(writer, never()).writeWithApprovedBirthDate(any(), any());
+            assertRetiredNumberIsTheOnlyWarning(claim);
+        }
+    }
+
+    @Test
+    void writesLabResultsForTheSurvivor() {
+        parses(labResults("F"));
+        when(messages.recordReading(any(), any(), any(), any(), any(), any())).thenReturn(new Reading(
+                message(MessageStatus.RECEIVED), Set.of(), "https://a.example/mrn|3"));
+
+        processor.process(FIRST);
+
+        ArgumentCaptor<LabResultsChanges> changes = ArgumentCaptor.captor();
+        verify(labResultsWriter).write(changes.capture());
+        assertThat(changes.getValue().medicalRecordNumber().value()).isEqualTo("3");
+        assertRetiredNumberIsTheOnlyWarning(FIRST);
+    }
+
+    @Test
+    void neverCreatesASurvivorFromAMessageWithTheRetiredNumber() {
+        readsWithSurvivor("https://a.example/mrn|3");
+        UnknownPatientException problem = mock();
+        when(writer.write(any(), any())).thenThrow(problem);
+
+        processor.process(FIRST);
+
+        assertFailedWith("A merge has replaced");
+    }
+
+    private void readsWithSurvivor(String survivingKey) {
+        when(messages.recordReading(any(), any(), any(), any(), any(), any())).thenReturn(
+                new Reading(message(MessageStatus.RECEIVED, WARNING), Set.of(), survivingKey));
+    }
+
+    private void assertRetiredNumberIsTheOnlyWarning(Claim claim) {
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordSuccess(eq(claim), issues.capture());
+        assertThat(issues.getValue()).singleElement().satisfies(issue -> {
+            assertThat(issue.isError()).isFalse();
+            assertThat(issue.code()).isEqualTo(Code.RETIRED_NUMBER);
+            assertThat(issue.location()).isEqualTo("PID-3");
+        });
+    }
+
+    private void assertFailedWith(String text) {
+        ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
+        verify(messages).recordFailure(eq(FIRST), eq(false), any(), issues.capture());
+        assertThat(issues.getValue().getLast().code()).isEqualTo(Code.UNKNOWN_PATIENT);
+        assertThat(issues.getValue().getLast().description()).contains(text);
     }
 
     private Set<AdmissionPart> partsWrittenAfter(String... overtaken) {
@@ -541,6 +671,12 @@ class MessageProcessorTest {
         String order = "OBR|1||%s^LAB1|24326-1^Electrolytes^LN|||202612190905|||||||||||||||||CH|F";
         String result = "OBX|1|ST|2951-2^Sodium^LN||normal||||||" + status;
         return LabMessages.readOrder(order.formatted("L1"), result, order.formatted("L2"), result);
+    }
+
+    private static PatientMerge merge() {
+        return new PatientMerge(new Present<>("202612190830"), new AssignedIdentifier("https://a.example/mrn", "1"),
+                new AssignedIdentifier("https://a.example/mrn", "9"), new Present<>("19700517"),
+                ZoneId.of("America/New_York"));
     }
 
     private static Admission patientUpdate() {

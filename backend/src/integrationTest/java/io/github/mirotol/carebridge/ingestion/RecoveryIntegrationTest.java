@@ -876,6 +876,69 @@ class RecoveryIntegrationTest {
         assertPotassium("LABUNDO", ObservationStatus.CORRECTED, "4.30", "1");
     }
 
+    /** The server has merged them, but nobody has recorded that. Until then, messages for both patients wait. */
+    @Test
+    void recognizesAMergeWhoseResponseWasLost() throws IOException {
+        intake.receive(admission("MERGELOST-A"));
+        intake.receive(admission("MERGELOST-B"));
+
+        InboundMessage merge = receiveAndLoseTheResponse(merge("MERGELOST-A", "MERGELOST-B"));
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertMergedOnce("MERGELOST-A", "MERGELOST-B"));
+        InboundMessage late = intake.receive(admission("MERGELOST-B", "MERGELOST-3", "Example"));
+        assertThat(late.status()).isEqualTo(MessageStatus.WAITING);
+
+        retryUntilWritten(merge.id());
+        worker.processDueMessages();
+
+        assertThat(messages.find(merge.id()).orElseThrow().issues()).isEmpty();
+        assertMergedOnce("MERGELOST-A", "MERGELOST-B");
+        assertThat(messages.find(late.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(visit("V-MERGELOST-3").getSubject().getReference())
+                .isEqualTo(visit("V-MERGELOST-A").getSubject().getReference());
+    }
+
+    @Test
+    void mergesAfterAnOutage() throws IOException {
+        intake.receive(admission("MERGEOUT-A"));
+        intake.receive(admission("MERGEOUT-B"));
+
+        InboundMessage merge = receiveDuringOutage(merge("MERGEOUT-A", "MERGEOUT-B"));
+        // Both patients wait, or this one could change the visit before it has moved.
+        InboundMessage survivor = intake.receive(admission("MERGEOUT-A", "MERGEOUT-3", "Married"));
+        InboundMessage retired = intake.receive(admission("MERGEOUT-B", "MERGEOUT-4", "Maiden"));
+        assertThat(List.of(survivor.status(), retired.status())).containsOnly(MessageStatus.WAITING);
+
+        retryUntilWritten(merge.id());
+        worker.processDueMessages();
+
+        assertThat(messages.find(survivor.id()).orElseThrow().issues()).isEmpty();
+        assertThat(messages.find(retired.id()).orElseThrow().issues()).singleElement()
+                .extracting(MessageIssue::code).isEqualTo(MessageIssue.Code.RETIRED_NUMBER);
+        assertThat(familyNameOf("MERGEOUT-A")).isEqualTo("Married");
+        assertThat(visit("V-MERGEOUT-4").getSubject().getReference())
+                .isEqualTo(visit("V-MERGEOUT-3").getSubject().getReference());
+    }
+
+    /** The visit has moved, and neither patient was changed a second time. */
+    private static void assertMergedOnce(String survivor, String retired) {
+        assertThat(find(Patient.class, "https://hospital-a.example/mrn|" + survivor)).singleElement()
+                .satisfies(patient -> {
+                    assertThat(patient.getMeta().getVersionId()).isEqualTo("2");
+                    assertThat(patient.getLink()).hasSize(1);
+                    assertThat(visit("V-" + retired).getSubject().getReferenceElement().getIdPart())
+                            .isEqualTo(patient.getIdElement().getIdPart());
+                });
+        assertThat(visit("V-" + retired).getMeta().getVersionId()).isEqualTo("2");
+    }
+
+    private static byte[] merge(String survivor, String retired) {
+        return fixture("adt-a40-merge.hl7")
+                .replace("MSG00010", survivor + "-M")
+                .replace("12345^^^", survivor + "^^^")
+                .replace("67890^^^", retired + "^^^")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
     /** Lets a write reach the server, but nothing come back. */
     private static final class LoseResponseToNextWrite implements IClientInterceptor {
 

@@ -116,7 +116,8 @@ public class MessageParser {
         MessageType type = MessageTypes.of(header).orElse(null);
         if (type == null) {
             issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9",
-                    "Only ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13 and ORU^R01 messages are supported"));
+                    "Only ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13, ADT^A40 and ORU^R01 messages are "
+                            + "supported"));
         }
         return type;
     }
@@ -192,6 +193,7 @@ public class MessageParser {
             return switch (type) {
                 case ADMISSION, PATIENT_UPDATE, DISCHARGE, DISCHARGE_CANCELLED, ADMISSION_CANCELLED ->
                         AdmissionReader.read(message, type, source, issues);
+                case PATIENT_MERGE -> PatientMergeReader.read(message, source, issues);
                 case LAB_RESULTS -> LabResultsReader.read(message, source, issues);
             };
         } catch (HL7Exception e) {

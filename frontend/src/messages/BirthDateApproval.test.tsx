@@ -87,6 +87,17 @@ test('is not offered to an operator', async () => {
 test.each([
   ['an admission', aMessage({ status: 'REJECTED', type: 'ADMISSION', issues: [OTHER_BIRTH_DATE] })],
   ['lab results', aMessage({ status: 'REJECTED', type: 'LAB_RESULTS', issues: [OTHER_BIRTH_DATE] })],
+  [
+    'an update with a record number that a merge has retired',
+    aMessage({
+      status: 'REJECTED',
+      type: 'PATIENT_UPDATE',
+      issues: [
+        { ...OTHER_BIRTH_DATE, severity: 'WARNING', code: 'RETIRED_NUMBER', location: 'PID-3' },
+        OTHER_BIRTH_DATE,
+      ],
+    }),
+  ],
   ['an update that succeeded', aMessage({ type: 'PATIENT_UPDATE' })],
   [
     'an update with another error too',

@@ -13,13 +13,14 @@ person's record, which is harder to find and repair than a message that was refu
 CareBridge processes a message only if all of this is certain:
 
 - The sending application and facility are a configured source.
-- The type is ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13 or ORU^R01 in HL7 version 2.5.1, and the bytes are valid in
-  the character set that the message names.
+- The type is ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13, ADT^A40 or ORU^R01 in HL7 version 2.5.1, and the bytes are
+  valid in the character set that the message names.
 - The processing ID is the one that this installation accepts, normally
   [`P` for production](0017-receive-messages-over-mllp.md).
 - The sender does not ask for [another kind of acknowledgment](0017-receive-messages-over-mllp.md) than it will get.
 - There is exactly one medical record number from an assigning authority configured for that source. Numbers from
-  other authorities are ignored.
+  other authorities are ignored. [A merge](0026-merge-patients-with-the-servers-operation.md) has two, one in PID-3 and
+  one in MRG-1, and they are different.
 - An admission, a discharge, or the cancellation of one of them has a visit number with a configured authority, and a
   patient class. Only [an update can be without a visit](0019-reopen-a-visit-only-when-told.md).
 - A discharge and a cancelled admission for the same visit [do not contradict each

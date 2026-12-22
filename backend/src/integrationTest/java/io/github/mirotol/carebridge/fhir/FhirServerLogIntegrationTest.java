@@ -16,7 +16,10 @@ import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.rest.api.CacheControlDirective;
 import ca.uhn.fhir.rest.api.SearchStyleEnum;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
+import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
+import io.github.mirotol.carebridge.mapping.PatientMergeChanges;
 
 /**
  * The FHIR server's own log must not learn whom CareBridge looks for. Its image writes the parameters of every search
@@ -32,6 +35,7 @@ class FhirServerLogIntegrationTest {
     private static final String FAMILY = "Zqxlogprobe";
     private static final String RECORD_NUMBER = "LOGPROBE-MRN-4711";
     private static final String VISIT_NUMBER = "LOGPROBE-VISIT-4711";
+    private static final String RETIRED_NUMBER = "LOGPROBE-OLD-4712";
 
     private static IGenericClient client;
 
@@ -67,12 +71,20 @@ class FhirServerLogIntegrationTest {
         assertThat(directory.findByFamilyName(FAMILY).patients()).hasSize(1);
         assertThat(directory.findByIdentifier(mrn).patients()).hasSize(1);
 
+        // A merge, which names both patients by record number. The server can only do it if it finds them.
+        assertThat(writer.write(AdmissionWriterIntegrationTest.admission(
+                RETIRED_NUMBER, VISIT_NUMBER + "b", FAMILY, "19700517"), parts)).isEmpty();
+        var merges = new PatientMergeWriter(new ResourceWriter(client, new ResourceValidator(CONTEXT)), client);
+        assertThat(merges.write(new PatientMergeChanges(new AssignedIdentifier("https://a.example/mrn", RECORD_NUMBER),
+                new AssignedIdentifier("https://a.example/mrn", RETIRED_NUMBER), FieldValue.of("1970-05-17"))))
+                .isEmpty();
+
         // The log is written as each request ends. A last, ordinary search shows when it has caught up.
         String log = logAfterSearchingFor("logprobe-end-marker");
         // The searches were logged, only without their parameters.
-        assertThat(log).contains("fhirtest.access", "Operation[transaction");
+        assertThat(log).contains("fhirtest.access", "Operation[transaction", "$hapi.fhir.merge");
         assertThat(log.toLowerCase()).doesNotContain(FAMILY.toLowerCase(), RECORD_NUMBER.toLowerCase(),
-                VISIT_NUMBER.toLowerCase());
+                RETIRED_NUMBER.toLowerCase(), VISIT_NUMBER.toLowerCase());
     }
 
     /** Shows that the test above can see a name in the log at all, and why the searches are sent as they are. */

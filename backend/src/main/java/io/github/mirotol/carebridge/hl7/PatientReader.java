@@ -26,12 +26,7 @@ final class PatientReader {
     private PatientReader() {
     }
 
-    /**
-     * Picks the one record number that we can trace to a known authority. Numbers from other
-     * authorities are ignored, but two known ones mean we cannot tell which patient this is.
-     *
-     * @return null if there is an issue
-     */
+    /** @return null if there is an issue */
     static AssignedIdentifier readMedicalRecordNumber(
             PID patient, Hl7Properties.Source source, List<MessageIssue> issues) throws HL7Exception {
         // The library accepts a message without this segment, so its absence is checked here.
@@ -39,13 +34,25 @@ final class PatientReader {
             issues.add(MessageIssue.error(MISSING_VALUE, "PID", "The patient segment is missing"));
             return null;
         }
-        List<CX> recordNumbers = Arrays.stream(patient.getPatientIdentifierList())
+        return chooseMedicalRecordNumber(patient.getPatientIdentifierList(), "PID-3", source, issues);
+    }
+
+    /**
+     * Picks the one record number that we can trace to a known authority. Numbers from other
+     * authorities are ignored, but two known ones mean we cannot tell which patient this is.
+     *
+     * @param location the field with the identifiers
+     * @return null if there is an issue
+     */
+    static AssignedIdentifier chooseMedicalRecordNumber(
+            CX[] identifiers, String location, Hl7Properties.Source source, List<MessageIssue> issues) {
+        List<CX> recordNumbers = Arrays.stream(identifiers)
                 .filter(identifier ->
                         MEDICAL_RECORD_NUMBER.equals(value(identifier.getIdentifierTypeCode().getValue())))
                 .filter(identifier -> value(identifier.getIDNumber().getValue()) != null)
                 .toList();
         if (recordNumbers.isEmpty()) {
-            issues.add(MessageIssue.error(MISSING_VALUE, "PID-3",
+            issues.add(MessageIssue.error(MISSING_VALUE, location,
                     "There is no medical record number (an identifier of type MR)"));
             return null;
         }
@@ -55,12 +62,12 @@ final class PatientReader {
                 .distinct()
                 .toList();
         if (known.isEmpty()) {
-            issues.add(MessageIssue.error(UNKNOWN_AUTHORITY, "PID-3",
+            issues.add(MessageIssue.error(UNKNOWN_AUTHORITY, location,
                     "The medical record number has no assigning authority that is configured for this source"));
             return null;
         }
         if (known.size() > 1) {
-            issues.add(MessageIssue.error(AMBIGUOUS_PATIENT, "PID-3",
+            issues.add(MessageIssue.error(AMBIGUOUS_PATIENT, location,
                     "There are several different medical record numbers from configured authorities"));
             return null;
         }

@@ -27,6 +27,11 @@ public record AdmissionChanges(
         return BirthDates.contradict(birthDate, existing);
     }
 
+    /** The same for the patient with another record number, because a merge has retired this one. */
+    public AdmissionChanges withMedicalRecordNumber(AssignedIdentifier surviving) {
+        return new AdmissionChanges(surviving, name, birthDate, gender, visit);
+    }
+
     public void applyTo(Patient patient) {
         if (patient.getIdentifier().stream().noneMatch(known -> Identifiers.isSame(known, medicalRecordNumber))) {
             patient.addIdentifier(Identifiers.toIdentifier(medicalRecordNumber, "MR", "Medical record number"));

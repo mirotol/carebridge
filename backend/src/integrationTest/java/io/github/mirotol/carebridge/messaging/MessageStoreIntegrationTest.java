@@ -862,9 +862,8 @@ class MessageStoreIntegrationTest {
                 claim.messageId().toString(), new PatientWrites(patient, List.of(writes), recordedAt), List.of());
     }
 
-    /** There is no type for a merge yet. That of a result stands in for it, because neither can be used in parts. */
     private static Reading recordMerge(Claim claim, String survivor, String retired) {
-        return messages.recordReading(claim, MessageType.LAB_RESULTS, SOURCE, claim.messageId().toString(),
+        return messages.recordReading(claim, MessageType.PATIENT_MERGE, SOURCE, claim.messageId().toString(),
                 new PatientWrites(survivor, List.of("merge " + retired), UNKNOWN, retired), List.of());
     }
 

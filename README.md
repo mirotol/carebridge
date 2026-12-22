@@ -15,9 +15,10 @@ retry, and making failures easy to diagnose.
 
 ## Status
 
-HL7 v2 admissions, updates, discharges, their cancellations and lab results work from end to end: a message is stored,
-checked, mapped to FHIR and written to the FHIR server. The mapping documents for [admissions, updates and
-discharges](docs/mappings/adt-a01.md) and for [lab results](docs/mappings/oru-r01.md) show how each field is translated.
+HL7 v2 admissions, updates, discharges, their cancellations, patient merges and lab results work from end to end: a
+message is stored, checked, mapped to FHIR and written to the FHIR server. The mapping documents for [admissions,
+updates and discharges](docs/mappings/adt-a01.md), for [merges](docs/mappings/adt-a40.md) and for [lab
+results](docs/mappings/oru-r01.md) show how each field is translated.
 
 The [guided demo](docs/demo-walkthrough.md) shows the secured CareBridge in about ten minutes: one script sends the
 story of a patient and creates two users, and you see as an operator and as a supervisor what each may do, approve an
@@ -34,13 +35,14 @@ of them in the wrong order, and passes CareBridge's answers back.
 | [CareBridge in a container](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md), so that the whole demo starts with one command and needs only Docker |
 | Reproducible synthetic dataset |
 | Patient search by name or identifier; a patient's visits and lab results |
-| HL7 v2 admissions, updates, discharges, their cancellations and lab results accepted over MLLP and HTTP, stored unchanged and checked |
+| HL7 v2 admissions, updates, discharges, their cancellations, patient merges and lab results accepted over MLLP and HTTP, stored unchanged and checked |
 | Tried with a real interface engine, [Open Integration Engine](docs/engine-walkthrough.md), over MLLP |
 | HL7 acknowledgments (ACK) that say whether to go on, correct the message or send it again |
 | Rejections that name the faulty fields; repeated messages detected |
 | Admissions mapped to FHIR, including codes, time zones and fields left out or deleted |
 | Updates and discharges (ADT^A08 and ADT^A03); [a visit that has ended is not reopened by accident](docs/adr/0019-reopen-a-visit-only-when-told.md) |
 | Cancelled discharges (ADT^A13), which [open the visit again](docs/adr/0025-take-back-a-discharge-or-an-admission.md), and cancelled admissions (ADT^A11), after which it did not take place |
+| Two records of one person merged (ADT^A40), with [everything that belongs to them](docs/adr/0026-merge-patients-with-the-servers-operation.md). Late messages with the retired number go to the right patient |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice |
@@ -248,6 +250,8 @@ changes the patient's surname on the next morning.
 `adt-a08-corrected-birth-date.hl7` then gives another birth date and is rejected, until a supervisor approves it on the
 message's page. `adt-a11-cancel-admission.hl7` cancels the visit. Send it instead of the discharge: it was recorded
 earlier, so after the discharge it is rejected.
+`adt-a01-second-record.hl7` registers the same patient again with another record number, and `adt-a40-merge.hl7` merges
+the two. It is rejected if you have approved the other birth date before.
 
 Without a token, or with one that is unknown or revoked, the answer is `401`. A message from a source that the token is
 not for gets `403` and is not stored, so a system cannot send in the name of another one. Logging in does not help:

@@ -13,9 +13,13 @@ public final class FhirRequests {
 
     /**
      * Whether the request writes. Searches are POSTs as well: those for many identifiers go to {@code _search}, and
-     * those for a name or a record number are a batch (see {@link SearchInBody}). Only a transaction writes.
+     * those for a name or a record number are a batch (see {@link SearchInBody}). Only a transaction and a merge
+     * write.
      */
     public static boolean isWrite(IHttpRequest request) {
+        if (request.getUri().contains("hapi.fhir.merge")) {
+            return true;
+        }
         if (!request.getHttpVerbName().equals("POST") || request.getUri().contains("_search")) {
             return false;
         }

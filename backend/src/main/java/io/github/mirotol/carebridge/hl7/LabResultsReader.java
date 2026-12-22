@@ -224,7 +224,7 @@ final class LabResultsReader {
     }
 
     /** Local segments, whose names start with Z, may be anywhere. */
-    private static boolean hasMisplacedSegment(AbstractGroup group) throws HL7Exception {
+    static boolean hasMisplacedSegment(AbstractGroup group) throws HL7Exception {
         if (group.getNonStandardNames().stream().anyMatch(name -> !name.startsWith("Z"))) {
             return true;
         }

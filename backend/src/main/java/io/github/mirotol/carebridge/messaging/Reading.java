@@ -9,7 +9,7 @@ import java.util.Set;
  *                     has written them. Patient data
  * @param survivingKey the record number that is used instead of the one in {@link PatientWrites#patientKey()}, because
  *                     a merge has retired that one. Null if it is not retired, or if the message cannot be written
- *                     now. Patient data. Nobody asks for it yet, because CareBridge still refuses merges
+ *                     now. Patient data
  */
 public record Reading(InboundMessage message, Set<String> overtaken, String survivingKey) {
 

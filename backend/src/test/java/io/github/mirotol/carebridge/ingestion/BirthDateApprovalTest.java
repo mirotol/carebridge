@@ -76,6 +76,9 @@ class BirthDateApprovalTest {
                 message(MessageType.ADMISSION_CANCELLED, MessageStatus.REJECTED, OTHER_BIRTH_DATE))).isPresent();
         assertThat(BirthDateApproval.refusalOf(
                 message(MessageType.LAB_RESULTS, MessageStatus.REJECTED, OTHER_BIRTH_DATE))).isPresent();
+        var retired = MessageIssue.warning(Code.RETIRED_NUMBER, "PID-3", "A merge has retired this number");
+        assertThat(BirthDateApproval.refusalOf(update(MessageStatus.REJECTED, retired, OTHER_BIRTH_DATE)))
+                .hasValueSatisfying(reason -> assertThat(reason).startsWith("A merge has retired"));
         var otherProblem = MessageIssue.error(Code.AMBIGUOUS_VISIT, "PV1-19", "The visit belongs to another patient");
         assertThat(BirthDateApproval.refusalOf(update(MessageStatus.REJECTED, OTHER_BIRTH_DATE, otherProblem)))
                 .hasValue("Only an update that was rejected for its birth date alone can be approved");
