@@ -18,10 +18,13 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+
+import com.zaxxer.hikari.HikariDataSource;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -31,7 +34,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -66,6 +68,7 @@ class MessageStoreIntegrationTest {
     /** Far more than any test needs. Whoever is still waiting then is waiting for good. */
     private static final Duration TIME_LIMIT = Duration.ofSeconds(20);
 
+    private static HikariDataSource dataSource;
     private static JdbcClient jdbc;
     private static TransactionTemplate transaction;
     private static MessageStore messages;
@@ -73,8 +76,11 @@ class MessageStoreIntegrationTest {
     @BeforeAll
     static void start() {
         DATABASE.start();
-        var dataSource = new DriverManagerDataSource(
-                DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        // A pool, as in the application. The tests with several threads would otherwise mostly open connections.
+        dataSource = new HikariDataSource();
+        dataSource.setJdbcUrl(DATABASE.getJdbcUrl());
+        dataSource.setUsername(DATABASE.getUsername());
+        dataSource.setPassword(DATABASE.getPassword());
         jdbc = JdbcClient.create(dataSource);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         messages = new MessageStore(jdbc, JsonMapper.builder().build(), transaction);
@@ -106,6 +112,7 @@ class MessageStoreIntegrationTest {
 
     @AfterAll
     static void stop() {
+        dataSource.close();
         DATABASE.stop();
     }
 
@@ -752,11 +759,12 @@ class MessageStoreIntegrationTest {
 
     /**
      * Several workers and everything at once: messages for four numbers, merges among them, attempts that fail and
-     * restarts. Nobody is ever written next to somebody else for the same patient, nobody waits for good, and in the
-     * end all four numbers are one patient.
+     * restarts. A merge is never written next to another message for one of its patients, nobody waits for good, and
+     * in the end all four numbers are one patient. Two results for different orders can be written side by side after
+     * a restart, because neither can undo the other.
      */
     @Test
-    void neverWritesTwoMessagesForOnePatientAtTheSameTime() throws Exception {
+    void neverWritesAMergeNextToAnotherMessageForItsPatients() throws Exception {
         List<String> numbers = List.of("all-a", "all-b", "all-c", "all-d");
         // The number that survives and the one that is retired. The last one goes the other way.
         Map<Integer, List<String>> merges = Map.of(20, List.of("all-b", "all-c"), 40, List.of("all-a", "all-b"),
@@ -766,10 +774,10 @@ class MessageStoreIntegrationTest {
             UUID id = messages.save(new byte[] {1}, Duration.ZERO).messageId();
             patients.put(id, merges.getOrDefault(i, List.of(numbers.get(i % numbers.size()))));
         }
-        Set<String> busy = ConcurrentHashMap.newKeySet();
+        var busy = new HashMap<String, List<Boolean>>();
         Set<UUID> restarted = ConcurrentHashMap.newKeySet();
         Callable<Boolean> worker = () -> {
-            while (patients.keySet().stream().anyMatch(id -> !isFinished(id))) {
+            while (!haveAllSucceeded(patients.keySet())) {
                 Optional<Claim> due = messages.claimDue(LEASE);
                 if (due.isEmpty()) {
                     Thread.sleep(5);
@@ -789,8 +797,13 @@ class MessageStoreIntegrationTest {
                 .containsOnly(messages.findSurvivingKey("all-c").orElseThrow());
     }
 
-    /** One attempt as the processor makes it. The first one for every fifth message fails, and is restarted at once. */
-    private static void write(Claim claim, List<String> numbers, Set<String> busy, Set<UUID> restarted)
+    /**
+     * One attempt as the processor makes it. The first one of every merge and of every fifth other message fails, and
+     * is restarted when others have had the time to start.
+     *
+     * @param busy for each patient, the messages that are being written, and whether each is a merge
+     */
+    private static void write(Claim claim, List<String> numbers, Map<String, List<Boolean>> busy, Set<UUID> restarted)
             throws InterruptedException {
         boolean isMerge = numbers.size() == 2;
         Reading reading = isMerge
@@ -803,13 +816,21 @@ class MessageStoreIntegrationTest {
         for (String number : numbers) {
             mine.add(messages.findSurvivingKey(number).orElse(number));
         }
-        for (String patient : mine) {
-            assertThat(busy.add(patient)).as("nobody else writes this patient").isTrue();
+        synchronized (busy) {
+            for (String patient : mine) {
+                List<Boolean> others = busy.computeIfAbsent(patient, key -> new ArrayList<>());
+                assertThat(others.isEmpty() || !isMerge && !others.contains(true))
+                        .as("nobody disturbs a merge").isTrue();
+                others.add(isMerge);
+            }
         }
         Thread.sleep(2);
-        busy.removeAll(mine);
-        if (claim.messageId().hashCode() % 5 == 0 && restarted.add(claim.messageId())) {
+        synchronized (busy) {
+            mine.forEach(patient -> busy.get(patient).remove((Object) isMerge));
+        }
+        if ((isMerge || claim.messageId().hashCode() % 5 == 0) && restarted.add(claim.messageId())) {
             fail(claim);
+            Thread.sleep(5);
             Optional<Claim> again = Optional.empty();
             while (again.isEmpty()) {
                 try {
@@ -824,8 +845,9 @@ class MessageStoreIntegrationTest {
         }
     }
 
-    private static boolean isFinished(UUID id) {
-        return messages.find(id).orElseThrow().status() == MessageStatus.SUCCEEDED;
+    private static boolean haveAllSucceeded(Set<UUID> ids) {
+        return jdbc.sql("select count(*) from inbound_message where id in (:ids) and status <> 'SUCCEEDED'")
+                .param("ids", ids).query(Integer.class).single() == 0;
     }
 
 
@@ -870,15 +892,19 @@ class MessageStoreIntegrationTest {
         var start = new CyclicBarrier(actions.size());
         ExecutorService threads = Executors.newFixedThreadPool(actions.size());
         try {
-            List<Future<T>> running = actions.stream().map(action -> threads.submit(() -> {
+            var finished = new ExecutorCompletionService<T>(threads);
+            List<Future<T>> running = actions.stream().map(action -> finished.submit(() -> {
                 start.await();
                 return action.call();
             })).toList();
-            var results = new ArrayList<T>();
-            for (Future<T> result : running) {
-                results.add(result.get(TIME_LIMIT.toMillis(), TimeUnit.MILLISECONDS));
+            long end = System.nanoTime() + TIME_LIMIT.toNanos();
+            for (int i = 0; i < running.size(); i++) {
+                // Whoever ends first is looked at first. If one throws, the others may wait for it for good.
+                Future<T> next = finished.poll(end - System.nanoTime(), TimeUnit.NANOSECONDS);
+                assertThat(next).as("one that has ended within the time limit").isNotNull();
+                next.get();
             }
-            return results;
+            return running.stream().map(Future::resultNow).toList();
         } finally {
             threads.shutdownNow();
         }
