@@ -1,8 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
-import type { PatientDetails, PatientSummary, Visit } from '../api'
-import { type Answer, aPatient, cached, openApp } from '../test/app'
+import type { PatientAddress, PatientContact, PatientDetails, PatientSummary, Visit } from '../api'
+import { type Answer, aPatient, cached, OPERATOR, openApp } from '../test/app'
 import { formatRecorded } from '../time'
 
 const ADDRESS = '/patients/1000'
@@ -35,7 +35,7 @@ function open(changes: Partial<PatientDetails> = {}) {
   return openApp(ADDRESS, (path) =>
     path.endsWith('/lab-reports')
       ? { reports: [], hasMore: false }
-      : { patient: aPatient(), visits: [], hasMoreVisits: false, ...changes },
+      : { patient: aPatient(), addresses: [], contacts: [], visits: [], hasMoreVisits: false, ...changes },
   )
 }
 
@@ -53,6 +53,8 @@ describe('the patient', () => {
     expect(screen.getAllByRole('definition').map((value) => value.textContent)).toEqual([
       '17 May 1970',
       'female',
+      'Not recorded',
+      'Not recorded',
       '12345 from https://hospital-a.example/mrn',
       '1000',
     ])
@@ -63,7 +65,7 @@ describe('the patient', () => {
     open({ patient: aPatient({ name: null, birthDate: null, gender: null, medicalRecordNumbers: [] }) })
 
     expect(await screen.findByRole('heading', { name: 'Patient without a name' })).toBeVisible()
-    expect(screen.getAllByText('Not recorded')).toHaveLength(2)
+    expect(screen.getAllByText('Not recorded')).toHaveLength(4)
     expect(screen.getByText('None on the FHIR server.')).toBeVisible()
   })
 
@@ -85,6 +87,75 @@ describe('the patient', () => {
   })
 })
 
+const HOME: PatientAddress = {
+  use: 'home',
+  type: null,
+  lines: ['12 Example Street', 'Apt 4', 'Exampletown NY 99999', 'USA'],
+  from: null,
+  until: null,
+}
+
+const PHONE: PatientContact = { system: 'phone', use: 'home', value: '+1 212 5550100', from: null, until: null }
+
+/** Each entry in the list after this heading, as text. */
+function entriesOf(heading: string) {
+  return within(screen.getByText(heading).nextElementSibling as HTMLElement)
+    .getAllByRole('listitem')
+    .map((entry) => entry.textContent)
+}
+
+describe('where to reach the patient', () => {
+  test('is shown with what each address is for', async () => {
+    open({
+      addresses: [
+        HOME,
+        { ...HOME, use: null, type: 'postal', lines: ['PO Box 9'] },
+        { ...HOME, use: 'old', lines: ['1 Former Street'], from: '2019', until: '2026-12-01' },
+      ],
+    })
+
+    await screen.findByRole('heading', { name: 'Ada M Example' })
+    expect(entriesOf('Address')).toEqual([
+      'Home address12 Example Street\nApt 4\nExampletown NY 99999\nUSA',
+      'Address, for mail onlyPO Box 9',
+      'Old address from 2019 until 1 Dec 20261 Former Street',
+    ])
+  })
+
+  test('is shown with what each number is', async () => {
+    open({
+      contacts: [
+        PHONE,
+        { ...PHONE, use: 'mobile', value: '+1 212 5550102' },
+        { ...PHONE, system: 'email', use: null, value: 'ada@example.com' },
+        { ...PHONE, system: 'fax', use: 'work', until: '2026' },
+        // Another system may leave out the system, or use a code of its own.
+        { ...PHONE, system: null, use: 'holiday' },
+        { ...PHONE, system: 'other', use: 'old' },
+      ],
+    })
+
+    await screen.findByRole('heading', { name: 'Ada M Example' })
+    expect(entriesOf('Phone and email')).toEqual([
+      'Home phone +1 212 5550100',
+      'Mobile phone +1 212 5550102',
+      'Email ada@example.com',
+      'Work fax until 2026 +1 212 5550100',
+      'Holiday contact +1 212 5550100',
+      'Old contact +1 212 5550100',
+    ])
+    // A link would put the value into an address, or hand it to another program.
+    expect(document.querySelector('a[href*="555"], a[href*="ada@"]')).toBeNull()
+  })
+
+  test('is not even asked for if an operator opens the page', async () => {
+    const { requests } = openApp(ADDRESS, () => new Response(null, { status: 403 }), { user: OPERATOR })
+
+    expect(await screen.findByRole('heading', { name: 'For supervisors only' })).toBeVisible()
+    expect(requests).not.toContain('/api/patients/1000')
+  })
+})
+
 /** Several patients, by their IDs. Nobody else exists. */
 function serve(...patients: PatientSummary[]): Answer {
   return (path) => {
@@ -92,7 +163,7 @@ function serve(...patients: PatientSummary[]): Answer {
       return { reports: [], hasMore: false }
     }
     const patient = patients.find(({ resourceId }) => path === `/api/patients/${resourceId}`)
-    return patient ? { patient, visits: [], hasMoreVisits: false } : new Response(null, { status: 404 })
+    return patient ? { patient, addresses: [], contacts: [], visits: [], hasMoreVisits: false } : new Response(null, { status: 404 })
   }
 }
 

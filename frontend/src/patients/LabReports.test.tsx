@@ -39,7 +39,7 @@ function serve(labReports: Answer): Answer {
   return (path, method) =>
     path.endsWith('/lab-reports')
       ? labReports(path, method)
-      : { patient: aPatient(), visits: [], hasMoreVisits: false }
+      : { patient: aPatient(), addresses: [], contacts: [], visits: [], hasMoreVisits: false }
 }
 
 function open(reports: LabReport[], hasMore = false) {

@@ -119,8 +119,33 @@ export interface Visit {
   end: string | null
 }
 
+export interface PatientAddress {
+  /** The FHIR code, such as "home" or "old". */
+  use: string | null
+  /** The FHIR code: "postal", "physical" or "both". */
+  type: string | null
+  /** As on a letter. Never empty. */
+  lines: string[]
+  /** FHIR text that can be partial, like the times of a visit. */
+  from: string | null
+  until: string | null
+}
+
+/** A phone number, an email address, or something else by which the patient can be reached. */
+export interface PatientContact {
+  /** The FHIR code, such as "phone" or "email". */
+  system: string | null
+  /** The FHIR code, such as "home", "mobile" or "old". */
+  use: string | null
+  value: string
+  from: string | null
+  until: string | null
+}
+
 export interface PatientDetails {
   patient: PatientSummary
+  addresses: PatientAddress[]
+  contacts: PatientContact[]
   visits: Visit[]
   hasMoreVisits: boolean
 }

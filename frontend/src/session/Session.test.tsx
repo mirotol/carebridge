@@ -29,7 +29,7 @@ function serve(message: InboundMessage = MESSAGE): Answer {
       return { reports: [], hasMore: false }
     }
     if (path.startsWith('/api/patients/')) {
-      return { patient: aPatient(), visits: [], hasMoreVisits: false }
+      return { patient: aPatient(), addresses: [], contacts: [], visits: [], hasMoreVisits: false }
     }
     return message
   }

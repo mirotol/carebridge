@@ -72,6 +72,8 @@ public class PatientDirectory {
                 .sort().descending(Encounter.DATE));
         return new PatientDetails(
                 PatientSummaryMapper.toSummary(patient),
+                PatientContactMapper.addresses(patient),
+                PatientContactMapper.contacts(patient),
                 visits.resources().stream().map(VisitMapper::toVisit).toList(),
                 visits.hasMore());
     }

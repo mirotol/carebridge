@@ -7,6 +7,7 @@ import { Badge } from '../Badge'
 import { NotFound } from '../NotFound'
 import { Loading } from '../Refreshing'
 import { RecordedTime } from '../time'
+import { Addresses, Contacts } from './Contacts'
 import { LabReports } from './LabReports'
 import { LookupFailed } from './LookupFailed'
 import { Numbers } from './Numbers'
@@ -50,7 +51,7 @@ export function PatientPage() {
   )
 }
 
-function Patient({ details: { patient, visits, hasMoreVisits } }: { details: PatientDetails }) {
+function Patient({ details: { patient, addresses, contacts, visits, hasMoreVisits } }: { details: PatientDetails }) {
   return (
     <>
       <h1>{patient.name ?? 'Patient without a name'}</h1>
@@ -61,6 +62,10 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
         <dd>{patient.birthDate === null ? <NotRecorded /> : <RecordedTime value={patient.birthDate} />}</dd>
         <dt>Gender</dt>
         <dd><Gender code={patient.gender} /></dd>
+        <dt>Address</dt>
+        <dd><Addresses addresses={addresses} /></dd>
+        <dt>Phone and email</dt>
+        <dd><Contacts contacts={contacts} /></dd>
         <dt>Record numbers</dt>
         <dd>
           <Numbers numbers={patient.medicalRecordNumbers} />

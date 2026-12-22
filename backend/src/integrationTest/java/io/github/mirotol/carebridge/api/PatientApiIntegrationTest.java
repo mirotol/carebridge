@@ -297,6 +297,8 @@ class PatientApiIntegrationTest {
 
         assertThat(find(patient)).isEqualTo(new PatientDetails(
                 new PatientSummary(patient, null, null, null, List.of(), List.of(), false, List.of()),
+                List.of(),
+                List.of(),
                 List.of(new Visit(id, List.of(), null, null, List.of(), null, null)),
                 false));
     }
