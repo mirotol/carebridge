@@ -76,6 +76,19 @@ class VisitMapperTest {
                 .containsExactly(new Visit.Type("Check-up", List.of()), new Visit.Type("Follow-up", List.of()));
     }
 
+    /** As CareBridge writes it if no message has a type (ADR 28). A reason from another system says more. */
+    @Test
+    void leavesOutATypeThatIsMarkedAsUnknown() {
+        String reasons = "http://terminology.hl7.org/CodeSystem/data-absent-reason";
+        Encounter encounter = new Encounter();
+        encounter.addType().addCoding().setSystem(reasons).setCode("unknown").setDisplay("Unknown");
+        assertThat(VisitMapper.toVisit(encounter).types()).isEmpty();
+
+        encounter.addType().addCoding().setSystem(reasons).setDisplay("Masked");
+        assertThat(VisitMapper.toVisit(encounter).types())
+                .containsExactly(new Visit.Type(null, List.of(new Visit.Code(reasons, null, "Masked"))));
+    }
+
     /** Parsed from JSON, because that is how times arrive from the server. */
     @ParameterizedTest
     @ValueSource(strings = {

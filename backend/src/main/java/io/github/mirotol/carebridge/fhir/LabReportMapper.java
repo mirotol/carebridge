@@ -50,7 +50,7 @@ final class LabReportMapper {
                 ValueTexts.ofConcept(observation.getCode()),
                 observation.getStatusElement().getValueAsString(),
                 observation.hasValue() ? ValueTexts.toValue(observation.getValue()) : null,
-                ValueTexts.ofConcept(observation.getDataAbsentReason()),
+                ValueTexts.ofAbsentReason(observation.getDataAbsentReason()),
                 observation.getInterpretation().stream()
                         .map(ValueTexts::ofConcept).filter(Objects::nonNull).toList(),
                 observation.getReferenceRange().stream()

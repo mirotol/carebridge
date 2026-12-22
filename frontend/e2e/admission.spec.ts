@@ -42,4 +42,6 @@ test('a supervisor follows an admission from the message to the visit', async ({
 
   const visit = page.getByRole('row').filter({ hasText: visitNumber })
   await expect(visit).toContainText('19 Dec 2026, 08:15:00 UTC−05:00')
+  // The message has none, and the FHIR server says so with a code that must not be shown.
+  await expect(visit.getByRole('cell').nth(3)).toHaveText('Not recorded')
 })

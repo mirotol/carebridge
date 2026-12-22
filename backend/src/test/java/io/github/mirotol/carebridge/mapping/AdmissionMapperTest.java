@@ -75,7 +75,7 @@ class AdmissionMapperTest {
         Patient patient = patientAfter(admission(new Deleted<>(), new Deleted<>(), new Deleted<>()), existingPatient());
 
         assertThat(patient.hasBirthDate()).isFalse();
-        assertThat(patient.hasGender()).isFalse();
+        assertThat(patient.getGender()).isEqualTo(AdministrativeGender.UNKNOWN);
         assertThat(patient.getName()).singleElement().extracting(HumanName::getUse).isEqualTo(NameUse.MAIDEN);
         assertThat(patient.getIdentifier()).hasSize(1);
         assertThat(patient.getTelecomFirstRep().getValue()).isEqualTo("555-0100");

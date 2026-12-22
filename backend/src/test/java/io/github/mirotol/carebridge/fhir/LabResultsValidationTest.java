@@ -57,20 +57,18 @@ class LabResultsValidationTest {
         }
     }
 
-    /**
-     * US Core demands a value or a reason why there is none, and CareBridge writes no reasons. Such results are written
-     * without the claim.
-     */
+    /** US Core demands a value or a reason why there is none. */
     @Test
-    void doesNotClaimUsCoreForAResultWithoutAValue() {
+    void claimsUsCoreAlsoForAResultWithoutAValue() {
         List<Resource> resources = resourcesOf(LabMessages.readOrder(OBR,
                 observation(1, "NM|NA^Na^L||5.10|mmol/L^^UCUM|3.5-5.1||||F"),
                 observation(2, "|NA^Na^L|||||A|||F"),
                 observation(3, "|NA^Na^L||||||||I"),
                 observation(4, "|NA^Na^L||||||||X")));
 
-        assertThat(resources).extracting(resource -> VALIDATOR.validate(resource).orElse("follows"))
-                .containsExactly("follows", "follows", "Observation", "Observation", "Observation");
+        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+            assertThat(resources).allSatisfy(resource -> assertThat(validator.validate(resource)).isEmpty());
+        }
     }
 
     @Test

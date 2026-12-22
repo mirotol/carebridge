@@ -2,6 +2,7 @@ package io.github.mirotol.carebridge.fhir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -17,6 +18,7 @@ import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.ContactPoint.ContactPointSystem;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
+import org.hl7.fhir.r4.model.HumanName.NameUse;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.PrimitiveType;
 import org.hl7.fhir.r4.model.Resource;
@@ -34,7 +36,6 @@ import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
-import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.PersonName;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
@@ -119,41 +120,63 @@ class AdmissionWriterIntegrationTest {
         assertThat(onlyVisit("same-v1").getMeta().getVersionId()).isEqualTo("1");
     }
 
-    /** The visit has a type here. Most have none, and then CareBridge claims nothing and says nothing. */
     @Test
     void claimsUsCoreForWhatFollowsIt() {
         assertThat(writer.write(admission("claim-1", "claim-v1", "Example", "19700517"), EVERYTHING)).isEmpty();
-        assertThat(writer.write(admission("claim-1", "claim-v2", "Example", "19700517", new Absent<>()), EVERYTHING))
-                .isEmpty();
 
         assertThat(claimsOf(onlyPatient("claim-1"))).containsExactly(US_CORE + "us-core-patient");
         assertThat(claimsOf(onlyVisit("claim-v1"))).containsExactly(US_CORE + "us-core-encounter");
-        assertThat(claimsOf(onlyVisit("claim-v2"))).isEmpty();
-
-        // A type that is removed takes the claim with it.
-        writer.write(admission("claim-1", "claim-v1", "Example", "19700517", new Deleted<>()), EVERYTHING);
-        assertThat(onlyVisit("claim-v1").hasType()).isFalse();
-        assertThat(claimsOf(onlyVisit("claim-v1"))).isEmpty();
     }
 
+    /** The server has to give back what we wrote, or every repeat would look like a change. */
+    @Test
+    void marksWhatIsMissingAsUnknownAndRepeatsNothing() {
+        AdmissionChanges changes = message(MessageType.ADMISSION, "missing-1", "missing-v1", null, "19700517",
+                new Absent<>(), new Absent<>(), new Absent<>());
+
+        assertThat(writer.write(changes, EVERYTHING))
+                .extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location).containsExactly(
+                        tuple(false, Code.MISSING_VALUE, "PID-5"), tuple(false, Code.MISSING_VALUE, "PID-8"));
+        assertThat(writer.write(changes, EVERYTHING)).isEmpty();
+
+        Patient patient = onlyPatient("missing-1");
+        assertThat(patient.getMeta().getVersionId()).isEqualTo("1");
+        assertThat(patient.getName()).singleElement().satisfies(name -> {
+            assertThat(name.getNameAsSingleString()).isNullOrEmpty();
+            assertThat(name.hasExtension()).isTrue();
+        });
+        assertThat(patient.getGender()).isEqualTo(AdministrativeGender.UNKNOWN);
+        assertThat(claimsOf(patient)).containsExactly(US_CORE + "us-core-patient");
+        Encounter visit = onlyVisit("missing-v1");
+        assertThat(visit.getMeta().getVersionId()).isEqualTo("1");
+        assertThat(visit.getTypeFirstRep().getCodingFirstRep().getCode()).isEqualTo("unknown");
+        assertThat(claimsOf(visit)).containsExactly(US_CORE + "us-core-encounter");
+
+        assertThat(writer.write(admission("missing-1", "missing-v1", "Example", "19700517"), EVERYTHING)).isEmpty();
+        assertThat(onlyPatient("missing-1").getName()).singleElement().satisfies(name -> {
+            assertThat(name.getFamily()).isEqualTo("Example");
+            assertThat(name.hasExtension()).isFalse();
+        });
+        assertThat(onlyPatient("missing-1").getGender()).isEqualTo(AdministrativeGender.FEMALE);
+        assertThat(onlyVisit("missing-v1").getTypeFirstRep().getCodingFirstRep().getCode()).isEqualTo("E");
+    }
+
+    /** Another system may write a name without a family or a given name, which US Core does not allow. */
     @Test
     void writesAPatientWhoBreaksOnlyUsCoreWithoutTheClaim() {
-        AdmissionChanges changes = patientWithGender("gender-1", new Absent<>());
+        Patient existing = existingPatient("nameless-1");
+        existing.addName().setUse(NameUse.MAIDEN).setText("Maiden");
+        client.create().resource(existing).execute();
+        AdmissionChanges changes = update("nameless-1", null, "Example", "19700517");
 
         assertThat(writer.write(changes, EVERYTHING)).singleElement().satisfies(issue -> {
             assertThat(issue).extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location)
                     .containsExactly(false, Code.PROFILE_NOT_MET, "PID");
-            assertThat(issue.description()).doesNotContain("gender-1", "Example", "1970");
+            assertThat(issue.description()).doesNotContain("nameless-1", "Example", "Maiden", "1970");
         });
-        assertThat(claimsOf(onlyPatient("gender-1"))).isEmpty();
+        assertThat(claimsOf(onlyPatient("nameless-1"))).isEmpty();
         assertThat(writer.write(changes, EVERYTHING)).isEmpty();
-        assertThat(onlyPatient("gender-1").getMeta().getVersionId()).isEqualTo("1");
-
-        assertThat(writer.write(patientWithGender("gender-1", new Present<>("F")), EVERYTHING)).isEmpty();
-        assertThat(claimsOf(onlyPatient("gender-1"))).containsExactly(US_CORE + "us-core-patient");
-
-        assertThat(writer.write(patientWithGender("gender-1", new Deleted<>()), EVERYTHING)).hasSize(1);
-        assertThat(claimsOf(onlyPatient("gender-1"))).isEmpty();
+        assertThat(onlyPatient("nameless-1").getMeta().getVersionId()).isEqualTo("2");
     }
 
     /** What another system has added can break base FHIR, and its server does not check that either. */
@@ -456,18 +479,6 @@ class AdmissionWriterIntegrationTest {
         return message(MessageType.ADMISSION, recordNumber, visitNumber, family, birthDate, new Absent<>());
     }
 
-    private static AdmissionChanges admission(String recordNumber, String visitNumber, String family,
-            String birthDate, FieldValue<String> admissionType) {
-        return message(MessageType.ADMISSION, recordNumber, visitNumber, family, birthDate, new Absent<>(),
-                new Present<>("F"), admissionType);
-    }
-
-    /** An update without a visit. */
-    private static AdmissionChanges patientWithGender(String recordNumber, FieldValue<String> gender) {
-        return message(MessageType.PATIENT_UPDATE, recordNumber, null, "Example", "19700517", new Absent<>(), gender,
-                new Absent<>());
-    }
-
     private static AdmissionChanges discharge(String recordNumber, String visitNumber, String family, String end) {
         return message(MessageType.DISCHARGE, recordNumber, visitNumber, family, "19700517", new Present<>(end));
     }
@@ -483,6 +494,7 @@ class AdmissionWriterIntegrationTest {
                 new Present<>("E"));
     }
 
+    /** @param family null if the message has no name */
     private static AdmissionChanges message(MessageType type, String recordNumber, String visitNumber, String family,
             String birthDate, FieldValue<String> dischargedAt, FieldValue<String> gender,
             FieldValue<String> admissionType) {
@@ -491,7 +503,8 @@ class AdmissionWriterIntegrationTest {
                 type,
                 new Present<>("20261219083000"),
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
-                new Present<>(new PersonName(family, "Ada", null, null, null)), birth, gender,
+                family == null ? new Absent<>() : new Present<>(new PersonName(family, "Ada", null, null, null)),
+                birth, gender,
                 visitNumber == null ? null : new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I",
                 admissionType, new Present<>("202612190815"), dischargedAt, new Absent<>(),
                 ZoneId.of("America/New_York")),

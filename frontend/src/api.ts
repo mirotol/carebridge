@@ -80,6 +80,7 @@ export interface PatientSummary {
   name: string | null
   /** FHIR text that can be partial, such as "1970". */
   birthDate: string | null
+  /** The FHIR code. "unknown" if the sender said so, or if nobody has sent one. */
   gender: string | null
   medicalRecordNumbers: PatientIdentifier[]
   /** No longer valid, for example since a merge. */
@@ -147,6 +148,7 @@ export interface LabResult {
   /** The FHIR code, which can also be one that FHIR does not define. */
   status: string | null
   value: LabValue | null
+  /** Why there is no value, in words. Null also if the reason is only that it is unknown. */
   absentReason: string | null
   flags: string[]
   referenceRanges: string[]

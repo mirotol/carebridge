@@ -15,8 +15,7 @@ Until now, CareBridge checked base FHIR only and claimed nothing.
 
 **CareBridge follows US Core 6.1.0.** It is a version that [the US
 regulation](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-D/part-170/subpart-B/section-170.215) names.
-The tests also check the lab results against 9.0.0, the current version, so that a later change does not come as a
-surprise.
+The tests also check against 9.0.0, the current version, so that a later change does not come as a surprise.
 
 **Every resource is checked before it is written, and claims its profile only if it passes.**
 
@@ -32,12 +31,12 @@ quotes a value.
 | Resource | Profile |
 |---|---|
 | `Patient` | [`us-core-patient`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) |
-| `Encounter` | [`us-core-encounter`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-encounter.html), if it has a type |
+| `Encounter` | [`us-core-encounter`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-encounter.html) |
 | `DiagnosticReport` | [`us-core-diagnosticreport-lab`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-diagnosticreport-lab.html), if it has the category `LAB` |
 | `Observation` | [`us-core-observation-lab`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-observation-lab.html), if it has the category `laboratory` |
 
-- **A visit without a type** has no claim and no warning. The profile demands a type, and most messages have none. The
-  same warning on nearly every admission would hide the ones that matter.
+- **A value that the profile demands but nobody has sent** is [marked as missing](0028-say-that-a-value-is-missing.md),
+  as US Core asks. Such a resource follows the profile.
 - **A report from another service**, such as radiology, claims no laboratory profile. Nor do its results.
 - **A claim that is no longer true is taken back** when CareBridge writes the resource. Claims of other profiles belong
   to somebody else and stay.
@@ -68,8 +67,6 @@ and always uses the same rules.
   fill](https://hl7.org/fhir/us/core/STU6.1/general-requirements.html) every element that the guide marks as mandatory
   or Must Support, and offer its searches. CareBridge does not.
 - The validator has no list of LOINC codes, so a wrong one does not cost the claim.
-- **A result without a value** breaks the profile, which demands a value or a reason why there is none. That is normal
-  for a pending or a cancelled test, so each of these gets a warning. CareBridge could write a reason later.
 - **Race, ethnicity and birth sex.** With only the package of 6.1.0, the validator refuses correct codes for these too,
   because lists that it needs are not in there. CareBridge does not write these fields yet. But if another system has
   added them, the patient loses the claim, with a warning, although it may be true.

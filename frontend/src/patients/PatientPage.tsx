@@ -10,7 +10,7 @@ import { RecordedTime } from '../time'
 import { LabReports } from './LabReports'
 import { LookupFailed } from './LookupFailed'
 import { Numbers } from './Numbers'
-import { NotRecorded } from './PatientTable'
+import { Gender, NotRecorded } from './PatientTable'
 
 export function PatientPage() {
   const { id = '' } = useParams()
@@ -60,7 +60,7 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
         <dt>Born</dt>
         <dd>{patient.birthDate === null ? <NotRecorded /> : <RecordedTime value={patient.birthDate} />}</dd>
         <dt>Gender</dt>
-        <dd>{patient.gender ?? <NotRecorded />}</dd>
+        <dd><Gender code={patient.gender} /></dd>
         <dt>Record numbers</dt>
         <dd>
           <Numbers numbers={patient.medicalRecordNumbers} />

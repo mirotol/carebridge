@@ -24,11 +24,11 @@ of them creates the patient and the visit if they are not known yet.
 | EVN-2 | Recorded time | Not written. It shows [which message is newer](#when-only-a-part-of-a-message-is-used) | Warning | Warning |
 | EVN-6 | When the event occurred | In a discharge without PV1-45: [`Encounter.period.end`](#the-end-of-a-visit). Otherwise ignored | Kept | Rejected |
 | PID-3 | Medical record number (type `MR`) | `Patient.identifier` | Rejected | Rejected |
-| PID-5 | Name | `Patient.name` | Kept | |
+| PID-5 | Name | `Patient.name` | Kept, or [marked as unknown](#missing-values) | |
 | PID-7 | Birth date | `Patient.birthDate` | Kept | Rejected |
-| PID-8 | Administrative sex | `Patient.gender` | Kept | Warning, kept |
+| PID-8 | Administrative sex | `Patient.gender` | Kept, or [`unknown`](#missing-values) | Warning, as if missing |
 | PV1-2 | Patient class | `Encounter.class`, and `Encounter.status` unless the visit has ended or is cancelled | Rejected | Rejected |
-| PV1-4 | Admission type | `Encounter.type` | Kept | Warning, kept |
+| PV1-4 | Admission type | `Encounter.type` | Kept, or [marked as unknown](#missing-values) | Warning, as if missing |
 | PV1-19 | Visit number | `Encounter.identifier` | Rejected. In an update: [no visit](#an-update-without-a-visit) | Rejected |
 | PV1-44 | Admission time | `Encounter.period.start` | Kept | Rejected |
 | PV1-45 | Discharge time | `Encounter.period.end`, and [`Encounter.status`](#the-end-of-a-visit) | Kept. In a discharge: warning. In a cancelled discharge or admission: removed | Rejected. In a cancelled discharge or admission: warning |
@@ -53,6 +53,22 @@ Every other field is ignored without a warning. The original message is stored u
 | `\|value\|` | A value was given | The existing value is replaced |
 
 A field that a message must have (PID-3, PV1-2 and PV1-19) cannot be removed this way, so `""` counts as missing there.
+
+## Missing values
+
+Three values may be missing in a message, but not in a resource that follows [US
+Core](https://hl7.org/fhir/us/core/STU6.1/general-requirements.html#missing-data). If neither the message nor the FHIR
+server has one, or if `""` removes it, CareBridge says that it is unknown:
+
+| Missing | FHIR | Warning |
+|---|---|---|
+| Name | `"name": [{ "extension": [{ "url": "http://hl7.org/fhir/StructureDefinition/data-absent-reason", "valueCode": "unknown" }] }]`, unless the patient has another name, such as a maiden name | `MISSING_VALUE` at PID-5 |
+| Gender | `"gender": "unknown"` | `MISSING_VALUE` at PID-8, unless the message has a code that is not in the table. That has a warning already |
+| Admission type | The code `unknown` from [data-absent-reason](http://terminology.hl7.org/CodeSystem/data-absent-reason) | None, because the field is often empty |
+
+A real value always replaces these, and they never replace a real value. A message that changes nothing else does not
+add them, and the warning comes only when a value becomes unknown. [ADR
+28](../adr/0028-say-that-a-value-is-missing.md) has the reasons.
 
 ## The end of a visit
 
@@ -144,6 +160,7 @@ the patient is not. [The document about merges](adt-a40.md#later-messages-with-t
 | `M` | `male` |
 | `O` Other, `A` Ambiguous, `N` Not applicable | `other` |
 | `U` | `unknown` |
+| [Nothing, and no gender is known](#missing-values) | `unknown`, with a warning |
 
 **PV1-2, patient class** (table 0004). The status is for a visit that [has not
 ended](#the-end-of-a-visit) and [is not cancelled](#a-cancelled-visit).
@@ -165,8 +182,11 @@ The last five have no equivalent in v3-ActCode, so they keep their v2 code and i
 **PV1-4, admission type** (table 0007): `A`, `C`, `E`, `L`, `N`, `R` and `U` keep their code, with the system
 [v2-0007](http://terminology.hl7.org/CodeSystem/v2-0007).
 
-A code outside its table is never guessed. `unknown` means that the sender said "unknown", not that CareBridge did
-not understand.
+A code outside its table is never guessed. It counts as missing, with a warning.
+
+As a status or a class, `unknown` and `U` mean that the sender said "unknown". As a gender, `unknown` can also mean that
+[nobody has sent one](#missing-values), or that CareBridge did not understand the code. The message that caused it then
+has a warning at PID-8.
 
 ## Dates and times
 
@@ -264,6 +284,7 @@ becomes:
 ```json
 {
   "resourceType": "Encounter",
+  "meta": { "profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-encounter"] },
   "identifier": [
     {
       "type": {
@@ -280,6 +301,17 @@ becomes:
     "code": "IMP",
     "display": "inpatient encounter"
   },
+  "type": [
+    {
+      "coding": [
+        {
+          "system": "http://terminology.hl7.org/CodeSystem/data-absent-reason",
+          "code": "unknown",
+          "display": "Unknown"
+        }
+      ]
+    }
+  ],
   "subject": { "reference": "Patient/1000" },
   "period": { "start": "2026-12-19T08:15:00-05:00" }
 }
@@ -289,9 +321,10 @@ The FHIR server assigns the resource IDs, so `Patient/1000` will differ.
 
 `meta.profile` says that the patient follows the [US Core
 6.1.0](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) profile. CareBridge checks that
-first. A patient without a name or a gender does not follow it, and is written without the claim and with the warning
-`PROFILE_NOT_MET`. The profile for visits demands a type, which comes from PV1-4. This visit has none, so it claims
-nothing. [ADR 27](../adr/0027-claim-us-core-only-after-checking-it.md) has the rules.
+first. If a resource does not follow its profile, it is written without the claim and with the warning
+`PROFILE_NOT_MET`. The profile for visits demands a type, which comes from PV1-4. This message has none, so the visit
+says that its [type is unknown](#missing-values). [ADR 27](../adr/0027-claim-us-core-only-after-checking-it.md) has the
+rules.
 
 The same patient goes home in [`adt-a03-discharge.hl7`](../../fixtures/hl7/adt-a03-discharge.hl7). Only the end of the
 visit is new:
@@ -333,6 +366,8 @@ In another story, the patient is not admitted after all. Instead of the discharg
   [`Provenance.occurredDateTime`](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-evn-to-provenance.html).
   CareBridge uses it only as the end of a discharge without PV1-45, because HL7 v2.5.1 asks for PV1-45 only if the
   discharge did not happen at the time of the event.
+- **Missing name, gender or admission type:** the guide does not say what to write. CareBridge follows [US
+  Core](#missing-values).
 - **Time of birth:** the guide keeps it in an extension. CareBridge drops it.
 - **Other identifiers and names:** the guide maps every repetition of PID-3 and PID-5. CareBridge uses one of each.
 - **Recorded time (EVN-2):** the guide maps it to

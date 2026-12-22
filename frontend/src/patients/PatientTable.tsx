@@ -26,7 +26,7 @@ export function PatientTable({ patients }: { patients: PatientSummary[] }) {
             <td data-label="Born">
               {patient.birthDate === null ? <NotRecorded /> : <RecordedTime value={patient.birthDate} />}
             </td>
-            <td data-label="Gender">{patient.gender ?? <NotRecorded />}</td>
+            <td data-label="Gender"><Gender code={patient.gender} /></td>
             <td data-label="Record numbers">
               <Numbers numbers={patient.medicalRecordNumbers} />
               {patient.retiredRecordNumbers.length > 0 && <Numbers numbers={patient.retiredRecordNumbers} label="Retired" />}
@@ -36,6 +36,14 @@ export function PatientTable({ patients }: { patients: PatientSummary[] }) {
       </tbody>
     </table>
   )
+}
+
+/** The FHIR server has "unknown" also if no message said anything, so it must not look like a recorded gender. */
+export function Gender({ code }: { code: string | null }) {
+  if (code === null) {
+    return <NotRecorded />
+  }
+  return code === 'unknown' ? <span className="unknown">Unknown</span> : code
 }
 
 export function NotRecorded() {

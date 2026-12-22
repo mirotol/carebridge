@@ -184,6 +184,25 @@ OBR-25 alone is not enough, because it would sometimes say less than is known. C
   there may be none.
 - [Corrections](#corrections) describes when a message may replace a result at all.
 
+### Results without a value
+
+[US Core](#us-core) demands a reason if there is no value. CareBridge writes one of two codes from
+[data-absent-reason](https://hl7.org/fhir/R4/codesystem-data-absent-reason.html) to `Observation.dataAbsentReason`,
+without a warning:
+
+| Result | Code (our choice) |
+|---|---|
+| Pending (`I`) | `temp-unknown` |
+| Cancelled (`X`), or with only an abnormal flag | `unknown` |
+
+- The reason disappears when there is a value, because [FHIR allows only one of the
+  two](https://hl7.org/fhir/R4/observation.html#invs) (rule `obs-6`). It comes back if `""` removes the value.
+- A withdrawn result keeps its value or its reason. If it has neither, it gets `unknown`.
+- A reason from another system stays until there is a value or another abnormal flag.
+- A message that changes nothing else does not add a reason to a result from before.
+
+[ADR 28](../adr/0028-say-that-a-value-is-missing.md) explains the codes.
+
 ### Units
 
 | OBX-6 | `Quantity` |
@@ -273,12 +292,14 @@ and [`us-core-observation-lab`](https://hl7.org/fhir/us/core/STU6.1/StructureDef
 CareBridge checks each of them before it writes it. One that breaks only its profile is written without that claim, with
 the warning `PROFILE_NOT_MET` at its OBR or OBX. [ADR 27](../adr/0027-claim-us-core-only-after-checking-it.md) says why.
 
-These rules come from the profiles, not from base FHIR, and a message can break them:
+This rule comes from the profile, not from base FHIR, and a message can break it:
 
 | Rule | Broken by |
 |---|---|
 | A report that is `partial`, `preliminary`, `final`, `corrected`, `amended` or `appended` has a time of the observation and a time of the report | Neither OBR-7 nor OBR-8, or no OBR-22 that is exact to the second |
-| A result has a value, or a reason why there is none. CareBridge writes no reasons | A result that is pending (`I`) or cancelled (`X`), or has only an abnormal flag |
+
+A message cannot break the other one: a result has a value, or [a reason why there is
+none](#results-without-a-value).
 
 A report from another service claims neither profile, and nor do its results.
 
@@ -422,6 +443,7 @@ to 4.30. That result and the report become `corrected`, and the other three resu
 - **Time of a result:** taken from the order if OBX-14 is empty. The guide leaves it out.
 - **Tests that were not asked for:** rejected. For `N` the guide names a reason for the missing value, but no status,
   which FHIR requires.
+- **Results without a value:** CareBridge gives [a reason](#results-without-a-value). The guide does so only for `N`.
 - **Cancelled results:** for `X` the guide also keeps the v2 code in an extension. CareBridge does not.
 - **Other resources:** the guide also creates a `ServiceRequest`, `Specimen`, `Practitioner` and others. CareBridge
   creates only reports and observations.
