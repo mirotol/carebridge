@@ -82,7 +82,8 @@ printed. A supervisor sees more:
 - **Show original** shows the message as the hospital sent it. `PID-7` has `19700715`.
 - **Find patient** shows the patient whom the FHIR server knows by the record number: **Ada M Married**, born
   **17 May 1970**. The name is from the update with the new surname, which was written.
-- The patient's name opens her page: the visit from the admission, and under **Lab results** an electrolytes panel
+- The patient's name opens her page: her address, three ways to reach her at home and one at work, the visit from the
+  admission, and under **Lab results** an electrolytes panel
   with potassium at **5.30 mmol/L**, **High**.
 
 Go back to the message. The section **Another birth date** explains the choice. Choose **Approve the new birth
