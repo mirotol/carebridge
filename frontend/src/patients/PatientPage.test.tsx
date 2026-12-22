@@ -67,6 +67,12 @@ describe('the patient', () => {
     expect(screen.getByText('None on the FHIR server.')).toBeVisible()
   })
 
+  test('can have a gender that nobody knows', async () => {
+    open({ patient: aPatient({ gender: 'unknown' }) })
+
+    expect(await screen.findByText('Unknown')).toHaveClass('unknown')
+  })
+
   test('is forgotten when the operator leaves the page', async () => {
     const app = open()
     await screen.findByRole('heading', { name: 'Ada M Example' })

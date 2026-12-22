@@ -41,7 +41,7 @@ public record LabReport(
      * @param status          like the status of the report. The value counts only together with it: that of a withdrawn
      *                        result ({@code entered-in-error}) is still here, as evidence
      * @param value           null if there is none
-     * @param absentReason    why there is no value, if the result says so
+     * @param absentReason    why there is no value, if the result says so. Null if it says only that it is unknown
      * @param flags           such as "High". Several can apply
      * @param referenceRanges several can apply, for example for different groups of people
      * @param hasMoreDetails  whether the result has something else that matters, such as a comment or parts

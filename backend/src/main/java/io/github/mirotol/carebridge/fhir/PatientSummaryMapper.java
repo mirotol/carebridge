@@ -27,21 +27,31 @@ final class PatientSummaryMapper {
                 patient.getIdElement().getIdPart(),
                 displayName(patient),
                 patient.getBirthDateElement().getValueAsString(),
-                patient.hasGender() ? patient.getGender().toCode() : null,
+                patient.getGender() == null ? null : patient.getGender().toCode(),
                 medicalRecordNumbers(patient, identifier -> identifier.getUse() != IdentifierUse.OLD),
                 medicalRecordNumbers(patient, identifier -> identifier.getUse() == IdentifierUse.OLD),
                 !replacements.isEmpty(),
                 patientsOnThisServer(replacements, patient));
     }
 
-    /** Prefers the official name, since a patient can also have maiden names, nicknames and old names. */
+    /**
+     * Prefers the official name, since a patient can also have maiden names, nicknames and old names. Null if there is
+     * none, also if the patient has a name that only says that it is unknown.
+     */
     private static String displayName(Patient patient) {
-        return patient.getName().stream()
+        List<HumanName> names = patient.getName().stream().filter(name -> text(name) != null).toList();
+        return names.stream()
                 .filter(name -> name.getUse() == HumanName.NameUse.OFFICIAL)
                 .findFirst()
-                .or(() -> patient.getName().stream().findFirst())
-                .map(name -> name.hasText() ? name.getText() : name.getNameAsSingleString())
+                .or(() -> names.stream().findFirst())
+                .map(PatientSummaryMapper::text)
                 .orElse(null);
+    }
+
+    /** Null if there is none. */
+    private static String text(HumanName name) {
+        String text = name.hasText() ? name.getText() : name.getNameAsSingleString();
+        return text == null || text.isBlank() ? null : text;
     }
 
     /** Patients also carry SSNs, passports and licenses, so only identifiers typed "MR" are included. */

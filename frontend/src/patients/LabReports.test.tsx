@@ -158,6 +158,7 @@ describe('a result', () => {
       'There is a value, but CareBridge cannot show this kind (SampledData)',
     ],
     ['no value', { value: null }, 'No value'],
+    ['a value that is still to come', { value: null, absentReason: 'Not known yet' }, 'No value: Not known yet'],
     ['a reason for having no value', { value: null, absentReason: 'Error' }, 'No value: Error'],
     ['more details', { hasMoreDetails: true }, '4.30 mmol/LThis result has more than CareBridge shows, such as a comment.'],
   ])('can have %s', async (_, changes, shown) => {

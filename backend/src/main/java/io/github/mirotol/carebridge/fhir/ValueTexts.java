@@ -19,6 +19,8 @@ import org.hl7.fhir.r4.model.StringType;
 import org.hl7.fhir.r4.model.TimeType;
 import org.hl7.fhir.r4.model.Type;
 
+import io.github.mirotol.carebridge.mapping.MissingValues;
+
 /**
  * Writes FHIR values as text for people. Every digit, comparator and unit stays, because leaving one out could make
  * somebody read another result. Whatever cannot be written completely gives null.
@@ -71,6 +73,14 @@ final class ValueTexts {
                         .map(coding -> coding.getCode() + " (a code from "
                                 + (coding.hasSystem() ? coding.getSystem() : "an unknown system") + ")"))
                 .orElse(null);
+    }
+
+    /** Returns null if there is no reason, or if it says only that the value is unknown, which is no news. */
+    static String ofAbsentReason(CodeableConcept reason) {
+        if (MissingValues.isUnknown(reason)) {
+            return null;
+        }
+        return MissingValues.isNotKnownYet(reason) ? "Not known yet" : ofConcept(reason);
     }
 
     private static String ofQuantity(Quantity quantity) {

@@ -7,6 +7,8 @@ import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Identifier;
 
+import io.github.mirotol.carebridge.mapping.MissingValues;
+
 final class VisitMapper {
 
     private static final String VISIT_NUMBER = "VN";
@@ -20,7 +22,8 @@ final class VisitMapper {
                 visitNumbers(encounter),
                 encounter.getStatusElement().getValueAsString(),
                 encounter.hasClass_() ? toCode(encounter.getClass_()) : null,
-                encounter.getType().stream().map(VisitMapper::toType).toList(),
+                encounter.getType().stream()
+                        .filter(type -> !MissingValues.isUnknown(type)).map(VisitMapper::toType).toList(),
                 // The text as the server sent it. A Java date would lose the offset and the precision.
                 encounter.getPeriod().getStartElement().getValueAsString(),
                 encounter.getPeriod().getEndElement().getValueAsString());

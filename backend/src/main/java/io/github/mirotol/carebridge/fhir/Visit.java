@@ -9,6 +9,7 @@ import java.util.List;
  * @param resourceId   the FHIR server's own ID, not a visit number
  * @param visitNumbers only identifiers marked as visit numbers, so often none
  * @param visitClass   the kind of care, such as inpatient or emergency
+ * @param types        empty if the visit only says that its type is unknown
  * @param start        kept as text, with the offset and precision it was recorded with
  * @param end          like {@code start}. Missing if the visit has not ended, or if nobody recorded it
  */

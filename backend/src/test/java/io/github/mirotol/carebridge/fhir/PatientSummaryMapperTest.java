@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 
+import org.hl7.fhir.r4.model.CodeType;
 import org.hl7.fhir.r4.model.DateType;
 import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
 import org.hl7.fhir.r4.model.HumanName;
@@ -20,6 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class PatientSummaryMapperTest {
 
     private static final String TYPE_SYSTEM = "http://terminology.hl7.org/CodeSystem/v2-0203";
+    private static final String ABSENT_REASON = "http://hl7.org/fhir/StructureDefinition/data-absent-reason";
 
     @Test
     void mapsACompletePatient() {
@@ -50,6 +52,26 @@ class PatientSummaryMapperTest {
         patient.addName().setUse(HumanName.NameUse.OFFICIAL).setFamily("Current");
 
         assertThat(PatientSummaryMapper.toSummary(patient).name()).isEqualTo("Current");
+    }
+
+    /** As CareBridge writes it if no message has a name (ADR 28). It must not look like a name that is empty. */
+    @Test
+    void treatsANameThatIsMarkedAsUnknownAsNone() {
+        Patient patient = new Patient();
+        patient.addName().addExtension(ABSENT_REASON, new CodeType("unknown"));
+        assertThat(PatientSummaryMapper.toSummary(patient).name()).isNull();
+
+        patient.getNameFirstRep().setUse(HumanName.NameUse.OFFICIAL);
+        patient.addName().setUse(HumanName.NameUse.MAIDEN).setFamily("Before");
+        assertThat(PatientSummaryMapper.toSummary(patient).name()).isEqualTo("Before");
+    }
+
+    @Test
+    void acceptsAGenderThatIsOnlyAnExtension() {
+        Patient patient = new Patient();
+        patient.getGenderElement().addExtension(ABSENT_REASON, new CodeType("masked"));
+
+        assertThat(PatientSummaryMapper.toSummary(patient).gender()).isNull();
     }
 
     @Test

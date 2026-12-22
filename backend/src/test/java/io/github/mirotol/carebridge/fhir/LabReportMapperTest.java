@@ -95,6 +95,17 @@ class LabReportMapperTest {
         assertThat(result.absentReason()).isEqualTo("Error");
     }
 
+    /** The two that CareBridge writes (ADR 28). "Temporarily Unknown", the official text, would help nobody. */
+    @ParameterizedTest
+    @CsvSource(nullValues = "none", value = {"unknown, none", "temp-unknown, Not known yet"})
+    void putsOurOwnReasonsInPlainWords(String code, String words) {
+        LabReport.Result result = result("""
+                "dataAbsentReason": {"coding": [{"code": "%s", "display": "Something",
+                    "system": "http://terminology.hl7.org/CodeSystem/data-absent-reason"}]}""".formatted(code));
+
+        assertThat(result.absentReason()).isEqualTo(words);
+    }
+
     @Test
     void keepsAReferenceToAResultThatIsNotThere() {
         LabReport report = LabReportMapper.toReport(

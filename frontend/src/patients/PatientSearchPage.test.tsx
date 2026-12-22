@@ -118,6 +118,17 @@ describe('the results', () => {
     expect(within(row!).getByText('None')).toBeVisible()
   })
 
+  test('show an old record without a name and with an unknown gender', async () => {
+    const old = aPatient({ name: null, gender: 'unknown', replaced: true })
+    const app = openApp('/patients', serve({ patients: [old], hasMore: false }))
+
+    await searchByName(app, 'E')
+
+    const [, row] = await screen.findAllByRole('row')
+    expect(row).toHaveTextContent('No name recorded Replaced, do not use')
+    expect(within(row!).getByText('Unknown')).toHaveClass('unknown')
+  })
+
   test.each([
     ['the FHIR server is unavailable', () => new Response(null, { status: 503 }), 'CareBridge itself is running'],
     ['CareBridge cannot be reached', () => Promise.reject(new TypeError('Failed to fetch')), 'CareBridge could not be reached'],
