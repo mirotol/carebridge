@@ -244,6 +244,7 @@ becomes:
 ```json
 {
   "resourceType": "Patient",
+  "meta": { "profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"] },
   "identifier": [
     {
       "type": {
@@ -285,6 +286,12 @@ becomes:
 ```
 
 The FHIR server assigns the resource IDs, so `Patient/1000` will differ.
+
+`meta.profile` says that the patient follows the [US Core
+6.1.0](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) profile. CareBridge checks that
+first. A patient without a name or a gender does not follow it, and is written without the claim and with the warning
+`PROFILE_NOT_MET`. The profile for visits demands a type, which comes from PV1-4. This visit has none, so it claims
+nothing. [ADR 27](../adr/0027-claim-us-core-only-after-checking-it.md) has the rules.
 
 The same patient goes home in [`adt-a03-discharge.hl7`](../../fixtures/hl7/adt-a03-discharge.hl7). Only the end of the
 visit is new:
