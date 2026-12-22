@@ -101,7 +101,8 @@ public class PatientMergeWriter {
             return List.of(SURVIVOR_RETIRED);
         }
         if (survivor != null && isDone(survivor, retired)) {
-            return List.of();
+            // An earlier attempt may have been cut short before it came to this.
+            return resources.takeBackFalseClaim(survivor, "PID");
         }
         if (retired.size() > 1) {
             return List.of(SEVERAL_RETIRED);
@@ -120,10 +121,16 @@ public class PatientMergeWriter {
             throw new UnknownPatientException();
         }
         // Somebody with both numbers is one patient already.
-        if (!isSame(source, survivor)) {
-            merge(source, survivor, merge.survivingNumber());
+        if (isSame(source, survivor)) {
+            return List.of();
         }
-        return List.of();
+        merge(source, survivor, merge.survivingNumber());
+        // The server has added the identifiers of the retired patient. Another system may have written one that breaks
+        // US Core, and the survivor would still claim to follow it.
+        return resources.find(Patient.class, Patient.IDENTIFIER, merge.survivingNumber()).stream()
+                .filter(merged -> isSame(merged, survivor))
+                .flatMap(merged -> resources.takeBackFalseClaim(merged, "PID").stream())
+                .toList();
     }
 
     /** Whether the server has merged the retired patient into this one. It then finds both by the retired number. */

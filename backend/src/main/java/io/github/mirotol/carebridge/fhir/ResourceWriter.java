@@ -177,17 +177,44 @@ class ResourceWriter {
             return;
         }
         validate(writes, after, location);
-        writes.transaction().addEntry().setResource(after).getRequest()
+        addUpdate(writes, after, before.getMeta().getVersionId());
+    }
+
+    /**
+     * Takes back the claim of US Core if it is not true any more, for a resource that the server has changed by itself.
+     * Writes nothing else, and nothing at all if there is no claim or if it is true.
+     *
+     * @param resource as it is on the server now
+     * @param location as in {@link #addCreate}
+     * @return what somebody should know
+     */
+    List<MessageIssue> takeBackFalseClaim(Resource resource, String location) {
+        var writes = new PendingWrites();
+        validator.removeFalseClaim(resource).ifPresent(places -> {
+            writes.warn(profileNotMet(resource, location, places));
+            addUpdate(writes, resource, resource.getMeta().getVersionId());
+        });
+        send(writes);
+        return writes.warnings();
+    }
+
+    /** @param version refuses the update if the resource is no longer the version that we read */
+    private static void addUpdate(PendingWrites writes, Resource resource, String version) {
+        writes.transaction().addEntry().setResource(resource).getRequest()
                 .setMethod(HTTPVerb.PUT)
-                .setUrl(after.fhirType() + "/" + after.getIdElement().getIdPart())
-                // Refuses the update if the resource is no longer the version that we read.
-                .setIfMatch("W/\"" + before.getMeta().getVersionId() + "\"");
+                .setUrl(resource.fhirType() + "/" + resource.getIdElement().getIdPart())
+                .setIfMatch("W/\"" + version + "\"");
     }
 
     private void validate(PendingWrites writes, Resource resource, String location) {
-        validator.validate(resource).ifPresent(places -> writes.warn(MessageIssue.warning(PROFILE_NOT_MET, location,
+        validator.validate(resource)
+                .ifPresent(places -> writes.warn(profileNotMet(resource, location, places)));
+    }
+
+    private static MessageIssue profileNotMet(Resource resource, String location, String places) {
+        return MessageIssue.warning(PROFILE_NOT_MET, location,
                 "The FHIR " + resource.fhirType() + " was written, but without the claim that it follows US Core, "
-                        + "because it breaks a rule of that profile at " + places)));
+                        + "because it breaks a rule of that profile at " + places);
     }
 
     /** Writes everything or nothing. Does nothing if there is nothing to write. */
