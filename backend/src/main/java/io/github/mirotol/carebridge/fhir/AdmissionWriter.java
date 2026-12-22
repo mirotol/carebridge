@@ -106,12 +106,12 @@ public class AdmissionWriter {
     private Reference addPatient(PendingWrites writes, AdmissionChanges changes, List<Patient> known) {
         if (known.isEmpty()) {
             var patient = new Patient();
-            changes.applyTo(patient);
+            changes.applyTo(patient).forEach(writes::warn);
             return resources.addCreate(writes, patient, "PID", samePerson(patient, changes.medicalRecordNumber()));
         }
         Patient patient = known.getFirst();
         Patient before = patient.copy();
-        changes.applyTo(patient);
+        changes.applyTo(patient).forEach(writes::warn);
         resources.addUpdateIfChanged(writes, before, patient, "PID");
         return referenceTo(patient);
     }

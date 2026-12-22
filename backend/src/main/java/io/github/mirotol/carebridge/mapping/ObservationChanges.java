@@ -51,11 +51,18 @@ public record ObservationChanges(
      */
     public void applyTo(
             Observation observation, ObservationStatus newStatus, Reference patient, Reference encounter) {
+        Observation before = observation.copy();
         observation.setStatus(newStatus);
-        if (newStatus == ObservationStatus.ENTEREDINERROR) {
-            // Somebody may have acted on the result, so everybody must still be able to see what it said.
-            return;
+        // Somebody may have acted on a withdrawn result, so everybody must still be able to see what it said.
+        if (newStatus != ObservationStatus.ENTEREDINERROR) {
+            applyFields(observation, patient, encounter);
+            explainMissingValue(observation, before);
+        } else if (!observation.equalsDeep(before) && lacksReason(observation)) {
+            observation.setDataAbsentReason(MissingValues.unknown());
         }
+    }
+
+    private void applyFields(Observation observation, Reference patient, Reference encounter) {
         if (observation.getIdentifier().stream().noneMatch(known -> Identifiers.isSame(known, identifier))) {
             observation.addIdentifier(Identifiers.toIdentifier(identifier));
         }
@@ -69,10 +76,45 @@ public record ObservationChanges(
             observation.addCategory(new CodeableConcept(category.copy()));
         }
         applyContentTo(observation);
-        if (newStatus == ObservationStatus.CANCELLED) {
+        if (observation.getStatus() == ObservationStatus.CANCELLED) {
             // There will be no result, so a preliminary one must not look as if it still counted.
             clearOutcome(observation);
         }
+    }
+
+    /**
+     * US Core demands a value or a reason why there is none, and FHIR allows the reason only without a value. A reason
+     * from another system says more than ours, so it stays until there is a value or another flag. If the message
+     * changes nothing else, a missing reason is not added.
+     *
+     * @see <a href="https://hl7.org/fhir/R4/observation.html#invs">Observation, rule obs-6</a>
+     */
+    private static void explainMissingValue(Observation observation, Observation before) {
+        if (observation.hasValue()) {
+            observation.setDataAbsentReason(null);
+            return;
+        }
+        if (observation.equalsDeep(before)) {
+            return;
+        }
+        CodeableConcept known = observation.getDataAbsentReason();
+        boolean hasOtherFlag = observation.hasInterpretation()
+                && !Base.compareDeep(before.getInterpretation(), observation.getInterpretation(), true);
+        if (hasOtherFlag || MissingValues.isUnknown(known) || MissingValues.isNotKnownYet(known)) {
+            observation.setDataAbsentReason(null);
+        }
+        if (lacksReason(observation)) {
+            // For the others we cannot tell more. X says "cannot be obtained", which is not the same as "not
+            // performed", and a flag alone does not say why the value was left out.
+            observation.setDataAbsentReason(observation.getStatus() == ObservationStatus.REGISTERED
+                    ? MissingValues.notKnownYet() : MissingValues.unknown());
+        }
+    }
+
+    /** The parts of a result can have the values instead. CareBridge writes none, but another system may. */
+    private static boolean lacksReason(Observation observation) {
+        return !observation.hasValue() && !observation.hasDataAbsentReason()
+                && !observation.hasComponent() && !observation.hasHasMember();
     }
 
     /**
@@ -118,8 +160,6 @@ public record ObservationChanges(
     private void replaceOutcome(Observation observation) {
         clearOutcome(observation);
         observation.setValue(value instanceof FieldValue.Present<Type>(var newValue) ? newValue.copy() : null);
-        // FHIR allows a reason for a missing value only if there is none.
-        observation.setDataAbsentReason(null);
         interpretation.forEach(flag -> observation.addInterpretation(new CodeableConcept(flag.copy())));
         if (referenceRange instanceof FieldValue.Present<String>(var text)) {
             observation.addReferenceRange().setText(text);

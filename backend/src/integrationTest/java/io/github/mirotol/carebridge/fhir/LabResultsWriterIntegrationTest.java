@@ -569,16 +569,20 @@ class LabResultsWriterIntegrationTest {
         existingVisit("cancel", existingPatient("cancel"));
         writer.write(results("cancel", orderWithStatus("P", "cancel", result(1, "5.10", "P"))));
 
-        // US Core wants a reason if there is no value.
-        assertThat(writer.write(results("cancel", orderWithStatus("X", "cancel", withoutValue(1, "X")))))
-                .singleElement()
-                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.PROFILE_NOT_MET, "OBX[1]"));
-        assertThat(claimsOf(onlyResult("cancel", 1))).isEmpty();
+        LabResultsChanges cancellation = results("cancel", orderWithStatus("X", "cancel", withoutValue(1, "X")));
+        for (int i = 0; i < 2; i++) {
+            assertThat(writer.write(cancellation)).isEmpty();
+            assertThat(onlyResult("cancel", 1).getMeta().getVersionId()).isEqualTo("2");
+        }
+        // US Core wants a reason if there is no value, and FHIR allows one only then.
+        assertThat(onlyResult("cancel", 1).getDataAbsentReason().getCodingFirstRep().getCode()).isEqualTo("unknown");
+        assertThat(claimsOf(onlyResult("cancel", 1))).containsExactly(LAB_RESULT_PROFILE);
         assertReport("cancel", DiagnosticReportStatus.CANCELLED, 2);
         assertThat(writer.write(results("cancel", order("cancel", result(1, "5.30"))))).isEmpty();
 
         assertThat(historyOf(onlyResult("cancel", 1))).containsExactly("preliminary 5.10", "cancelled", "final 5.30");
         assertReport("cancel", DiagnosticReportStatus.FINAL, 3);
+        assertThat(onlyResult("cancel", 1).hasDataAbsentReason()).isFalse();
         assertThat(claimsOf(onlyResult("cancel", 1))).containsExactly(LAB_RESULT_PROFILE);
     }
 

@@ -56,9 +56,6 @@ enum UsCoreProfile {
      */
     static boolean isMeantFor(Resource resource) {
         return switch (resource) {
-            // The profile demands a type, and most messages have none. Until we write that it is missing, every
-            // admission would get the same warning.
-            case Encounter visit -> visit.hasType();
             case DiagnosticReport report -> has(report.getCategory(), ServiceSectionCodes.laboratory());
             case Observation result -> has(result.getCategory(), LabResultsMapper.laboratory());
             default -> ofType(resource) != null;

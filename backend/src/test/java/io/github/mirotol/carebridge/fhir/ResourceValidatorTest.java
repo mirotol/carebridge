@@ -125,13 +125,13 @@ class ResourceValidatorTest {
         assertThat(claimsOf(patient)).isEmpty();
     }
 
-    /** Most messages have no type, and nobody can do anything about a warning on each of them. */
+    /** CareBridge writes a type for every visit, and says so if it is unknown (ADR 28). */
     @Test
-    void saysNothingAboutAVisitWithoutAType() {
+    void reportsAVisitWithoutAType() {
         Encounter visit = visit();
         claim(visit, US_CORE + "us-core-encounter");
 
-        assertThat(VALIDATOR.validate(visit)).isEmpty();
+        assertThat(VALIDATOR.validate(visit)).contains("Encounter");
         assertThat(claimsOf(visit)).isEmpty();
     }
 

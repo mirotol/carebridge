@@ -85,11 +85,21 @@ public record VisitChanges(
 
     /**
      * Returns what somebody should know. If it is an error, the message contradicts what is known about the visit,
-     * and the encounter must not be written.
+     * and the encounter must not be written. If the message changes anything, a type that is still missing is then
+     * marked as unknown. Nobody is warned about that, because many senders never fill PV1-4.
      *
      * @param parts what is not outdated. The visit itself is its number, patient, class, type and start
      */
     public List<MessageIssue> applyTo(Encounter encounter, Reference patient, Set<AdmissionPart> parts) {
+        Encounter before = encounter.copy();
+        List<MessageIssue> issues = applyParts(encounter, patient, parts);
+        if (!encounter.equalsDeep(before)) {
+            MissingValues.fillIn(encounter);
+        }
+        return issues;
+    }
+
+    private List<MessageIssue> applyParts(Encounter encounter, Reference patient, Set<AdmissionPart> parts) {
         EncounterStatus known = encounter.getStatus();
         boolean visit = parts.contains(AdmissionPart.VISIT);
         boolean saysWhetherItTakesPlace = parts.contains(AdmissionPart.TAKES_PLACE) && saysWhetherItTakesPlace();

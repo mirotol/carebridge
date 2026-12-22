@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
 import org.hl7.fhir.r4.model.HumanName;
 
 import io.github.mirotol.carebridge.hl7.Admission;
@@ -34,12 +35,17 @@ public final class AdmissionMapper {
     public static MappedAdmission map(Admission admission, Instant receivedAt) {
         var issues = new ArrayList<MessageIssue>();
         TimeRange recordedAt = RecordedTimes.toRange(admission.recordedAt(), admission.timeZone(), receivedAt, issues);
+        FieldValue<AdministrativeGender> gender = code(admission.administrativeSex(), GenderCodes::toGender, issues,
+                "PID-8", "The administrative sex is not in HL7 table 0001, so it was not used. A gender that was known "
+                        + "stays as it was");
+        boolean genderNotUnderstood =
+                admission.administrativeSex() instanceof FieldValue.Present && gender instanceof FieldValue.Absent;
         var changes = new AdmissionChanges(
                 admission.medicalRecordNumber(),
                 name(admission.name()),
                 BirthDates.toDate(admission.birthDate(), issues),
-                code(admission.administrativeSex(), GenderCodes::toGender, issues, "PID-8",
-                        "The administrative sex is not in HL7 table 0001, so the gender was left as it was"),
+                gender,
+                genderNotUnderstood,
                 visit(admission, issues));
         return new MappedAdmission(issues.stream().anyMatch(MessageIssue::isError) ? null : changes, recordedAt, issues);
     }
