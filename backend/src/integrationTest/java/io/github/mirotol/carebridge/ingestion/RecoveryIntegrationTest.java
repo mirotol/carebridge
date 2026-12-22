@@ -488,6 +488,61 @@ class RecoveryIntegrationTest {
     }
 
     @Test
+    void opensAVisitAgainWhenItsDischargeIsCancelled() {
+        intake.receive(admissionAt("0800", "CANCEL", "CANCEL-1", "V-CANCEL", "Example"));
+        intake.receive(dischargeAt("0900", "CANCEL", "CANCEL-2", "V-CANCEL", "Example"));
+        assertEnded("V-CANCEL");
+
+        InboundMessage cancelled =
+                intake.receive(cancelledDischargeAt("1000", "CANCEL", "CANCEL-3", "V-CANCEL", "Example"));
+
+        assertThat(cancelled.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(cancelled.issues()).isEmpty();
+        assertOpen("V-CANCEL");
+    }
+
+    @Test
+    void doesNotEndAVisitWithALateDischargeThatWasCancelled() {
+        intake.receive(admissionAt("0800", "LATEA03", "LATEA03-1", "V-LATEA03", "Example"));
+        intake.receive(cancelledDischargeAt("1000", "LATEA03", "LATEA03-3", "V-LATEA03", "Example"));
+
+        InboundMessage late = intake.receive(dischargeAt("0900", "LATEA03", "LATEA03-2", "V-LATEA03", "Example"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1", "PV1-45");
+        assertOpen("V-LATEA03");
+    }
+
+    /** The patient was discharged again after the first discharge had been cancelled. */
+    @Test
+    void doesNotReopenAVisitWithALateCancellationOfAnEarlierDischarge() {
+        intake.receive(admissionAt("0800", "LATEA13", "LATEA13-1", "V-LATEA13", "Example"));
+        intake.receive(dischargeAt("1100", "LATEA13", "LATEA13-3", "V-LATEA13", "Example"));
+
+        InboundMessage late =
+                intake.receive(cancelledDischargeAt("1000", "LATEA13", "LATEA13-2", "V-LATEA13", "Example"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1", "PV1-45");
+        assertEnded("V-LATEA13");
+    }
+
+    /** The update says nothing about the end, so it does not stand in the way of the cancellation. */
+    @Test
+    void reopensAVisitWithACancellationThatArrivesAfterANewerUpdate() {
+        intake.receive(dischargeAt("0900", "BEHIND", "BEHIND-1", "V-BEHIND", "Maiden"));
+        intake.receive(updateAt("1100", "BEHIND", "BEHIND-3", "V-BEHIND", "Married"));
+        assertEnded("V-BEHIND");
+
+        InboundMessage late = intake.receive(cancelledDischargeAt("1000", "BEHIND", "BEHIND-2", "V-BEHIND", "Maiden"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        assertThat(familyNameOf("BEHIND")).isEqualTo("Married");
+        assertOpen("V-BEHIND");
+    }
+
+    @Test
     void restartsAFailedDischargeForItsEndAfterANewerUpdate() throws IOException {
         intake.receive(admissionAt("0800", "RESUME", "RESUME-1", "V-RESUME", "Maiden"));
         InboundMessage discharge = receiveDuringOutage(dischargeAt("0900", "RESUME", "RESUME-2", "V-RESUME", "Maiden"));
@@ -574,16 +629,29 @@ class RecoveryIntegrationTest {
     }
 
     @Test
-    void checksWhomAnUpdateOrADischargeIsAbout() {
+    void createsThePatientAndAnOpenVisitFromACancelledDischarge() {
+        InboundMessage cancelled =
+                intake.receive(cancelledDischargeAt("1000", "UNSEENA13", "UNSEENA13", "V-UNSEENA13", "Example"));
+
+        assertThat(cancelled.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(cancelled.issues()).isEmpty();
+        assertThat(familyNameOf("UNSEENA13")).isEqualTo("Example");
+        assertOpen("V-UNSEENA13");
+    }
+
+    @Test
+    void checksWhomAMessageAboutAKnownVisitIsAbout() {
         intake.receive(admissionAt("0800", "CHECKED", "CHECKED-1", "V-CHECKED", "Example"));
         intake.receive(admissionAt("0800", "OWNER", "OWNER-1", "V-OWNER", "Owner"));
         List<byte[]> otherBirthDate = List.of(
                 updateAt("1000", "CHECKED", "CHECKED-2", "V-CHECKED", "Other"),
                 withoutVisit(updateAt("1000", "CHECKED", "CHECKED-3", "V-CHECKED", "Other")),
-                dischargeAt("1000", "CHECKED", "CHECKED-4", "V-CHECKED", "Other"));
+                dischargeAt("1000", "CHECKED", "CHECKED-4", "V-CHECKED", "Other"),
+                cancelledDischargeAt("1000", "CHECKED", "CHECKED-7", "V-CHECKED", "Other"));
         List<byte[]> otherVisit = List.of(
                 updateAt("1000", "CHECKED", "CHECKED-5", "V-OWNER", "Other"),
-                dischargeAt("1000", "CHECKED", "CHECKED-6", "V-OWNER", "Other"));
+                dischargeAt("1000", "CHECKED", "CHECKED-6", "V-OWNER", "Other"),
+                cancelledDischargeAt("1000", "CHECKED", "CHECKED-8", "V-OWNER", "Other"));
 
         for (byte[] message : otherBirthDate) {
             InboundMessage rejected = intake.receive(
@@ -757,6 +825,12 @@ class RecoveryIntegrationTest {
         assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
     }
 
+    private static void assertOpen(String visitNumber) {
+        Encounter visit = visit(visitNumber);
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.INPROGRESS);
+        assertThat(visit.getPeriod().hasEnd()).isFalse();
+    }
+
     private static Encounter visit(String visitNumber) {
         List<Encounter> visits = find(Encounter.class, "https://hospital-a.example/visit|" + visitNumber);
         assertThat(visits).hasSize(1);
@@ -866,6 +940,14 @@ class RecoveryIntegrationTest {
         return text(admissionAt(recordedAt, recordNumber, name, visitNumber, familyName))
                 .replace("ADT^A01^ADT_A01", "ADT^A03^ADT_A03")
                 .replace("|202612190815\r", "|202612190815|202612191640\r")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** The same for a cancelled discharge. It does not mention the end, because the event says enough. */
+    private static byte[] cancelledDischargeAt(
+            String recordedAt, String recordNumber, String name, String visitNumber, String familyName) {
+        return text(admissionAt(recordedAt, recordNumber, name, visitNumber, familyName))
+                .replace("ADT^A01^ADT_A01", "ADT^A13^ADT_A01")
                 .getBytes(StandardCharsets.US_ASCII);
     }
 

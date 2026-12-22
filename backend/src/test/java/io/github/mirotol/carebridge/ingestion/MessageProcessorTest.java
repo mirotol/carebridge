@@ -68,6 +68,8 @@ class MessageProcessorTest {
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A08|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] DISCHARGE_PAYLOAD =
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A03|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CANCELLED_DISCHARGE_PAYLOAD =
+            "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A13|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] LAB_PAYLOAD =
             "MSH|^~\\&|LAB1|HOSP_A|||||ORU^R01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final Instant RECEIVED = Instant.parse("2026-12-19T13:30:00Z");
@@ -259,15 +261,17 @@ class MessageProcessorTest {
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, UPDATE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, DISCHARGE_PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, CANCELLED_DISCHARGE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, LAB_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, new byte[] {1}));
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages, times(5)).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        verify(messages, times(6)).recordFailure(any(), anyBoolean(), any(), issues.capture());
         assertThat(issues.getAllValues()).extracting(all -> all.getFirst().description()).containsExactly(
                 "The admission could not be written to the FHIR server",
                 "The patient update could not be written to the FHIR server",
                 "The discharge could not be written to the FHIR server",
+                "The cancelled discharge could not be written to the FHIR server",
                 "The lab results could not be written to the FHIR server",
                 "The message could not be written to the FHIR server");
     }
@@ -399,7 +403,7 @@ class MessageProcessorTest {
 
     /** A message that says nothing about the end must not overtake one that does. */
     @ParameterizedTest
-    @EnumSource(value = MessageType.class, names = {"ADMISSION", "PATIENT_UPDATE", "DISCHARGE"})
+    @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = "LAB_RESULTS")
     void comparesTheEndOnlyIfTheMessageSaysSomethingAboutIt(MessageType type) {
         List<FieldValue<String>> ends = List.of(
                 new Absent<>(), new FieldValue.Deleted<>(), new Present<>("202612191640"));
@@ -411,7 +415,8 @@ class MessageProcessorTest {
 
             processor.process(FIRST);
 
-            List<String> keys = type == MessageType.DISCHARGE || !(end instanceof Absent)
+            boolean isAboutTheEnd = type == MessageType.DISCHARGE || type == MessageType.DISCHARGE_CANCELLED;
+            List<String> keys = isAboutTheEnd || !(end instanceof Absent)
                     ? List.of(PATIENT, VISIT, END)
                     : List.of(PATIENT, VISIT);
             verify(messages).recordReading(eq(FIRST), eq(type), eq("hospital-a"), eq("MSG1"),
@@ -439,7 +444,7 @@ class MessageProcessorTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = MessageType.class, names = {"ADMISSION", "PATIENT_UPDATE", "DISCHARGE"})
+    @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = "LAB_RESULTS")
     void tellsTheOperatorIfAPatientHasDisappeared(MessageType type) {
         parses(admission(type, "I", new Absent<>()));
         isReadable();

@@ -23,7 +23,8 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
  * What a message changes about one visit, in FHIR terms. See {@link AdmissionChanges}. Its end is a part of its own:
  * see {@link AdmissionPart#END}.
  *
- * @param dischargedAt  the end of the visit, from PV1-45, or from EVN-6 in a discharge without PV1-45
+ * @param dischargedAt  the end of the visit, from PV1-45, or from EVN-6 in a discharge without PV1-45. A
+ *                      cancelled discharge always removes it
  * @param dischargeField the field that {@code dischargedAt} comes from, for what is said about it
  * @param isDischarge   whether the message itself reports the end of the visit, even if it does not say when that was
  */

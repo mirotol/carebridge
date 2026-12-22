@@ -30,7 +30,7 @@ final class AdmissionReader {
     /**
      * Adds to the issues whatever is wrong. If it adds any, the result is null or incomplete.
      *
-     * @param type an update has the same structure as an admission, and a discharge has its own
+     * @param type only a discharge has a structure of its own. The others have that of an admission
      */
     static Admission read(Message parsed, MessageType type, Hl7Properties.Source source, List<MessageIssue> issues)
             throws HL7Exception {

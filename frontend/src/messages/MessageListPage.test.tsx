@@ -47,13 +47,14 @@ async function findRow(controlId: string) {
 }
 
 test('says what kind of message each one is', async () => {
-  const types = ['ADMISSION', 'PATIENT_UPDATE', 'DISCHARGE', 'LAB_RESULTS', null] as const
+  const types = ['ADMISSION', 'PATIENT_UPDATE', 'DISCHARGE', 'DISCHARGE_CANCELLED', 'LAB_RESULTS', null] as const
   const messages = types.map((type) => aMessage({ id: `${type}`, controlId: `${type}`, type }))
   openApp('/messages', () => ({ messages, nextCursor: null }))
 
   expect(await findRow('ADMISSION')).toHaveTextContent('Admission')
   expect(await findRow('PATIENT_UPDATE')).toHaveTextContent('Patient update')
   expect(await findRow('DISCHARGE')).toHaveTextContent('Discharge')
+  expect(await findRow('DISCHARGE_CANCELLED')).toHaveTextContent('Discharge cancelled')
   expect(await findRow('LAB_RESULTS')).toHaveTextContent('Lab results')
   expect(await findRow('null')).toHaveTextContent('Unknown type')
 })
