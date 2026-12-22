@@ -17,7 +17,13 @@ export interface MessageIssue {
   description: string
 }
 
-export type MessageType = 'ADMISSION' | 'PATIENT_UPDATE' | 'DISCHARGE' | 'DISCHARGE_CANCELLED' | 'LAB_RESULTS'
+export type MessageType =
+  | 'ADMISSION'
+  | 'PATIENT_UPDATE'
+  | 'DISCHARGE'
+  | 'DISCHARGE_CANCELLED'
+  | 'ADMISSION_CANCELLED'
+  | 'LAB_RESULTS'
 
 export interface InboundMessage {
   id: string

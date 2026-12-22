@@ -15,6 +15,9 @@ public enum MessageType {
     /** The patient, and a visit that has not ended after all. Used like an admission. */
     DISCHARGE_CANCELLED(true),
 
+    /** The patient, and a visit that does not take place after all. Used like an admission. */
+    ADMISSION_CANCELLED(true),
+
     /** One or more orders. They are used together or not at all. */
     LAB_RESULTS(false);
 

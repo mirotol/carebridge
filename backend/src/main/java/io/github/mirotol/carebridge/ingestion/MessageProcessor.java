@@ -2,8 +2,11 @@ package io.github.mirotol.carebridge.ingestion;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
@@ -71,6 +74,8 @@ class MessageProcessor {
     private static final MessageIssue END_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED, "PV1-45",
             "A newer message has already said whether this visit has ended, so what this one says about that was "
                     + "not used");
+    private static final MessageIssue CANCELLATION_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED,
+            "EVN", "A newer message has already said whether this visit takes place, so this one did not cancel it");
 
     /** Every key starts with its kind, so that different kinds never share one. This one needs nothing else. */
     static final String PATIENT_KEY = "patient";
@@ -126,14 +131,14 @@ class MessageProcessor {
                     parsed.source(), parsed.controlId(), null, parsed.issues()).message();
             case Admission admission -> {
                 MappedAdmission mapped = AdmissionMapper.map(admission, claim.receivedAt());
-                List<String> keys = keysOf(admission);
+                Map<AdmissionPart, String> keys = keysOf(admission);
                 // There are no changes if the mapping found an error. The message is then recorded as rejected
                 // and the writer never runs.
                 yield recordAndWrite(claim, admission.type(), parsed,
-                        new PatientWrites(key(admission.medicalRecordNumber()), keys, mapped.recordedAt()),
-                        mapped.issues(), overtaken -> writeAdmission(mapped.changes(), overtaken,
-                                // Only an update can be approved. The type is checked before, and again here.
-                                claim.birthDateApproved() && admission.type() == MessageType.PATIENT_UPDATE));
+                        new PatientWrites(key(admission.medicalRecordNumber()), List.copyOf(keys.values()),
+                                mapped.recordedAt()),
+                        mapped.issues(), overtaken -> writeAdmission(admission.type(), mapped.changes(), keys,
+                                overtaken, claim.birthDateApproved()));
             }
             case LabResults results -> {
                 MappedLabResults mapped = LabResultsMapper.map(results, units::isValid);
@@ -149,53 +154,73 @@ class MessageProcessor {
     }
 
     /** @param birthDateApproved whether a supervisor has let this attempt replace a contradicting birth date */
-    private List<MessageIssue> writeAdmission(
-            AdmissionChanges changes, Set<String> overtaken, boolean birthDateApproved) {
-        var parts = EnumSet.allOf(AdmissionPart.class);
+    private List<MessageIssue> writeAdmission(MessageType type, AdmissionChanges changes,
+            Map<AdmissionPart, String> keys, Set<String> overtaken, boolean birthDateApproved) {
+        var parts = EnumSet.noneOf(AdmissionPart.class);
+        keys.forEach((part, key) -> {
+            if (!overtaken.contains(key)) {
+                parts.add(part);
+            }
+        });
         var warnings = new ArrayList<MessageIssue>();
-        if (overtaken.contains(PATIENT_KEY)) {
-            parts.remove(AdmissionPart.PATIENT);
-            warnings.add(PATIENT_SUPERSEDED);
-        }
-        if (changes.visit() != null && overtaken.contains(visitKey(changes.visit().visitNumber()))) {
-            parts.remove(AdmissionPart.VISIT);
-            warnings.add(VISIT_SUPERSEDED);
-        }
-        if (changes.visit() == null || !changes.visit().saysEnd()) {
-            parts.remove(AdmissionPart.END);
-        } else if (overtaken.contains(endKey(changes.visit().visitNumber()))) {
-            parts.remove(AdmissionPart.END);
-            warnings.add(END_SUPERSEDED);
+        for (AdmissionPart part : keys.keySet()) {
+            if (!parts.contains(part)) {
+                supersededIssue(type, part, parts).ifPresent(warnings::add);
+            }
         }
         // Also if nothing is left to write, because the checks can still find something wrong.
-        return join(warnings, birthDateApproved
+        // Only an update can be approved. The type is checked before, and again here.
+        return join(warnings, birthDateApproved && type == MessageType.PATIENT_UPDATE
                 ? admissionWriter.writeWithApprovedBirthDate(changes, parts)
                 : admissionWriter.write(changes, parts));
     }
 
+    /** What the operator should know about a part that was left out, if anything was lost by it. */
+    private static Optional<MessageIssue> supersededIssue(
+            MessageType type, AdmissionPart leftOut, Set<AdmissionPart> parts) {
+        return switch (leftOut) {
+            case PATIENT -> Optional.of(PATIENT_SUPERSEDED);
+            case VISIT -> Optional.of(VISIT_SUPERSEDED);
+            // A cancelled visit has no end, whatever a newer message said about it.
+            case END -> type == MessageType.ADMISSION_CANCELLED && parts.contains(AdmissionPart.TAKES_PLACE)
+                    ? Optional.empty()
+                    : Optional.of(END_SUPERSEDED);
+            // Whoever wrote this has also written the visit, so an admission has its warning already.
+            case TAKES_PLACE -> type == MessageType.ADMISSION_CANCELLED
+                    ? Optional.of(CANCELLATION_SUPERSEDED)
+                    : Optional.empty();
+            case DISCHARGE -> Optional.empty();
+        };
+    }
+
     /**
-     * The patient, the visit and its end are compared on their own. Only a message that says something about the end
-     * writes it, so that an update with an empty PV1-45, which says nothing about it, cannot overtake a discharge.
+     * The parts that a message has, each with the key that it is compared by. A message has only the parts that it says
+     * something about, so that an update with an empty PV1-45, which says nothing about the end, cannot overtake a
+     * discharge. In the order of {@link AdmissionPart}.
      */
-    private static List<String> keysOf(Admission admission) {
+    private static Map<AdmissionPart, String> keysOf(Admission admission) {
+        var keys = new EnumMap<AdmissionPart, String>(AdmissionPart.class);
+        keys.put(AdmissionPart.PATIENT, PATIENT_KEY);
         if (admission.visitNumber() == null) {
-            return List.of(PATIENT_KEY);
+            return keys;
         }
-        boolean saysEnd = switch (admission.type()) {
-            case DISCHARGE, DISCHARGE_CANCELLED -> true;
+        String visit = key(admission.visitNumber());
+        MessageType type = admission.type();
+        keys.put(AdmissionPart.VISIT, "visit " + visit);
+        boolean saysEnd = switch (type) {
+            case DISCHARGE, DISCHARGE_CANCELLED, ADMISSION_CANCELLED -> true;
             default -> !(admission.dischargedAt() instanceof FieldValue.Absent);
         };
-        return saysEnd
-                ? List.of(PATIENT_KEY, visitKey(admission.visitNumber()), endKey(admission.visitNumber()))
-                : List.of(PATIENT_KEY, visitKey(admission.visitNumber()));
-    }
-
-    private static String visitKey(AssignedIdentifier visitNumber) {
-        return "visit " + key(visitNumber);
-    }
-
-    private static String endKey(AssignedIdentifier visitNumber) {
-        return "end " + key(visitNumber);
+        if (saysEnd) {
+            keys.put(AdmissionPart.END, "end " + visit);
+        }
+        if (type == MessageType.ADMISSION || type == MessageType.ADMISSION_CANCELLED) {
+            keys.put(AdmissionPart.TAKES_PLACE, "takes-place " + visit);
+        }
+        if (type == MessageType.DISCHARGE || type == MessageType.ADMISSION_CANCELLED) {
+            keys.put(AdmissionPart.DISCHARGE, "discharge " + visit);
+        }
+        return keys;
     }
 
     /** The system is a URI that we configured and has no "|", so two identifiers never give the same key. */
@@ -274,6 +299,7 @@ class MessageProcessor {
             case PATIENT_UPDATE -> "The patient update";
             case DISCHARGE -> "The discharge";
             case DISCHARGE_CANCELLED -> "The cancelled discharge";
+            case ADMISSION_CANCELLED -> "The cancelled admission";
             case LAB_RESULTS -> "The lab results";
         };
     }

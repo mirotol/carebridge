@@ -70,6 +70,8 @@ class MessageProcessorTest {
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A03|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CANCELLED_DISCHARGE_PAYLOAD =
             "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A13|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CANCELLED_ADMISSION_PAYLOAD =
+            "MSH|^~\\&|ADT1|HOSP_A|||||ADT^A11|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] LAB_PAYLOAD =
             "MSH|^~\\&|LAB1|HOSP_A|||||ORU^R01|MSG1|P|2.5.1\r".getBytes(StandardCharsets.US_ASCII);
     private static final Instant RECEIVED = Instant.parse("2026-12-19T13:30:00Z");
@@ -84,6 +86,8 @@ class MessageProcessorTest {
     private static final String PATIENT = "patient";
     private static final String VISIT = "visit https://a.example/visit|2";
     private static final String END = "end https://a.example/visit|2";
+    private static final String TAKES_PLACE = "takes-place https://a.example/visit|2";
+    private static final String DISCHARGED = "discharge https://a.example/visit|2";
     private static final TimeRange RECORDED =
             new TimeRange(Instant.parse("2026-12-19T13:30:00Z"), Instant.parse("2026-12-19T13:31:00Z"));
 
@@ -130,7 +134,7 @@ class MessageProcessorTest {
     void writesNothingWhileAnEarlierMessageForThePatientIsUnfinished() {
         when(messages.recordReading(
                 eq(FIRST), eq(MessageType.ADMISSION), eq("hospital-a"), eq("MSG1"),
-                eq(new PatientWrites("https://a.example/mrn|1", List.of(PATIENT, VISIT), RECORDED)), any()))
+                eq(new PatientWrites("https://a.example/mrn|1", List.of(PATIENT, VISIT, TAKES_PLACE), RECORDED)), any()))
                 .thenReturn(read(MessageStatus.WAITING));
 
         assertThat(processor.process(FIRST).status()).isEqualTo(MessageStatus.WAITING);
@@ -262,16 +266,18 @@ class MessageProcessorTest {
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, UPDATE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, DISCHARGE_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, CANCELLED_DISCHARGE_PAYLOAD));
+        processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, CANCELLED_ADMISSION_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, LAB_PAYLOAD));
         processor.process(new Claim(ID, LAST.attempt() + 1, 0, RECEIVED, new byte[] {1}));
 
         ArgumentCaptor<List<MessageIssue>> issues = ArgumentCaptor.captor();
-        verify(messages, times(6)).recordFailure(any(), anyBoolean(), any(), issues.capture());
+        verify(messages, times(7)).recordFailure(any(), anyBoolean(), any(), issues.capture());
         assertThat(issues.getAllValues()).extracting(all -> all.getFirst().description()).containsExactly(
                 "The admission could not be written to the FHIR server",
                 "The patient update could not be written to the FHIR server",
                 "The discharge could not be written to the FHIR server",
                 "The cancelled discharge could not be written to the FHIR server",
+                "The cancelled admission could not be written to the FHIR server",
                 "The lab results could not be written to the FHIR server",
                 "The message could not be written to the FHIR server");
     }
@@ -375,18 +381,22 @@ class MessageProcessorTest {
     }
 
     @Test
-    void writesBothPartsOfAnAdmissionIfNothingNewerHas() {
-        assertThat(partsWrittenAfter()).containsExactly(AdmissionPart.PATIENT, AdmissionPart.VISIT);
+    void writesEveryPartOfAnAdmissionIfNothingNewerHas() {
+        assertThat(partsWrittenAfter())
+                .containsExactly(AdmissionPart.PATIENT, AdmissionPart.VISIT, AdmissionPart.TAKES_PLACE);
 
         verify(messages).recordSuccess(FIRST, List.of(WARNING));
     }
 
     @Test
     void leavesOutThePartsThatANewerMessageHasWritten() {
-        assertThat(partsWrittenAfter(PATIENT)).containsExactly(AdmissionPart.VISIT);
+        assertThat(partsWrittenAfter(PATIENT)).containsExactly(AdmissionPart.VISIT, AdmissionPart.TAKES_PLACE);
         assertWarningsAbout("PID");
 
-        assertThat(partsWrittenAfter(VISIT)).containsExactly(AdmissionPart.PATIENT);
+        assertThat(partsWrittenAfter(VISIT)).containsExactly(AdmissionPart.PATIENT, AdmissionPart.TAKES_PLACE);
+        assertWarningsAbout("PV1");
+
+        assertThat(partsWrittenAfter(VISIT, TAKES_PLACE)).containsExactly(AdmissionPart.PATIENT);
         assertWarningsAbout("PV1");
     }
 
@@ -394,17 +404,36 @@ class MessageProcessorTest {
     void leavesOutAnEndThatANewerMessageHasWritten() {
         parses(admission(MessageType.DISCHARGE, "I", new Absent<>(), new Present<>("202612191640")));
 
-        assertThat(partsWrittenAfter(PATIENT, VISIT)).containsExactly(AdmissionPart.END);
+        assertThat(partsWrittenAfter(PATIENT, VISIT))
+                .containsExactly(AdmissionPart.END, AdmissionPart.DISCHARGE);
         assertWarningsAbout("PID", "PV1");
 
-        assertThat(partsWrittenAfter(END)).containsExactly(AdmissionPart.PATIENT, AdmissionPart.VISIT);
+        assertThat(partsWrittenAfter(END))
+                .containsExactly(AdmissionPart.PATIENT, AdmissionPart.VISIT, AdmissionPart.DISCHARGE);
         assertWarningsAbout("PV1-45");
     }
 
-    /** A message that says nothing about the end must not overtake one that does. */
+    /** A cancelled visit has no end, so what a newer update said about it is no loss, unless it is not cancelled. */
+    @Test
+    void saysIfANewerMessageKeepsAnAdmissionFromBeingCancelled() {
+        parses(admission(MessageType.ADMISSION_CANCELLED, "I", new Absent<>()));
+
+        assertThat(partsWrittenAfter(VISIT, END)).containsExactly(
+                AdmissionPart.PATIENT, AdmissionPart.TAKES_PLACE, AdmissionPart.DISCHARGE);
+        assertWarningsAbout("PV1");
+
+        assertThat(partsWrittenAfter(VISIT, TAKES_PLACE)).containsExactly(
+                AdmissionPart.PATIENT, AdmissionPart.END, AdmissionPart.DISCHARGE);
+        assertWarningsAbout("PV1", "EVN");
+
+        assertThat(partsWrittenAfter(PATIENT, VISIT, END, TAKES_PLACE, DISCHARGED)).isEmpty();
+        assertWarningsAbout("PID", "PV1", "PV1-45", "EVN");
+    }
+
+    /** A message must not overtake another in something that it does not mention. */
     @ParameterizedTest
     @EnumSource(value = MessageType.class, mode = EnumSource.Mode.EXCLUDE, names = "LAB_RESULTS")
-    void comparesTheEndOnlyIfTheMessageSaysSomethingAboutIt(MessageType type) {
+    void comparesOnlyWhatTheMessageSaysSomethingAbout(MessageType type) {
         List<FieldValue<String>> ends = List.of(
                 new Absent<>(), new FieldValue.Deleted<>(), new Present<>("202612191640"));
         for (FieldValue<String> end : ends) {
@@ -415,10 +444,17 @@ class MessageProcessorTest {
 
             processor.process(FIRST);
 
-            boolean isAboutTheEnd = type == MessageType.DISCHARGE || type == MessageType.DISCHARGE_CANCELLED;
-            List<String> keys = isAboutTheEnd || !(end instanceof Absent)
-                    ? List.of(PATIENT, VISIT, END)
-                    : List.of(PATIENT, VISIT);
+            boolean isEmpty = end instanceof Absent;
+            List<String> keys = switch (type) {
+                case ADMISSION -> isEmpty
+                        ? List.of(PATIENT, VISIT, TAKES_PLACE)
+                        : List.of(PATIENT, VISIT, END, TAKES_PLACE);
+                case PATIENT_UPDATE -> isEmpty ? List.of(PATIENT, VISIT) : List.of(PATIENT, VISIT, END);
+                case DISCHARGE -> List.of(PATIENT, VISIT, END, DISCHARGED);
+                case DISCHARGE_CANCELLED -> List.of(PATIENT, VISIT, END);
+                case ADMISSION_CANCELLED -> List.of(PATIENT, VISIT, END, TAKES_PLACE, DISCHARGED);
+                case LAB_RESULTS -> throw new IllegalArgumentException();
+            };
             verify(messages).recordReading(eq(FIRST), eq(type), eq("hospital-a"), eq("MSG1"),
                     eq(new PatientWrites("https://a.example/mrn|1", keys, RECORDED)), any());
         }
@@ -427,7 +463,7 @@ class MessageProcessorTest {
     /** Nobody has to do anything, so it is not a failure. The writer still looks for contradictions. */
     @Test
     void succeedsIfNothingIsLeftToWrite() {
-        assertThat(partsWrittenAfter(PATIENT, VISIT)).isEmpty();
+        assertThat(partsWrittenAfter(PATIENT, VISIT, TAKES_PLACE)).isEmpty();
         assertWarningsAbout("PID", "PV1");
     }
 

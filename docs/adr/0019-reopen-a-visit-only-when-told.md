@@ -29,14 +29,16 @@ nothing](0006-change-only-what-the-message-states.md), so the known end stays, a
 | `""` | Any | No end, and the status for the patient class. In a discharge: `finished`, without an end |
 
 So among these three messages, only `""` reopens a visit. This holds for a new admission with the same visit number too.
-HL7 has a message of its own for a discharge that was a mistake, [ADT^A13](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading17).
-Since [ADR 25](0025-take-back-a-discharge-or-an-admission.md), it has the same effect as `""`.
+HL7 has a message of its own for a discharge that was a mistake,
+[ADT^A13](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading17). Since [ADR
+25](0025-take-back-a-discharge-or-an-admission.md), it has the same effect as `""`. That decision also covers a
+cancelled admission: such a visit is `cancelled`, and the table above applies again only after a newer admission.
 
 **The end of a visit is compared as a part of its own.** [ADR 18](0018-judge-age-by-the-recorded-time.md) leaves out a
 part that a newer message has written. If the end belonged to the visit, an update recorded after the discharge, but
 arriving before it, would overtake the discharge, although its empty PV1-45 says nothing about the end. The same two
 messages would then give another result in another order. So a message writes the end only if it says something about
-it: every discharge, every cancelled discharge, and an admission or update whose PV1-45 has a time or `""`.
+it: every discharge, every cancelled discharge or admission, and an admission or update whose PV1-45 has a time or `""`.
 
 | A newer message has written | What is used |
 |---|---|

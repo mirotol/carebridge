@@ -36,7 +36,7 @@ public record MessageIssue(Severity severity, Code code, String location, String
         AMBIGUOUS_TIME,
         /** The message would silently replace or take back a result. */
         CONFLICTING_RESULT,
-        /** The status in the message does not fit what is known, so another one was used. */
+        /** The status in the message does not fit what is known. As a warning: another one was used. */
         CONFLICTING_STATUS,
         REUSED_CONTROL_ID,
         SUPERSEDED,

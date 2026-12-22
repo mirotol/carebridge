@@ -1,9 +1,13 @@
 package io.github.mirotol.carebridge.mapping;
 
+import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.CONFLICTING_STATUS;
 import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.INVALID_VALUE;
 
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.hl7.fhir.r4.model.BaseDateTimeType;
 import org.hl7.fhir.r4.model.CodeableConcept;
@@ -18,15 +22,17 @@ import ca.uhn.fhir.model.api.TemporalPrecisionEnum;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
+import io.github.mirotol.carebridge.messaging.MessageType;
 
 /**
- * What a message changes about one visit, in FHIR terms. See {@link AdmissionChanges}. Its end is a part of its own:
- * see {@link AdmissionPart#END}.
+ * What a message changes about one visit, in FHIR terms. See {@link AdmissionChanges}. Some of it can be outdated
+ * without the rest: see {@link AdmissionPart}.
  *
  * @param dischargedAt  the end of the visit, from PV1-45, or from EVN-6 in a discharge without PV1-45. A
- *                      cancelled discharge always removes it
+ *                      cancelled discharge or admission always removes it
  * @param dischargeField the field that {@code dischargedAt} comes from, for what is said about it
- * @param isDischarge   whether the message itself reports the end of the visit, even if it does not say when that was
+ * @param type          the event. A discharge ends the visit even if it does not say when that was, and only an
+ *                      admission and its cancellation say whether the visit takes place
  */
 public record VisitChanges(
         AssignedIdentifier visitNumber,
@@ -35,44 +41,96 @@ public record VisitChanges(
         FieldValue<String> admittedAt,
         FieldValue<String> dischargedAt,
         String dischargeField,
-        boolean isDischarge) {
+        MessageType type) {
+
+    private static final MessageIssue DISCHARGE_OF_CANCELLED_VISIT = MessageIssue.error(CONFLICTING_STATUS, "PV1",
+            "The admission for this visit has been cancelled, and a visit that did not take place cannot end. One of "
+                    + "the two messages is wrong. If it was the cancellation, a new admission has to come first");
+    private static final MessageIssue CANCELLATION_OF_ENDED_VISIT = MessageIssue.error(CONFLICTING_STATUS, "PV1",
+            "A newer message has already discharged the patient from this visit, and a visit that ended did take "
+                    + "place. One of the two messages is wrong");
+    private static final MessageIssue END_OF_CANCELLED_VISIT = MessageIssue.warning(CONFLICTING_STATUS, "PV1-45",
+            "The admission for this visit has been cancelled, so the discharge time was not used. If the visit took "
+                    + "place after all, the discharge has to be sent again after a new admission");
+    private static final MessageIssue REMOVED_NEWER_END = MessageIssue.warning(CONFLICTING_STATUS, "PV1-45",
+            "A newer update had a discharge time for this visit. It was removed, because this message cancels the "
+                    + "admission. If the visit took place after all, the discharge has to be sent again after a new "
+                    + "admission");
 
     /** The dates that HL7 v2 and FHIR can state are at most this long. What follows is the time. */
     private static final int LENGTH_OF_DATE = "YYYY-MM-DD".length();
 
     /** Whether the message says anything about the end. If it does not, it cannot overtake one that does. */
     public boolean saysEnd() {
-        return isDischarge || !(dischargedAt instanceof FieldValue.Absent);
+        return isDischarge() || !(dischargedAt instanceof FieldValue.Absent);
     }
 
-    /** Applies both parts. */
+    /** Whether the message says that the visit takes place, or that it does not. */
+    public boolean saysWhetherItTakesPlace() {
+        return type == MessageType.ADMISSION || cancelsAdmission();
+    }
+
+    private boolean isDischarge() {
+        return type == MessageType.DISCHARGE;
+    }
+
+    private boolean cancelsAdmission() {
+        return type == MessageType.ADMISSION_CANCELLED;
+    }
+
+    /** Applies every part. */
     public List<MessageIssue> applyTo(Encounter encounter, Reference patient) {
-        return applyTo(encounter, patient, true, true);
+        return applyTo(encounter, patient, EnumSet.allOf(AdmissionPart.class));
     }
 
     /**
      * Returns what somebody should know. If it is an error, the message contradicts what is known about the visit,
      * and the encounter must not be written.
      *
-     * @param visit whether to apply the visit itself: its number, patient, class, type and start
-     * @param end   whether to apply what the message says about the end
+     * @param parts what is not outdated. The visit itself is its number, patient, class, type and start
      */
-    public List<MessageIssue> applyTo(Encounter encounter, Reference patient, boolean visit, boolean end) {
+    public List<MessageIssue> applyTo(Encounter encounter, Reference patient, Set<AdmissionPart> parts) {
         EncounterStatus known = encounter.getStatus();
+        boolean visit = parts.contains(AdmissionPart.VISIT);
+        boolean saysWhetherItTakesPlace = parts.contains(AdmissionPart.TAKES_PLACE) && saysWhetherItTakesPlace();
+        boolean cancels = saysWhetherItTakesPlace && cancelsAdmission();
+        if (isDischarge() && parts.contains(AdmissionPart.DISCHARGE) && known == EncounterStatus.CANCELLED) {
+            return List.of(DISCHARGE_OF_CANCELLED_VISIT);
+        }
+        // The other way round. An update can end a visit too, but it does not contradict the cancellation.
+        if (cancels && !parts.contains(AdmissionPart.DISCHARGE) && known == EncounterStatus.FINISHED) {
+            return List.of(CANCELLATION_OF_ENDED_VISIT);
+        }
+        boolean endStated = parts.contains(AdmissionPart.END) && saysEnd();
+        if (!visit && !endStated && !saysWhetherItTakesPlace) {
+            return List.of();
+        }
+        // Only a newer admission brings a cancelled visit back.
+        boolean cancelled = cancels || !saysWhetherItTakesPlace && known == EncounterStatus.CANCELLED;
         Period period = encounter.getPeriod();
         // The getters of the library add an empty element, which would count as a change.
         DateTimeType knownStart = period.hasStart() ? period.getStartElement().copy() : null;
         if (visit) {
             applyVisit(encounter, patient);
         }
-        boolean endStated = end && saysEnd();
-        if (endStated) {
+        boolean endUsed = endStated && !cancelled;
+        if (endUsed) {
             apply(dischargedAt, period.hasEnd() ? period.getEndElement() : null, period::setEndElement);
         }
-        encounter.setStatus(status(encounter, known, visit, endStated));
-        return checkPeriod(period, knownStart,
+        // Also an end from a newer update: what did not take place has no end.
+        boolean removesNewerEnd = cancels && period.hasEnd() && !parts.contains(AdmissionPart.END);
+        if (cancels) {
+            period.setEndElement(null);
+        }
+        encounter.setStatus(cancelled ? EncounterStatus.CANCELLED : status(encounter, known, visit, endUsed));
+        List<MessageIssue> issues = checkPeriod(period, knownStart,
                 visit && admittedAt instanceof FieldValue.Present,
-                endStated && dischargedAt instanceof FieldValue.Present);
+                endUsed && dischargedAt instanceof FieldValue.Present);
+        if (removesNewerEnd) {
+            return List.of(REMOVED_NEWER_END);
+        }
+        boolean endIgnored = endStated && cancelled && dischargedAt instanceof FieldValue.Present;
+        return endIgnored ? Stream.concat(Stream.of(END_OF_CANCELLED_VISIT), issues.stream()).toList() : issues;
     }
 
     private void applyVisit(Encounter encounter, Reference patient) {
@@ -115,23 +173,25 @@ public record VisitChanges(
     }
 
     /**
-     * Whether the visit is over decides the status. A message that says nothing about the end must not reopen a
-     * visit, also if nobody knows when it ended. Until the end, the patient class decides.
+     * The status of a visit that takes place. Whether it is over decides. A message that says nothing about the end
+     * must not reopen a visit, also if nobody knows when it ended. Until the end, the patient class decides.
      *
      * @param known the status before this message
      */
     private EncounterStatus status(Encounter encounter, EncounterStatus known, boolean visit, boolean endStated) {
         boolean ended = encounter.getPeriod().hasEnd()
-                || (endStated ? isDischarge : known == EncounterStatus.FINISHED);
+                || (endStated ? isDischarge() : known == EncounterStatus.FINISHED);
         if (ended) {
             return EncounterStatus.FINISHED;
         }
-        // Only the end was applied, and it reopened the visit. The class in this message is outdated, so it is used
-        // only if nothing else says how the visit stands.
-        if (!visit && known != null && known != EncounterStatus.FINISHED) {
+        if (visit) {
+            return patientClass.status();
+        }
+        if (known != null && known != EncounterStatus.FINISHED && known != EncounterStatus.CANCELLED) {
             return known;
         }
-        return patientClass.status();
+        // This message reopened the visit or brought it back, but its class is outdated. The known one counts.
+        return PatientClassCodes.of(encounter.getClass_()).orElse(patientClass).status();
     }
 
     /**
@@ -167,6 +227,7 @@ public record VisitChanges(
                 "The admission time was left out. It is not as precise as the known discharge time, and FHIR cannot "
                         + "compare them if they are so close"));
     }
+
     /** Goes by the calendar of the hospital if one of the two has no time of day. */
     private static boolean isCertainlyBefore(DateTimeType one, DateTimeType other) {
         if (hasTimeOfDay(one) && hasTimeOfDay(other)) {

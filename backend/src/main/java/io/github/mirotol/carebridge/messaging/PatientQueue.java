@@ -49,7 +49,8 @@ final class PatientQueue {
     /**
      * What the message writes, and whether a newer message has written it. Empty if the message has never been read.
      *
-     * <p>A newer message also counts if it left the part out itself. Then something even newer has written it.
+     * <p>A newer message also counts if it left the part out itself. Then something even newer has written it, or it
+     * was the end of a visit that has been cancelled.
      */
     Map<String, Boolean> overtakenParts(UUID id) {
         var parts = new HashMap<String, Boolean>();

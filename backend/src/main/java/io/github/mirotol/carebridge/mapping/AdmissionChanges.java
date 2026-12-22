@@ -9,7 +9,7 @@ import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 
 /**
- * What an admission, an update or a discharge changes, in FHIR terms. It is applied to a resource, not turned into
+ * What a message of the admission system changes, in FHIR terms. It is applied to a resource, not turned into
  * one, because the patient may already exist: fields that the message does not mention must keep their values.
  * Applying it to an empty resource gives the mapping for a new one.
  *

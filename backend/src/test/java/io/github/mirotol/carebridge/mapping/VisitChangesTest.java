@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Set;
 
 import org.hl7.fhir.r4.model.DateTimeType;
 import org.hl7.fhir.r4.model.Encounter;
@@ -116,6 +117,111 @@ class VisitChangesTest {
         var unknown = new Encounter();
         apply(message(MessageType.DISCHARGE_CANCELLED, "I", at(START), NOTHING), unknown);
         assertThat(unknown.getStatus()).isEqualTo(EncounterStatus.INPROGRESS);
+    }
+
+    /** The event says that the visit does not take place, so it has no end, whatever the field says. */
+    @Test
+    void cancelsAVisitAndRemovesItsEnd() {
+        for (FieldValue<String> end : List.of(NOTHING, REMOVED, at(END), at("20261319"))) {
+            Admission cancelled = message(MessageType.ADMISSION_CANCELLED, "I", at(START), end);
+            if (end instanceof Present) {
+                assertThat(map(cancelled).issues()).singleElement()
+                        .extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location)
+                        .containsExactly(false, Code.INVALID_VALUE, "PV1-45");
+            } else {
+                assertThat(map(cancelled).issues()).isEmpty();
+            }
+
+            for (Encounter encounter : List.of(new Encounter(), endedVisit())) {
+                assertThat(apply(cancelled, encounter)).isEmpty();
+                assertCancelled(encounter);
+                assertThat(startOf(encounter)).isEqualTo("2026-12-19T08:15:00-05:00");
+            }
+        }
+    }
+
+    @Test
+    void changesOnlyTheOtherDataOfACancelledVisit() {
+        for (MessageType type : List.of(MessageType.PATIENT_UPDATE, MessageType.DISCHARGE_CANCELLED)) {
+            for (FieldValue<String> end : List.of(NOTHING, REMOVED)) {
+                Encounter encounter = cancelledVisit();
+                assertThat(apply(message(type, "E", NOTHING, end), encounter)).isEmpty();
+                assertCancelled(encounter);
+                assertThat(encounter.getClass_().getCode()).isEqualTo("EMER");
+            }
+        }
+
+        Encounter encounter = cancelledVisit();
+        assertThat(apply(message(MessageType.PATIENT_UPDATE, "E", NOTHING, at(END)), encounter)).singleElement()
+                .extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location)
+                .containsExactly(false, Code.CONFLICTING_STATUS, "PV1-45");
+        assertCancelled(encounter);
+    }
+
+    @Test
+    void bringsACancelledVisitBackOnlyWithANewerAdmission() {
+        Encounter open = cancelledVisit();
+        assertThat(apply(message(MessageType.ADMISSION, "P", at(START), NOTHING), open)).isEmpty();
+        assertThat(open.getStatus()).isEqualTo(EncounterStatus.PLANNED);
+
+        Encounter ended = cancelledVisit();
+        assertThat(apply(message(MessageType.ADMISSION, "I", at(START), at(END)), ended)).isEmpty();
+        assertThat(ended.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+        assertThat(endOf(ended)).isEqualTo("2026-12-19T16:40:00-05:00");
+
+        Encounter outdated = cancelledVisit();
+        assertThat(applyParts(message(MessageType.ADMISSION, "I", at(START), NOTHING), outdated)).isEmpty();
+        assertCancelled(outdated);
+    }
+
+    /** A newer update has written the visit, so its class decides, and not the one in the late admission. */
+    @Test
+    void takesTheStatusFromTheKnownClassIfTheRestOfTheVisitIsOutdated() {
+        Encounter encounter = cancelledVisit();
+        apply(message(MessageType.PATIENT_UPDATE, "P", NOTHING, NOTHING), encounter);
+
+        applyParts(message(MessageType.ADMISSION, "I", at(START), NOTHING), encounter, AdmissionPart.TAKES_PLACE);
+
+        assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.PLANNED);
+        assertThat(encounter.getClass_().getCode()).isEqualTo("PRENC");
+    }
+
+    /** Nobody can tell which of the two is wrong. */
+    @Test
+    void refusesADischargeAndACancelledAdmissionThatContradictEachOther() {
+        Encounter cancelled = cancelledVisit();
+        assertContradiction(apply(message(MessageType.DISCHARGE, "I", at(START), at(END)), cancelled));
+        assertCancelled(cancelled);
+
+        // The discharge is newer, so DISCHARGE is missing.
+        Encounter ended = endedVisit();
+        Admission late = message(MessageType.ADMISSION_CANCELLED, "I", at(START), NOTHING);
+        assertContradiction(applyParts(late, ended, AdmissionPart.TAKES_PLACE));
+        assertThat(ended.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+        assertThat(endOf(ended)).isEqualTo("2026-12-19T16:40:00-05:00");
+    }
+
+    @Test
+    void doesNotRefuseWhatIsOnlyOutdated() {
+        Encounter cancelled = cancelledVisit();
+        assertThat(applyParts(message(MessageType.DISCHARGE, "I", at(START), at(END)), cancelled)).isEmpty();
+        assertCancelled(cancelled);
+
+        Encounter ended = endedVisit();
+        assertThat(applyParts(message(MessageType.ADMISSION_CANCELLED, "I", at(START), NOTHING), ended)).isEmpty();
+        assertThat(ended.getStatus()).isEqualTo(EncounterStatus.FINISHED);
+    }
+
+    /** An update does not contradict the cancellation as a discharge does, but somebody should know of its time. */
+    @Test
+    void cancelsAVisitThatANewerUpdateHasEnded() {
+        Encounter ended = endedVisit();
+
+        assertThat(applyParts(message(MessageType.ADMISSION_CANCELLED, "I", at(START), NOTHING), ended,
+                AdmissionPart.TAKES_PLACE, AdmissionPart.DISCHARGE)).singleElement()
+                .extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location)
+                .containsExactly(false, Code.CONFLICTING_STATUS, "PV1-45");
+        assertCancelled(ended);
     }
 
     /** The event says that the visit is over, whatever the field says. */
@@ -284,7 +390,7 @@ class VisitChangesTest {
         apply(message(MessageType.ADMISSION, "E", at(START), NOTHING), encounter);
 
         Admission discharge = message(MessageType.DISCHARGE, "I", at("202612190700"), at(END));
-        assertThat(applyParts(discharge, encounter, false, true)).isEmpty();
+        assertThat(applyParts(discharge, encounter, AdmissionPart.END)).isEmpty();
 
         assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.FINISHED);
         assertThat(encounter.getClass_().getCode()).isEqualTo("EMER");
@@ -293,7 +399,8 @@ class VisitChangesTest {
 
         var tooEarly = new Encounter();
         apply(message(MessageType.ADMISSION, "E", at(START), NOTHING), tooEarly);
-        assertThat(applyParts(message(MessageType.DISCHARGE, "I", NOTHING, at("202612190800")), tooEarly, false, true))
+        assertThat(applyParts(message(MessageType.DISCHARGE, "I", NOTHING, at("202612190800")), tooEarly,
+                AdmissionPart.END))
                 .singleElement().extracting(MessageIssue::isError, MessageIssue::location)
                 .containsExactly(true, "PV1-45");
     }
@@ -303,13 +410,13 @@ class VisitChangesTest {
     void appliesTheVisitWithoutItsEndIfTheEndIsOutdated() {
         var open = new Encounter();
         apply(message(MessageType.ADMISSION, "E", at(START), NOTHING), open);
-        assertThat(applyParts(message(MessageType.DISCHARGE, "I", NOTHING, at(END)), open, true, false)).isEmpty();
+        assertThat(applyParts(message(MessageType.DISCHARGE, "I", NOTHING, at(END)), open, AdmissionPart.VISIT)).isEmpty();
         assertThat(open.getStatus()).isEqualTo(EncounterStatus.INPROGRESS);
         assertThat(open.getClass_().getCode()).isEqualTo("IMP");
         assertThat(open.getPeriod().hasEnd()).isFalse();
 
         Encounter ended = endedVisit();
-        assertThat(applyParts(message(MessageType.PATIENT_UPDATE, "I", NOTHING, REMOVED), ended, true, false))
+        assertThat(applyParts(message(MessageType.PATIENT_UPDATE, "I", NOTHING, REMOVED), ended, AdmissionPart.VISIT))
                 .isEmpty();
         assertThat(ended.getStatus()).isEqualTo(EncounterStatus.FINISHED);
         assertThat(endOf(ended)).isEqualTo("2026-12-19T16:40:00-05:00");
@@ -362,12 +469,29 @@ class VisitChangesTest {
         return encounter;
     }
 
+    private static Encounter cancelledVisit() {
+        var encounter = new Encounter();
+        apply(message(MessageType.ADMISSION_CANCELLED, "I", at(START), NOTHING), encounter);
+        return encounter;
+    }
+
+    private static void assertCancelled(Encounter encounter) {
+        assertThat(encounter.getStatus()).isEqualTo(EncounterStatus.CANCELLED);
+        assertThat(encounter.getPeriod().hasEnd()).isFalse();
+    }
+
+    private static void assertContradiction(List<MessageIssue> issues) {
+        assertThat(issues).singleElement()
+                .extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location)
+                .containsExactly(true, Code.CONFLICTING_STATUS, "PV1");
+    }
+
     private static List<MessageIssue> apply(Admission message, Encounter encounter) {
         return map(message).changes().visit().applyTo(encounter, new Reference("Patient/1"));
     }
 
-    private static List<MessageIssue> applyParts(Admission message, Encounter encounter, boolean visit, boolean end) {
-        return map(message).changes().visit().applyTo(encounter, new Reference("Patient/1"), visit, end);
+    private static List<MessageIssue> applyParts(Admission message, Encounter encounter, AdmissionPart... parts) {
+        return map(message).changes().visit().applyTo(encounter, new Reference("Patient/1"), Set.of(parts));
     }
 
     private static MappedAdmission map(Admission message) {

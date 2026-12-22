@@ -28,7 +28,8 @@ whole, with a warning, and the other is still used:
 | Second | 09:00 | Maiden | V1 | Visit V1 is written. The old surname is not, and the message has a warning |
 
 Since [ADR 19](0019-reopen-a-visit-only-when-told.md), the end of a visit is a third part, so that a message which does
-not mention the end cannot overtake a discharge.
+not mention the end cannot overtake a discharge. Since [ADR 25](0025-take-back-a-discharge-or-an-admission.md), whether
+the visit takes place at all is a fourth, for the same reason.
 
 Rejecting the whole message would lose a visit that nobody else reports. Comparing single fields would need the time of
 every value, also of those that other systems wrote, and FHIR does not give us that.

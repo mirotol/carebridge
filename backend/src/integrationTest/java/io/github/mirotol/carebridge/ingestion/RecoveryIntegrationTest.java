@@ -542,6 +542,131 @@ class RecoveryIntegrationTest {
         assertOpen("V-BEHIND");
     }
 
+    /** The update has written the visit, but only an admission or its cancellation says whether it takes place. */
+    @Test
+    void cancelsAVisitThoughANewerUpdateArrivedFirst() {
+        intake.receive(admissionAt("0800", "A11LATE", "A11LATE-1", "V-A11LATE", "Maiden"));
+        intake.receive(updateAt("1000", "A11LATE", "A11LATE-3", "V-A11LATE", "Married"));
+
+        InboundMessage late =
+                intake.receive(cancelledAdmissionAt("0900", "A11LATE", "A11LATE-2", "V-A11LATE", "Maiden"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        assertThat(familyNameOf("A11LATE")).isEqualTo("Married");
+        assertCancelled("V-A11LATE");
+    }
+
+    @Test
+    void doesNotCancelAVisitThatANewerAdmissionHasBroughtBack() {
+        intake.receive(admissionAt("1000", "A11OLD", "A11OLD-2", "V-A11OLD", "Example"));
+
+        InboundMessage late = intake.receive(cancelledAdmissionAt("0900", "A11OLD", "A11OLD-1", "V-A11OLD", "Example"));
+
+        assertThat(late.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1", "EVN");
+        assertOpen("V-A11OLD");
+    }
+
+    /** Neither the admission nor the discharge is newer than the cancellation, so nobody has to do anything. */
+    @Test
+    void keepsAVisitCancelledWhateverIsOlderOrDoesNotSayOtherwise() {
+        InboundMessage first =
+                intake.receive(cancelledAdmissionAt("1000", "A11FIRST", "A11FIRST-3", "V-A11FIRST", "Example"));
+        assertThat(first.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(first.issues()).isEmpty();
+        assertCancelled("V-A11FIRST");
+
+        InboundMessage admission =
+                intake.receive(admissionAt("0800", "A11FIRST", "A11FIRST-1", "V-A11FIRST", "Example"));
+        assertThat(admission.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(admission.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        InboundMessage discharge =
+                intake.receive(dischargeAt("0900", "A11FIRST", "A11FIRST-2", "V-A11FIRST", "Example"));
+        assertThat(discharge.status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(discharge.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1", "PV1-45");
+
+        intake.receive(cancelledDischargeAt("1100", "A11FIRST", "A11FIRST-4", "V-A11FIRST", "Example"));
+        intake.receive(updateAt("1200", "A11FIRST", "A11FIRST-5", "V-A11FIRST", "Married"));
+        assertThat(familyNameOf("A11FIRST")).isEqualTo("Married");
+        assertCancelled("V-A11FIRST");
+    }
+
+    /** One of the two is wrong, and nobody can tell which. */
+    @Test
+    void rejectsADischargeAndACancelledAdmissionThatContradictEachOther() {
+        intake.receive(cancelledAdmissionAt("0900", "CONTRA", "CONTRA-1", "V-CONTRA", "Example"));
+        InboundMessage discharge = intake.receive(dischargeAt("1000", "CONTRA", "CONTRA-2", "V-CONTRA", "Other"));
+        assertRejectedAt("PV1", discharge);
+        assertThat(familyNameOf("CONTRA")).isEqualTo("Example");
+        assertCancelled("V-CONTRA");
+
+        intake.receive(dischargeAt("1000", "CONTRB", "CONTRB-2", "V-CONTRB", "Example"));
+        InboundMessage cancellation =
+                intake.receive(cancelledAdmissionAt("0900", "CONTRB", "CONTRB-1", "V-CONTRB", "Other"));
+        assertRejectedAt("PV1", cancellation);
+        assertEnded("V-CONTRB");
+
+        // Recorded after the discharge, it is a correction like any other.
+        assertThat(intake.receive(cancelledAdmissionAt("1100", "CONTRB", "CONTRB-3", "V-CONTRB", "Example")).issues())
+                .isEmpty();
+        assertCancelled("V-CONTRB");
+    }
+
+    @Test
+    void bringsAVisitBackWithANewerAdmissionAndThenEndsIt() {
+        intake.receive(cancelledAdmissionAt("0800", "BACK", "BACK-1", "V-BACK", "Example"));
+
+        // The update arrives before the admission that it follows, and has written the visit.
+        intake.receive(updateAt("1000", "BACK", "BACK-3", "V-BACK", "Married"));
+        assertCancelled("V-BACK");
+        InboundMessage late = intake.receive(admissionAt("0900", "BACK", "BACK-2", "V-BACK", "Example"));
+        assertThat(late.issues()).extracting(MessageIssue::location).containsExactly("PID", "PV1");
+        assertOpen("V-BACK");
+
+        assertThat(intake.receive(dischargeAt("1100", "BACK", "BACK-4", "V-BACK", "Married")).issues()).isEmpty();
+        assertEnded("V-BACK");
+    }
+
+    @Test
+    void restartsAFailedCancellationAfterANewerUpdateButNotAfterANewerAdmissionAndDischarge() throws IOException {
+        intake.receive(admissionAt("0800", "A11FAIL", "A11FAIL-1", "V-A11FAIL", "Maiden"));
+        InboundMessage cancelled = receiveDuringOutage(
+                cancelledAdmissionAt("0900", "A11FAIL", "A11FAIL-2", "V-A11FAIL", "Maiden"));
+        assertThat(cancelled.issues()).singleElement().extracting(MessageIssue::description).isEqualTo(
+                "The cancelled admission could not be written to the FHIR server yet. CareBridge will try again");
+        giveUp(cancelled.id());
+        intake.receive(updateAt("1000", "A11FAIL", "A11FAIL-3", "V-A11FAIL", "Married"));
+        assertThat(intake.retry(cancelled.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+        assertThat(familyNameOf("A11FAIL")).isEqualTo("Married");
+        assertCancelled("V-A11FAIL");
+
+        InboundMessage outdated = receiveDuringOutage(
+                cancelledAdmissionAt("1100", "A11FAIL", "A11FAIL-4", "V-A11FAIL", "Maiden"));
+        giveUp(outdated.id());
+        intake.receive(admissionAt("1200", "A11FAIL", "A11FAIL-5", "V-A11FAIL", "Married"));
+        intake.receive(dischargeAt("1300", "A11FAIL", "A11FAIL-6", "V-A11FAIL", "Married"));
+        assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(outdated.id()))
+                .withMessageStartingWith("A newer message");
+        assertEnded("V-A11FAIL");
+    }
+
+    /** The admission still has to say that the visit takes place, although the update has written the rest. */
+    @Test
+    void restartsAFailedAdmissionThatBringsAVisitBack() throws IOException {
+        intake.receive(cancelledAdmissionAt("0800", "A01FAIL", "A01FAIL-1", "V-A01FAIL", "Maiden"));
+        InboundMessage admission =
+                receiveDuringOutage(admissionAt("0900", "A01FAIL", "A01FAIL-2", "V-A01FAIL", "Maiden"));
+        giveUp(admission.id());
+        intake.receive(updateAt("1000", "A01FAIL", "A01FAIL-3", "V-A01FAIL", "Married"));
+        assertCancelled("V-A01FAIL");
+
+        assertThat(intake.retry(admission.id()).orElseThrow().status()).isEqualTo(MessageStatus.SUCCEEDED);
+
+        assertThat(familyNameOf("A01FAIL")).isEqualTo("Married");
+        assertOpen("V-A01FAIL");
+    }
+
     @Test
     void restartsAFailedDischargeForItsEndAfterANewerUpdate() throws IOException {
         intake.receive(admissionAt("0800", "RESUME", "RESUME-1", "V-RESUME", "Maiden"));
@@ -647,11 +772,13 @@ class RecoveryIntegrationTest {
                 updateAt("1000", "CHECKED", "CHECKED-2", "V-CHECKED", "Other"),
                 withoutVisit(updateAt("1000", "CHECKED", "CHECKED-3", "V-CHECKED", "Other")),
                 dischargeAt("1000", "CHECKED", "CHECKED-4", "V-CHECKED", "Other"),
-                cancelledDischargeAt("1000", "CHECKED", "CHECKED-7", "V-CHECKED", "Other"));
+                cancelledDischargeAt("1000", "CHECKED", "CHECKED-7", "V-CHECKED", "Other"),
+                cancelledAdmissionAt("1000", "CHECKED", "CHECKED-9", "V-CHECKED", "Other"));
         List<byte[]> otherVisit = List.of(
                 updateAt("1000", "CHECKED", "CHECKED-5", "V-OWNER", "Other"),
                 dischargeAt("1000", "CHECKED", "CHECKED-6", "V-OWNER", "Other"),
-                cancelledDischargeAt("1000", "CHECKED", "CHECKED-8", "V-OWNER", "Other"));
+                cancelledDischargeAt("1000", "CHECKED", "CHECKED-8", "V-OWNER", "Other"),
+                cancelledAdmissionAt("1000", "CHECKED", "CHECKED-10", "V-OWNER", "Other"));
 
         for (byte[] message : otherBirthDate) {
             InboundMessage rejected = intake.receive(
@@ -831,6 +958,18 @@ class RecoveryIntegrationTest {
         assertThat(visit.getPeriod().hasEnd()).isFalse();
     }
 
+    private static void assertCancelled(String visitNumber) {
+        Encounter visit = visit(visitNumber);
+        assertThat(visit.getStatus()).isEqualTo(Encounter.EncounterStatus.CANCELLED);
+        assertThat(visit.getPeriod().hasEnd()).isFalse();
+    }
+
+    private static void assertRejectedAt(String location, InboundMessage message) {
+        assertThat(message.status()).isEqualTo(MessageStatus.REJECTED);
+        assertThat(message.issues()).filteredOn(MessageIssue::isError).singleElement()
+                .extracting(MessageIssue::location).isEqualTo(location);
+    }
+
     private static Encounter visit(String visitNumber) {
         List<Encounter> visits = find(Encounter.class, "https://hospital-a.example/visit|" + visitNumber);
         assertThat(visits).hasSize(1);
@@ -948,6 +1087,14 @@ class RecoveryIntegrationTest {
             String recordedAt, String recordNumber, String name, String visitNumber, String familyName) {
         return text(admissionAt(recordedAt, recordNumber, name, visitNumber, familyName))
                 .replace("ADT^A01^ADT_A01", "ADT^A13^ADT_A01")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** The same for a cancelled admission. */
+    private static byte[] cancelledAdmissionAt(
+            String recordedAt, String recordNumber, String name, String visitNumber, String familyName) {
+        return text(admissionAt(recordedAt, recordNumber, name, visitNumber, familyName))
+                .replace("ADT^A01^ADT_A01", "ADT^A11^ADT_A09")
                 .getBytes(StandardCharsets.US_ASCII);
     }
 

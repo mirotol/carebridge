@@ -6,11 +6,11 @@ import io.github.mirotol.carebridge.messaging.MessageType;
 
 /**
  * What CareBridge needs from a message of the admission system: an admission (ADT^A01), an update (ADT^A08), a
- * discharge (ADT^A03) or a cancelled discharge (ADT^A13). All of them describe the patient and the visit as they are
- * now, so they have the same fields. Codes and times are as sent: giving them meaning is the job of the mapping
- * package.
+ * discharge (ADT^A03), a cancelled discharge (ADT^A13) or a cancelled admission (ADT^A11). All of them describe the
+ * patient and the visit as they are now, so they have the same fields. Codes and times are as sent: giving them
+ * meaning is the job of the mapping package.
  *
- * @param type          which of the four it is
+ * @param type          which of the five it is
  * @param recordedAt    EVN-2, when the sender recorded the event. It is not when the event happened
  * @param visitNumber   null if an update is about the patient only. The others always have one
  * @param patientClass  PV1-2, such as "I" for inpatient. Null if there is no visit number

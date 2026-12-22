@@ -21,9 +21,9 @@ import io.github.mirotol.carebridge.messaging.MessageType;
 import io.github.mirotol.carebridge.messaging.TimeRange;
 
 /**
- * Maps an admission, an update, a discharge or a cancelled discharge to FHIR. An unknown code stops the message only
- * where FHIR cannot do without the value. Elsewhere it is left out with a warning, so that an odd code does not delay
- * an admission.
+ * Maps an admission, an update, a discharge, or the cancellation of one of the two, to FHIR. An unknown code stops the
+ * message only where FHIR cannot do without the value. Elsewhere it is left out with a warning, so that an odd code
+ * does not delay an admission.
  */
 public final class AdmissionMapper {
 
@@ -65,12 +65,14 @@ public final class AdmissionMapper {
             issues.add(MessageIssue.warning(MISSING_VALUE, "PV1-45", "Neither PV1-45 nor EVN-6 has the discharge "
                     + "time, so this message ends the visit without saying when"));
         }
-        if (admission.type() == MessageType.DISCHARGE_CANCELLED) {
+        boolean cancelsAdmission = admission.type() == MessageType.ADMISSION_CANCELLED;
+        if (cancelsAdmission || admission.type() == MessageType.DISCHARGE_CANCELLED) {
             if (dischargedAt instanceof FieldValue.Present) {
-                issues.add(MessageIssue.warning(INVALID_VALUE, "PV1-45", "This message cancels the discharge, so the "
-                        + "discharge time in it was not used"));
+                issues.add(MessageIssue.warning(INVALID_VALUE, "PV1-45", "This message cancels the "
+                        + (cancelsAdmission ? "admission" : "discharge")
+                        + ", so the discharge time in it was not used"));
             }
-            // The event itself says that the visit has not ended, whatever the field says.
+            // The event itself says that the visit has no end, whatever the field says.
             dischargedAt = new FieldValue.Deleted<>();
         }
         var patientClass = PatientClassCodes.toPatientClass(admission.patientClass()).orElse(null);
@@ -87,7 +89,7 @@ public final class AdmissionMapper {
                         admission.admittedAt(), admission.timeZone(), "PV1-44", "admission time", issues),
                 DateTimes.toDateTime(dischargedAt, admission.timeZone(), dischargeField, "discharge time", issues),
                 dischargeField,
-                isDischarge);
+                admission.type());
     }
 
     private static FieldValue<HumanName> name(FieldValue<PersonName> field) {
