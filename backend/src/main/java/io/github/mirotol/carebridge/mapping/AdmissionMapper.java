@@ -46,6 +46,7 @@ public final class AdmissionMapper {
                 BirthDates.toDate(admission.birthDate(), issues),
                 gender,
                 genderNotUnderstood,
+                ContactMapper.toChanges(admission.contactDetails(), issues),
                 visit(admission, issues));
         return new MappedAdmission(issues.stream().anyMatch(MessageIssue::isError) ? null : changes, recordedAt, issues);
     }

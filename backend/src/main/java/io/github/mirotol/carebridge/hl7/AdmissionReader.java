@@ -72,6 +72,7 @@ final class AdmissionReader {
                 PatientReader.readName(patient),
                 PatientReader.readBirthDate(patient),
                 FieldValue.of(patient.getAdministrativeSex().getValue()),
+                ContactReader.read(patient),
                 hasVisit ? readVisitNumber(visit, source, issues) : null,
                 hasVisit ? readPatientClass(visit, issues) : null,
                 FieldValue.of(visit.getAdmissionType().getValue()),

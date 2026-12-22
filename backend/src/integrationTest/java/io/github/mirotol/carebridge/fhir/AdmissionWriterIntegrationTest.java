@@ -14,8 +14,12 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.hl7.fhir.r4.model.Address;
+import org.hl7.fhir.r4.model.Address.AddressUse;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.ContactPoint;
 import org.hl7.fhir.r4.model.ContactPoint.ContactPointSystem;
+import org.hl7.fhir.r4.model.ContactPoint.ContactPointUse;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
 import org.hl7.fhir.r4.model.HumanName.NameUse;
@@ -33,7 +37,9 @@ import ca.uhn.fhir.rest.client.api.IGenericClient;
 import ca.uhn.fhir.rest.client.api.IHttpRequest;
 import ca.uhn.fhir.rest.client.api.IHttpResponse;
 import io.github.mirotol.carebridge.hl7.Admission;
+import io.github.mirotol.carebridge.hl7.AdmissionMessages;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
@@ -159,6 +165,60 @@ class AdmissionWriterIntegrationTest {
         });
         assertThat(onlyPatient("missing-1").getGender()).isEqualTo(AdministrativeGender.FEMALE);
         assertThat(onlyVisit("missing-v1").getTypeFirstRep().getCodingFirstRep().getCode()).isEqualTo("E");
+    }
+
+    /**
+     * The server has to keep our extension, or nobody could tell any more which field an entry came from, and a repeat
+     * would look like a change.
+     */
+    @Test
+    void changesOnlyTheAddressesAndNumbersOfTheFieldAndRepeatsNothing() {
+        String home = "^PRN^PH^^1^212^5550100~^PRN^CP^^1^212^5550102~^NET^Internet^ada@example.com";
+        String address = "12 Example Street^Apt 4^Exampletown^NY^99999^USA^H^^^^^^20260101";
+        Patient existing = existingPatient("12345");
+        existing.addAddress().setUse(AddressUse.OLD).addLine("1 Former Street");
+        existing.addTelecom().setSystem(ContactPointSystem.PHONE).setUse(ContactPointUse.MOBILE).setValue("555-0199");
+        client.create().resource(existing).execute();
+
+        assertThat(writeContacts(address, home, "^WPN^PH^^1^212^5550123^45")).isEmpty();
+        assertThat(writeContacts(address, home, "^WPN^PH^^1^212^5550123^45")).isEmpty();
+        assertThat(writeContacts("", "", "")).isEmpty();
+
+        Patient written = onlyPatient("12345");
+        assertThat(written.getMeta().getVersionId()).isEqualTo("2");
+        assertThat(claimsOf(written)).containsExactly(US_CORE + "us-core-patient");
+        assertThat(written.getAddress()).extracting(entry -> entry.getLine().getFirst().getValue())
+                .containsExactly("1 Former Street", "12 Example Street");
+        assertThat(written.getAddress().getLast().getPeriod().getStartElement().getValueAsString())
+                .isEqualTo("2026-01-01");
+        assertThat(numbersOf(written)).containsExactly(
+                "555-0199", "+1 212 5550100", "+1 212 5550102", "ada@example.com", "+1 212 5550123 X45");
+
+        assertThat(writeContacts("7 Sample Road", "", "\"\"")).isEmpty();
+        assertThat(writeContacts("7 Sample Road", "", "\"\"")).isEmpty();
+        assertThat(onlyPatient("12345").getMeta().getVersionId()).isEqualTo("3");
+        assertThat(onlyPatient("12345").getAddress()).extracting(entry -> entry.getLine().getFirst().getValue())
+                .containsExactly("1 Former Street", "7 Sample Road");
+        assertThat(numbersOf(onlyPatient("12345")))
+                .containsExactly("555-0199", "+1 212 5550100", "+1 212 5550102", "ada@example.com");
+
+        assertThat(writeContacts("\"\"", "\"\"", "")).isEmpty();
+        Patient left = onlyPatient("12345");
+        assertThat(left.getMeta().getVersionId()).isEqualTo("4");
+        assertThat(left.getAddress()).singleElement().extracting(Address::getUse).isEqualTo(AddressUse.OLD);
+        assertThat(numbersOf(left)).containsExactly("555-0199");
+    }
+
+    private static List<MessageIssue> writeContacts(String address, String home, String work) {
+        AdmissionChanges changes = AdmissionMapper.map(
+                AdmissionMessages.withContacts(address, home, work), Instant.parse("2026-12-19T13:30:00Z")).changes();
+        // The parser uses the real settings, and this test the ones of the others.
+        return writer.write(
+                changes.withMedicalRecordNumber(new AssignedIdentifier(MRN_SYSTEM, "12345")), EVERYTHING);
+    }
+
+    private static List<String> numbersOf(Patient patient) {
+        return patient.getTelecom().stream().map(ContactPoint::getValue).toList();
     }
 
     /** Another system may write a name without a family or a given name, which US Core does not allow. */
@@ -504,7 +564,7 @@ class AdmissionWriterIntegrationTest {
                 new Present<>("20261219083000"),
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
                 family == null ? new Absent<>() : new Present<>(new PersonName(family, "Ada", null, null, null)),
-                birth, gender,
+                birth, gender, ContactDetails.NOT_MENTIONED,
                 visitNumber == null ? null : new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I",
                 admissionType, new Present<>("202612190815"), dischargedAt, new Absent<>(),
                 ZoneId.of("America/New_York")),

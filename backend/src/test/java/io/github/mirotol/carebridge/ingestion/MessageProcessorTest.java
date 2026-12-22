@@ -39,6 +39,7 @@ import io.github.mirotol.carebridge.fhir.UnknownPatientException;
 import io.github.mirotol.carebridge.fhir.UnknownVisitException;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
@@ -684,7 +685,7 @@ class MessageProcessorTest {
                 MessageType.PATIENT_UPDATE,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                null, null, new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, null, null, new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static Admission admission(String patientClass, FieldValue<String> admittedAt) {
@@ -701,7 +702,7 @@ class MessageProcessorTest {
                 type,
                 new Present<>("202612190830"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
+                ContactDetails.NOT_MENTIONED, new AssignedIdentifier("https://a.example/visit", "2"), patientClass, new Present<>("X"), admittedAt,
                 dischargedAt, new Absent<>(), ZoneId.of("America/New_York"));
     }
 

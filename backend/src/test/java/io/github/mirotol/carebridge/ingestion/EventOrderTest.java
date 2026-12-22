@@ -31,6 +31,7 @@ import io.github.mirotol.carebridge.fhir.PatientMergeWriter;
 import io.github.mirotol.carebridge.fhir.UcumUnits;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
@@ -90,7 +91,7 @@ class EventOrderTest {
                     : event.end;
             return new Admission(event.type, new Present<>("20261219170" + recorded),
                     new AssignedIdentifier("https://a.example/mrn", "1"),
-                    new Absent<>(), new Absent<>(), new Absent<>(),
+                    new Absent<>(), new Absent<>(), new Absent<>(), ContactDetails.NOT_MENTIONED,
                     new AssignedIdentifier("https://a.example/visit", "2"), CLASSES[recorded], new Absent<>(),
                     new Present<>("202612190815"), end, new Absent<>(), ZoneId.of("America/New_York"));
         }

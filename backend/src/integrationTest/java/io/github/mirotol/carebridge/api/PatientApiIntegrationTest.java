@@ -35,6 +35,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -47,6 +48,8 @@ import io.github.mirotol.carebridge.ComposeFile;
 import io.github.mirotol.carebridge.fhir.FhirStack;
 import io.github.mirotol.carebridge.fhir.LabReport;
 import io.github.mirotol.carebridge.fhir.LabReports;
+import io.github.mirotol.carebridge.fhir.PatientAddress;
+import io.github.mirotol.carebridge.fhir.PatientContact;
 import io.github.mirotol.carebridge.fhir.PatientDetails;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
@@ -79,6 +82,9 @@ class PatientApiIntegrationTest {
     private static final FhirStack FHIR = new FhirStack();
     private static final int LIMIT = 50;
     private static final String MRN = "https://hospital-a.example/mrn";
+
+    /** Parts of the address, the numbers and the email address in the example admission. */
+    private static final String[] CONTACT_DETAILS = {"Example Street", "Exampletown", "5550", "ada.example@"};
 
     @DynamicPropertySource
     static void fhirServer(DynamicPropertyRegistry registry) {
@@ -127,6 +133,11 @@ class PatientApiIntegrationTest {
         PatientDetails details = find(found.resourceId());
 
         assertThat(details.patient()).isEqualTo(found);
+        assertThat(details.addresses()).containsExactly(new PatientAddress("home", null,
+                List.of("12 Example Street", "Apt 4", "Exampletown NY 99999", "USA"), null, null));
+        assertThat(details.contacts()).extracting(PatientContact::system, PatientContact::use, PatientContact::value)
+                .containsExactly(tuple("phone", "home", "+1 212 5550100"), tuple("phone", "mobile", "+1 212 5550102"),
+                        tuple("email", "home", "ada.example@example.com"), tuple("phone", "work", "+1 212 5550123 X45"));
         assertThat(details.hasMoreVisits()).isFalse();
         assertThat(details.visits()).singleElement().satisfies(visit -> assertThat(visit).isEqualTo(new Visit(
                 visit.resourceId(),
@@ -136,14 +147,45 @@ class PatientApiIntegrationTest {
                 List.of(),
                 "2026-12-19T08:15:00-05:00",
                 null)));
-        assertThat(output).doesNotContain("Ada", "12345", "V9001");
+        assertThat(output).doesNotContain("Ada", "12345", "V9001").doesNotContain(CONTACT_DETAILS);
+        assertThat(jdbc.sql("select a::text from audit_entry a").query(String.class).list())
+                .isNotEmpty().allSatisfy(entry -> assertThat(entry).doesNotContain(CONTACT_DETAILS));
+    }
+
+    /** A search needs none of it, and an operator gets none of it anywhere. */
+    @Test
+    void showsWhereToReachAPatientOnlyToASupervisorWhoOpensThePatient() {
+        String message = send("adt-a01-admission.hl7", "12345^", "reach-1^", "V9001^", "V-reach-1^",
+                "MSG00001", "MSG-reach-1");
+        String patient = search("identifier", MRN + "|reach-1").patients().getFirst().resourceId();
+        String page = "/api/patients/" + patient;
+        assertThat(textOf(http, page, HttpStatus.OK)).contains(CONTACT_DETAILS);
+
+        for (String address : List.of("/api/patients?family=Example", "/api/messages/" + message + "/patients",
+                "/api/messages/" + message, page + "/lab-reports", "/api/audit")) {
+            assertThat(textOf(http, address, HttpStatus.OK)).as(address).doesNotContain(CONTACT_DETAILS);
+        }
+
+        RestTestClient operator = TestLogins.as(Role.OPERATOR, server, jdbc);
+        for (String address : List.of(page, page + "/lab-reports", "/api/patients?family=Example",
+                "/api/messages/" + message + "/patients", "/api/messages/" + message + "/payload")) {
+            assertThat(textOf(operator, address, HttpStatus.FORBIDDEN)).as(address).doesNotContain(CONTACT_DETAILS);
+        }
+        assertThat(textOf(operator, "/api/messages/" + message, HttpStatus.OK)).doesNotContain(CONTACT_DETAILS);
+    }
+
+    private static String textOf(RestTestClient client, String address, HttpStatus expected) {
+        return client.get().uri(address).exchange()
+                .expectStatus().isEqualTo(expected)
+                .expectBody(String.class).returnResult().getResponseBody();
     }
 
     @Test
     void saysAfterAMergeWhichOfTheTwoRecordsWasReplaced(CapturedOutput output) {
         send("adt-a01-admission.hl7", "12345^", "merge-1^", "V9001^", "V-merge-1^", "MSG00001", "MSG-merge-1");
         String late = send("adt-a01-second-record.hl7",
-                "67890^", "merge-2^", "V9004^", "V-merge-2^", "MSG00009", "MSG-merge-2");
+                "67890^", "merge-2^", "V9004^", "V-merge-2^", "MSG00009", "MSG-merge-2",
+                "19700517|F", "19700517|F|||9 Retired Road||(212)555-0199");
         String retired = search("identifier", MRN + "|merge-2").patients().getFirst().resourceId();
         send("adt-a40-merge.hl7", "12345^", "merge-1^", "67890^", "merge-2^", "MSG00010", "MSG-merge-3");
 
@@ -155,6 +197,10 @@ class PatientApiIntegrationTest {
         assertThat(survivor.retiredRecordNumbers()).containsExactly(new PatientIdentifier(MRN, "merge-2"));
         assertThat(survivor.replacedBy()).isEmpty();
         assertThat(find(survivor.resourceId()).visits()).hasSize(2);
+        // Each record keeps its own address and numbers.
+        assertThat(find(survivor.resourceId()).addresses()).singleElement()
+                .satisfies(address -> assertThat(address.lines()).startsWith("12 Example Street"));
+        assertThat(find(survivor.resourceId()).contacts()).hasSize(4);
 
         PatientDetails left = find(retired);
         assertThat(found).contains(left.patient());
@@ -163,6 +209,9 @@ class PatientApiIntegrationTest {
         assertThat(left.patient().medicalRecordNumbers()).containsExactly(new PatientIdentifier(MRN, "merge-2"));
         assertThat(left.patient().retiredRecordNumbers()).isEmpty();
         assertThat(left.visits()).isEmpty();
+        assertThat(left.addresses()).singleElement()
+                .satisfies(address -> assertThat(address.lines()).containsExactly("9 Retired Road"));
+        assertThat(left.contacts()).extracting(PatientContact::value).containsExactly("(212)555-0199");
 
         // The message was sent with the number that is retired now.
         http.get().uri("/api/messages/{id}/patients", late).exchange()
