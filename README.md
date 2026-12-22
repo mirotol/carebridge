@@ -46,7 +46,7 @@ answers back.
 | Cancelled discharges (ADT^A13), which [open the visit again](docs/adr/0025-take-back-a-discharge-or-an-admission.md), and cancelled admissions (ADT^A11), after which it did not take place |
 | Two records of one person merged (ADT^A40), with [everything that belongs to them](docs/adr/0026-merge-patients-with-the-servers-operation.md). Late messages with the retired number go to the right patient |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected |
-| Resources checked against their [US Core 6.1.0 profile](docs/adr/0027-claim-us-core-only-after-checking-it.md), which they claim only if they follow it |
+| Resources checked against their [US Core 6.1.0 profile](docs/adr/0027-claim-us-core-only-after-checking-it.md), which they claim only if they follow it. [A missing value is marked as missing](docs/adr/0028-say-that-a-value-is-missing.md), never guessed |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice |
 | Messages for one patient written in order; manual retry that cannot undo newer data |
@@ -130,6 +130,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Take back a discharge or an admission](docs/adr/0025-take-back-a-discharge-or-an-admission.md)
 - [Merge patients with the FHIR server's own operation](docs/adr/0026-merge-patients-with-the-servers-operation.md)
 - [Claim US Core only after checking it](docs/adr/0027-claim-us-core-only-after-checking-it.md)
+- [Say that a value is missing](docs/adr/0028-say-that-a-value-is-missing.md)
 
 ## Run it
 
@@ -383,7 +384,8 @@ JavaScript and other languages would turn the number 5.30 into 5.3:
 ```
 
 Times are shown as they were recorded, with the hospital's own offset. Anything the FHIR server does not know is `null`
-or an empty list. A code without a `display` has none on the server, and CareBridge does not make one up.
+or an empty list, except a gender, which can also be `unknown`. A code without a `display` has none on the server, and
+CareBridge does not make one up.
 
 A login gives a new token, so read it again from the file before you send a retry or log out:
 
