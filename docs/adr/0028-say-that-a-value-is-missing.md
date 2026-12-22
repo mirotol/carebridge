@@ -64,5 +64,7 @@ for `N` (not asked), which CareBridge rejects. So these codes are our choice.
 - If the FHIR server writes the patient but its answer is lost, the next attempt finds nothing to change, and the
   warning is lost. The same is true for the [other warnings about what was
   written](0027-claim-us-core-only-after-checking-it.md#consequences).
+- A [merge](0026-merge-patients-with-the-servers-operation.md) does not fill in a placeholder. If only the retired record
+  has a name, the survivor's stays unknown until the next update. HL7 asks for an update if other data have changed.
 - The example for a missing name in US Core 6.1.0 has the address of the code system where the address of the extension
   belongs. CareBridge uses the one from FHIR, which the rule of the profile checks too.

@@ -13,7 +13,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M6 MLLP and updates** | An interface engine sends messages over MLLP; A08 updates respect event order | Done |
 | **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
 | **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | Done |
-| **M9 US Core** | Every patient, visit, lab report and lab result that CareBridge writes from the example messages follows its [US Core 6.1.0 profile](adr/0027-claim-us-core-only-after-checking-it.md) and says so, a missing value is marked as missing, and a patient's address, phone, race and ethnicity are kept | In progress |
+| **M9 US Core** | Every patient, visit, lab report and lab result that CareBridge writes from the example messages follows its [US Core 6.1.0 profile](adr/0027-claim-us-core-only-after-checking-it.md) and says so, a missing value is marked as missing, and a patient's address, phone, race and ethnicity are kept | Done |
 
 ## Left out of M4
 
@@ -116,6 +116,38 @@ yet:
 - Transfer (A02) and registration (A04), and the other events that merge, move or renumber patients, accounts and visits
   (A41 to A51).
 - Record numbers without the type `MR` in a merge. The examples in the standard have none, but CareBridge rejects them.
+
+## Left out of M9
+
+The resources follow the US Core 6.1.0 profiles. That is [not the same as a system that supports US
+Core](adr/0027-claim-us-core-only-after-checking-it.md#consequences), which would need most of this list. None of it has
+a milestone yet:
+
+- Wards (PV1-3) and doctors (PV1-7, PV1-17, and those in lab results). They need `Location` and `Practitioner` resources,
+  with rules of their own for finding the right one, as patients have. This is the biggest gap.
+- Discharge disposition (PV1-36). An A13 has to take it back, so it needs the [ordering
+  rules](adr/0025-take-back-a-discharge-or-an-admission.md) of the visit's end.
+- Preferred language, tribal affiliation and specimens.
+- The searches that US Core asks of a server, its `CapabilityStatement`, and SMART on FHIR.
+- Tests for an official certification.
+
+What a claim does not prove, and what CareBridge does not do about it:
+
+- A LOINC code can be wrong, because [the check has no list of them](adr/0027-claim-us-core-only-after-checking-it.md#consequences).
+- A better code can exist in a list that is only extensible, such as `NY` for `New York`. The check cannot judge that.
+- A resource that another system changes on the FHIR server keeps its claim until CareBridge writes it again. Only a
+  merge is [checked at once](adr/0027-claim-us-core-only-after-checking-it.md#after-a-merge).
+- Resources from before M9 have no claim, and no placeholder for what is missing, until a message changes them.
+
+Smaller gaps, with the reasons where the links lead:
+
+- After a merge, a name or a gender that only the retired record has [is not taken
+  over](adr/0028-say-that-a-value-is-missing.md#consequences), even if the survivor's is unknown.
+- `unknown` as a gender does not say [whether somebody said so](adr/0028-say-that-a-value-is-missing.md#consequences).
+- The extension that names the field of an address or a phone number [has no published
+  definition](adr/0029-remember-which-field-a-phone-number-came-from.md#consequences).
+- A less detailed race or ethnicity [replaces a more detailed
+  one](adr/0030-store-race-and-ethnicity-without-showing-them.md#consequences), also from another system.
 
 ## Out of scope for now
 

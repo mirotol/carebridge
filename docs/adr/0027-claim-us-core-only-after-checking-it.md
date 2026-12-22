@@ -67,6 +67,34 @@ and always uses the same rules.
   tags](https://hapifhir.io/hapi-fhir/docs/server_plain/rest_operations.html), so `LabResultsWriterIntegrationTest`
   checks it with the real server.
 
+## After a merge
+
+[The FHIR server merges two patients by itself](0026-merge-patients-with-the-servers-operation.md), so nobody checks what
+it writes. The visits, reports and results that it moves only get another patient, and the retired record only a link
+and `active: false`. Their claims stay true.
+
+**The survivor can get a false claim.** The server also copies every identifier of the retired record, and [US Core
+demands](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) a `system` and a `value` in each.
+CareBridge writes no others, but another system may have. So CareBridge reads the survivor again after the merge. If
+they claim the profile and break it, the claim is taken back, with the warning `PROFILE_NOT_MET` at PID.
+
+- Nothing else is changed, and nobody gets a claim in this way.
+- If this last step fails, the message is tried again like any other. The next attempt sees that the merge is done, and
+  checks the claim again.
+- For a moment, and in the older version that the server keeps, the false claim is there.
+
+## The proof
+
+`UsCoreIntegrationTest` sends every example message over HTTP to CareBridge with a real FHIR server. It then reads back
+every version of every patient, visit, report and result, and checks each one against the official packages of 6.1.0
+and 9.0.0. The examples have no pending, cancelled or withdrawn results and no missing names, so it makes those from
+them. It looks in both directions: what our messages write has the claim, and what has a claim follows the profile. A
+report from radiology and one without its times must have none.
+
+It uses the same validator library and [lists of
+codes](0030-store-race-and-ethnicity-without-showing-them.md#the-lists-for-the-check) as CareBridge, but none of
+CareBridge's own rules about which errors count. So it would not notice a mistake in the library.
+
 ## Consequences
 
 - **This is a claim about resources, not about CareBridge.** A system that supports US Core must [be able to
@@ -83,5 +111,5 @@ and always uses the same rules.
   no longer costs the claim, and a wrong one does.
 - If the FHIR server writes a resource but its answer is lost, the next attempt finds nothing to change, and the warning
   is lost.
-- CareBridge does not check what a [merge](0026-merge-patients-with-the-servers-operation.md) changes, because the FHIR
-  server does that by itself. The claims stay as they were.
+- If another system changes a resource on the FHIR server, its claim can become false, and stays until CareBridge writes
+  the resource again.
