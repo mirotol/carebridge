@@ -92,21 +92,48 @@ class ResourceValidator {
     Optional<String> validate(Resource resource) {
         UsCoreProfile profile = UsCoreProfile.ofType(resource);
         if (profile != null) {
-            resource.getMeta().getProfile().removeIf(claim -> profile.url().equals(claim.getValue()));
+            removeClaim(resource, profile);
         }
         if (!UsCoreProfile.isMeantFor(resource)) {
             requireValidFhir(resource);
             return Optional.empty();
         }
         // The profile repeats the rules of base FHIR, so one pass is enough for a resource that follows it.
-        String places = errors(
-                allRules, withoutUsCoreClaims(resource), new ValidationOptions().addProfile(profile.url()));
+        String places = errorsIn(resource, profile);
         if (places.isEmpty()) {
             resource.getMeta().addProfile(profile.url());
             return Optional.empty();
         }
         requireValidFhir(resource);
         return Optional.of(places);
+    }
+
+    /**
+     * Checks a resource that the FHIR server has changed by itself. If it claims its US Core profile but does not
+     * follow it any more, the claim is removed. Nothing else is changed, and base FHIR is no reason to refuse, because
+     * the resource is there already.
+     *
+     * @return where the resource breaks the profile. Empty if there is no claim or if it is true
+     */
+    Optional<String> removeFalseClaim(Resource resource) {
+        UsCoreProfile profile = UsCoreProfile.ofType(resource);
+        if (profile == null || !resource.getMeta().hasProfile(profile.url())) {
+            return Optional.empty();
+        }
+        String places = errorsIn(resource, profile);
+        if (places.isEmpty()) {
+            return Optional.empty();
+        }
+        removeClaim(resource, profile);
+        return Optional.of(places);
+    }
+
+    private static void removeClaim(Resource resource, UsCoreProfile profile) {
+        resource.getMeta().getProfile().removeIf(claim -> profile.url().equals(claim.getValue()));
+    }
+
+    private String errorsIn(Resource resource, UsCoreProfile profile) {
+        return errors(allRules, withoutUsCoreClaims(resource), new ValidationOptions().addProfile(profile.url()));
     }
 
     /**

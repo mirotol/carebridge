@@ -43,9 +43,14 @@ nothing here, because CareBridge does not store any. The original message is sto
 | Resource | After the merge |
 |---|---|
 | Everything that referred to the retired patient | Refers to the survivor |
-| The surviving `Patient` | Has a link `replaces` to the other, and also the retired number, with the use `old`. All other data stay |
-| The retired `Patient` | Is not `active`, and has a link `replaced-by` to the survivor. Name, birth date and number stay |
+| The surviving `Patient` | Has a link `replaces` to the other, and also the retired number, with the use `old`. All other data stay, also a [name or a gender that is marked as unknown](adt-a01.md#missing-values) |
+| The retired `Patient` | Is not `active`, and has a link `replaced-by` to the survivor. All other data stay, such as the name, the address, and the race and ethnicity |
 | A new `Provenance` | Lists what was changed |
+
+Resources that followed their [US Core](https://hl7.org/fhir/us/core/STU6.1/) profile before the merge still do, and say
+so. There is one exception: the server copies all identifiers of the retired patient, and another system may have
+written one without a `system` or a `value`. The survivor then breaks the profile, so CareBridge [takes the claim
+back](../adr/0027-claim-us-core-only-after-checking-it.md#after-a-merge), with the warning `PROFILE_NOT_MET` at PID.
 
 Before the merge CareBridge checks the birth dates of the message and of both patients. As
 [elsewhere](../adr/0008-write-admissions-safely.md), `1970` does not contradict `1970-05-17`, and a missing date is no

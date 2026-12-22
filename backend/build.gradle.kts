@@ -27,8 +27,8 @@ testing {
             }
             targets.all {
                 testTask.configure {
-                    // Some tests read the example messages, so a change to one has to run them again.
-                    inputs.dir(layout.projectDirectory.dir("../fixtures/hl7"))
+                    // Some tests read the example messages or patients, so a change to one has to run them again.
+                    inputs.dir(layout.projectDirectory.dir("../fixtures"))
                         .withPathSensitivity(PathSensitivity.RELATIVE)
                 }
             }
@@ -44,6 +44,7 @@ testing {
                 implementation("ca.uhn.hapi:hapi-base:$hapiHl7v2Version")
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-client:$hapiFhirVersion")
                 implementation("ca.uhn.hapi.fhir:hapi-fhir-structures-r4:$hapiFhirVersion")
+                implementation("ca.uhn.hapi.fhir:hapi-fhir-validation:$hapiFhirVersion")
                 implementation("org.flywaydb:flyway-core")
                 implementation("org.testcontainers:testcontainers-postgresql")
                 implementation("org.testcontainers:testcontainers-toxiproxy")

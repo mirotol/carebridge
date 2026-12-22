@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The integration tests have a job of their own, so that they run at the same time and get a whole machine.
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -26,13 +27,33 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+          # The integration job needs almost every library that this one does and more, so it saves the cache.
+          cache-read-only: true
       # bootJar builds the operator UI and includes it.
       - uses: actions/setup-node@v7
         with:
           node-version-file: frontend/package.json
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: ./gradlew check bootJar
+      # Everything that belongs to the check, except what the integration job runs.
+      - run: ./gradlew check bootJar --exclude-task integrationTest
+      - if: failure()
+        run: cat build/test-results/*/*.xml
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew integrationTest
       - if: failure()
         run: cat build/test-results/*/*.xml
 
@@ -66,7 +87,7 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-          # This job needs no test libraries. If it saved the cache, the backend job would miss them.
+          # This job needs no test libraries. If it saved the cache, the jobs with the tests would miss them.
           cache-read-only: true
       - uses: actions/setup-node@v7
         with:

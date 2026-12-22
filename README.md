@@ -48,7 +48,7 @@ answers back.
 | Addresses, phone numbers and email addresses of a patient kept, replaced or removed, [without touching what another field or another system says](docs/adr/0029-remember-which-field-a-phone-number-came-from.md). Only supervisors see them |
 | Race and ethnicity of a patient [stored as US Core wants them, but never shown](docs/adr/0030-store-race-and-ethnicity-without-showing-them.md) and never used to match patients. Only the original message, which supervisors can open, has them |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected |
-| Resources checked against their [US Core 6.1.0 profile](docs/adr/0027-claim-us-core-only-after-checking-it.md), which they claim only if they follow it. [A missing value is marked as missing](docs/adr/0028-say-that-a-value-is-missing.md), never guessed |
+| Resources checked against their [US Core 6.1.0 profile](docs/adr/0027-claim-us-core-only-after-checking-it.md), which they claim only if they follow it. A test [proves it for every example message](docs/adr/0027-claim-us-core-only-after-checking-it.md#the-proof) with a real FHIR server. This does not mean that CareBridge [supports US Core as a system](docs/roadmap.md#left-out-of-m9). [A missing value is marked as missing](docs/adr/0028-say-that-a-value-is-missing.md), never guessed |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice |
 | Messages for one patient written in order; manual retry that cannot undo newer data |
@@ -76,10 +76,10 @@ These lab results arrived before the admission of their patient, so a person has
 
 ![Details of a failed message. The button "Try again now" is above the time, type, source, control ID and the problem: no patient on the FHIR server has the record number.](docs/images/failed-message.png)
 
-A patient as the FHIR server knows them, with visits and lab results in the hospital's own time. The laboratory has
-corrected the potassium:
+A patient as the FHIR server knows them, with address, phone numbers, visits and lab results. The times are the
+hospital's own. The laboratory has corrected the potassium:
 
-![Patient page for the invented patient Cara M Testcase with two visits. One starts at 09:40 UTC−05:00 in December, the other at 19:30 UTC−04:00 in July. Below are three laboratory reports. In the newest one, potassium is 4.30 mmol/L and marked Corrected.](docs/images/patient.png)
+![Patient page for the invented patient Cara M Testcase, seen by a supervisor. She has a home address, a home, a mobile and a work phone number and an email address. She has two visits. One starts at 09:40 UTC−05:00 in December, the other at 19:30 UTC−04:00 in July. Below are three laboratory reports. In the newest one, potassium is 4.30 mmol/L and marked Corrected.](docs/images/patient.png)
 
 ## Architecture
 

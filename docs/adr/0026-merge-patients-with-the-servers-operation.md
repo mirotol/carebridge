@@ -68,8 +68,9 @@ cannot be undone. The [mapping document](../mappings/adt-a40.md) has the other r
 
 ### A lost answer
 
-The next attempt looks for the `replaced-by` link first. If it leads to the right patient, the merge is done, and
-CareBridge only records it. The birth dates are not compared again.
+The next attempt looks for the `replaced-by` link first. If it leads to the right patient, the merge is done.
+CareBridge only [checks the survivor's claim of US Core](0027-claim-us-core-only-after-checking-it.md#after-a-merge) and
+records the merge. The birth dates are not compared again.
 
 If the earlier merge is still running on the server, the next attempt does not see the link and sends the merge again.
 The server lets only one of the two finish. It refuses the other with `409`, or with `422` if the first was done just
@@ -136,7 +137,11 @@ patients would wait for a day.
   come through CareBridge follow the merge.
 - After an earlier merge has failed and a later one has succeeded, the numbers in the earlier one can be retired. A
   retry is then rejected, and the hospital has to send the merge again with the current numbers.
-- A merge takes three requests, or six if it has to look twice, so five tries stay well within [the
-  lease](0010-retry-from-the-database.md).
+- A merge takes three requests, and one or two more to [check the claim of US
+  Core](0027-claim-us-core-only-after-checking-it.md#after-a-merge). It can be eight if it has to look twice, so five
+  tries stay well within [the lease](0010-retry-from-the-database.md).
+- Nothing about the patient is taken over from the retired record except the identifiers. If the survivor's name or gender is
+  [marked as unknown](0028-say-that-a-value-is-missing.md), it stays unknown until an update says it, although the
+  retired record may have it.
 - An undo is not offered. The server has an operation for it, but it answered `500` in our trial.
 - "Find patient" shows the surviving patient, also for a message with the retired number.

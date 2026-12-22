@@ -88,6 +88,7 @@ message](0027-claim-us-core-only-after-checking-it.md).
 - **A detail can be lost.** If another system has written "Chinese" and a message then says "Asian", only "Asian" is
   left. It is the same with a more precise value from an older message.
 - **A message can remove what another system wrote**, with `""`, as for the name and the gender.
+- After a merge, each record keeps its own. Those of the retired one stay on the retired record.
 - The codes in old messages, such as `C` for Caucasian, are not in table 0005 of v2.5.1. They count as unknown, so only
   their text is kept.
 - If the CDC adds codes, CareBridge does not know them until somebody replaces the two files, and the check refuses

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +15,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Patient.LinkType;
@@ -132,6 +134,24 @@ class PatientMergeWriterTest {
                 List.of(replacedBy("A", source), replacedBy("A", patient("C", BORN)), survivor));
         assertThat(writer.write(merge(BORN))).isEmpty();
         verifyNoInteractions(request);
+    }
+
+    /** Also if an earlier attempt has merged them, because it may have ended before it came to this. */
+    @Test
+    void takesBackAClaimThatTheMergeHasMadeFalse() {
+        MessageIssue claimTakenBack = MessageIssue.warning(MessageIssue.Code.PROFILE_NOT_MET, "PID", "...");
+        Patient merged = patient("A", BORN).addIdentifier(new Identifier().setValue("no system"));
+        when(resources.takeBackFalseClaim(merged, "PID")).thenReturn(List.of(claimTakenBack));
+
+        when(resources.find(eq(Patient.class), any(), eq(SURVIVING)))
+                .thenReturn(List.of(survivor)).thenReturn(List.of(merged));
+        when(resources.find(eq(Patient.class), any(), eq(RETIRED), anyInt())).thenReturn(List.of(source));
+        assertThat(writer.write(merge(BORN))).containsExactly(claimTakenBack);
+        verify(request).execute();
+
+        serverHas(List.of(merged), List.of(replacedBy("A", source), merged));
+        assertThat(writer.write(merge(BORN))).containsExactly(claimTakenBack);
+        verify(request).execute();
     }
 
     @Test

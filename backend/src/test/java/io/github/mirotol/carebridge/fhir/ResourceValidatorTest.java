@@ -1,18 +1,22 @@
 package io.github.mirotol.carebridge.fhir;
 
 import static io.github.mirotol.carebridge.fhir.TestValidators.BOTH;
+import static io.github.mirotol.carebridge.fhir.TestValidators.CONTEXT;
 import static io.github.mirotol.carebridge.fhir.TestValidators.NEWER_US_CORE;
 import static io.github.mirotol.carebridge.fhir.TestValidators.VALIDATOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.stream.Stream;
 
+import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.CodeType;
 import org.hl7.fhir.r4.model.CodeableConcept;
 import org.hl7.fhir.r4.model.Coding;
@@ -32,6 +36,7 @@ import org.hl7.fhir.r4.model.StringType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ResourceValidatorTest {
@@ -91,6 +96,57 @@ class ResourceValidatorTest {
 
         // The newer version does not demand a gender any more.
         assertThat(NEWER_US_CORE.validate(patient)).isEmpty();
+    }
+
+    /** The FHIR server changes a patient by itself in a merge. */
+    @Test
+    void removesOnlyAClaimThatIsFalse() {
+        for (ResourceValidator validator : BOTH) {
+            Patient patient = patient();
+            claim(patient, US_CORE + "us-core-patient", "http://example.org/ours");
+            Patient before = patient.copy();
+            assertThat(validator.removeFalseClaim(patient)).isEmpty();
+            assertThat(patient.equalsDeep(before)).as("untouched").isTrue();
+
+            patient.addIdentifier().setValue("Secret");
+            assertThat(validator.removeFalseClaim(patient)).hasValueSatisfying(
+                    places -> assertThat(places).startsWith("Patient.identifier[1]").doesNotContain("Secret"));
+            assertThat(claimsOf(patient)).containsExactly("http://example.org/ours");
+            // Nothing is claimed any more, so there is nothing to take back.
+            assertThat(validator.removeFalseClaim(patient)).isEmpty();
+        }
+        // It is on the server already, so breaking base FHIR too is no reason to keep the claim.
+        Patient invalid = patient();
+        invalid.addContact().setGender(AdministrativeGender.FEMALE);
+        claim(invalid, US_CORE + "us-core-patient");
+        assertThat(VALIDATOR.removeFalseClaim(invalid)).isPresent();
+        assertThat(claimsOf(invalid)).isEmpty();
+    }
+
+    /** They come from another system, with race, ethnicity and birth sex, and claim the profile themselves. */
+    @ParameterizedTest
+    @MethodSource("seedData")
+    void agreesWithTheClaimsOfTheSyntheticPatients(Path file) throws IOException {
+        Bundle bundle = CONTEXT.newJsonParser().parseResource(Bundle.class, Files.readString(file));
+        Patient patient = bundle.getEntry().stream().map(Bundle.BundleEntryComponent::getResource)
+                .filter(Patient.class::isInstance).map(Patient.class::cast).findFirst().orElseThrow();
+        assertThat(patient.getExtensionByUrl(US_CORE + "us-core-race")).isNotNull();
+        assertThat(claimsOf(patient)).contains(US_CORE + "us-core-patient");
+
+        for (ResourceValidator validator : BOTH) {
+            assertThat(validator.removeFalseClaim(patient)).isEmpty();
+            assertThat(validator.validate(patient)).isEmpty();
+        }
+    }
+
+    static List<Path> seedData() throws IOException {
+        // Gradle runs the tests in the backend folder.
+        try (Stream<Path> files = Files.list(Path.of("../fixtures/synthea"))) {
+            List<Path> patients =
+                    files.filter(file -> file.getFileName().toString().startsWith("20-patient-")).sorted().toList();
+            assertThat(patients).hasSize(10);
+            return patients;
+        }
     }
 
     /** Somebody else added them, so they are no reason to stop a message or to hold back our own claim. */
