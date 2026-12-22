@@ -2,7 +2,8 @@
 
 What CareBridge reads from the HL7 v2.5.1 messages of an admission system, and what it writes to a FHIR `Patient` and
 `Encounter`. The mapping follows HL7's [v2-to-FHIR guide](https://hl7.org/fhir/uv/v2mappings/); differences are listed
-[below](#differences-from-the-official-guide).
+[below](#differences-from-the-official-guide). [Merges](adt-a40.md) and [lab results](oru-r01.md) have documents of
+their own.
 
 | Message | When it is sent | Structure (MSH-9.3) | What is different here |
 |---|---|---|---|
@@ -36,10 +37,10 @@ of them creates the patient and the visit if they are not known yet.
 `Encounter.subject` refers to the patient found or created from PID-3.
 
 The header decides whether a message is read at all: the sender (MSH-3 and MSH-4) must be configured, MSH-9 must be one
-of the five in the table above, MSH-10 must hold a control ID, MSH-11 must be the configured processing ID (`P` for
-production unless it is changed), MSH-12 must be `2.5.1`, and MSH-18 must name a supported character set or be empty.
-MSH-15 and MSH-16 must not ask for enhanced acknowledgment. [ADR 17](../adr/0017-receive-messages-over-mllp.md) explains
-the rules for MSH-11, MSH-15 and MSH-16.
+of the five in the table above or belong to one of the other two documents, MSH-10 must hold a control ID, MSH-11 must
+be the configured processing ID (`P` for production unless it is changed), MSH-12 must be `2.5.1`, and MSH-18 must name
+a supported character set or be empty. MSH-15 and MSH-16 must not ask for enhanced acknowledgment. [ADR
+17](../adr/0017-receive-messages-over-mllp.md) explains the rules for MSH-11, MSH-15 and MSH-16.
 
 Every other field is ignored without a warning. The original message is stored unchanged, so nothing is lost.
 
@@ -122,6 +123,9 @@ An identifier is only unique together with whoever assigned it. The assigning au
 
 Record numbers from authorities that are not configured are ignored. Two different record numbers from configured
 authorities reject the message.
+
+If a merge has retired the record number, the visit is used for the patient who stayed, but what the message says about
+the patient is not. [The document about merges](adt-a40.md#later-messages-with-the-retired-number) has the rules.
 
 ## Name
 

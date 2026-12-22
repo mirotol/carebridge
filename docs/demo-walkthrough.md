@@ -165,5 +165,6 @@ database](../README.md#look-at-the-result). The audit trail keeps its entries fo
   walkthrough](engine-walkthrough.md) shows MLLP.
 - Retry after an outage, and corrected lab results: see the [outage](outage-walkthrough.md) and
   [correction](correction-walkthrough.md) walkthroughs.
+- Two records of one person that are merged: see the [merge walkthrough](merge-walkthrough.md).
 - What the [README's security limits](../README.md#security-limits) list: no TLS, no limit on password attempts, one
   factor, sessions in memory.

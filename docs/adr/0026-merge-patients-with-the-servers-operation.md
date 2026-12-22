@@ -89,6 +89,23 @@ retired number counts for the survivor:
 - It never creates anybody. If the FHIR server does not have the survivor, the message is `FAILED` with
   `UNKNOWN_PATIENT`.
 
+### What a person sees
+
+[FHIR says](https://hl7.org/fhir/R4/codesystem-link-type.html) that a patient with a `replaced-by` link "must no longer
+be used". But the search still finds that patient, by the retired number and by the name. Whoever opens the record sees
+no visits and no results, and could believe that there are none. So the operator UI marks such a record in every list.
+Its page says first that it was replaced, and links to the record to use instead. The API has the fields `replaced` and
+`replacedBy`.
+
+- **Only a `replaced-by` link counts.** With a link `replaces`, `refer` or `seealso` a record is still in use. A patient
+  who is only not `active` may not have come for years, or [may have
+  died](https://hl7.org/fhir/R4/patient-definitions.html#Patient.active).
+- **Each record shows its own link, and CareBridge does not follow it.** After B into A and A into Z, there is nothing
+  to follow: the server also changes the link of B, so that A and B both lead straight to Z. Other systems can write
+  longer chains, circles, and links to nobody. The reader then sees each step, and every record that they open is in the
+  [audit trail](0022-keep-an-append-only-audit-trail.md).
+- **A number with the use `old` is shown as retired**, apart from the current ones.
+
 ### What the server cannot merge
 
 In each of these cases the message is `FAILED` at once and nothing has moved. Trying again would not help, and both
@@ -122,5 +139,4 @@ patients would wait for a day.
 - A merge takes three requests, or six if it has to look twice, so five tries stay well within [the
   lease](0010-retry-from-the-database.md).
 - An undo is not offered. The server has an operation for it, but it answered `500` in our trial.
-- "Find patient" shows the surviving patient, also for a message with the retired number. The patient search finds both
-  by the retired number, and does not say yet which one is retired.
+- "Find patient" shows the surviving patient, also for a message with the retired number.

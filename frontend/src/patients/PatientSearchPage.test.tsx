@@ -88,7 +88,7 @@ describe('the results', () => {
     await searchByName(app, 'E')
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      '2 patients match. Old records that were replaced by another one: 1.',
+      '2 patients match. One of them is an old record that was replaced.',
     )
     const [, first, second] = screen.getAllByRole('row')
     expect(first).toHaveTextContent('Retired: 67890 from https://hospital-a.example/mrn')
@@ -96,6 +96,14 @@ describe('the results', () => {
     expect(second).toHaveTextContent('Replaced, do not use')
     // Somebody may be looking for it.
     expect(within(second!).getByRole('link', { name: 'Ada M Example' })).toHaveAttribute('href', '/patients/1002')
+  })
+
+  test('can be nothing but an old record, for example by a maiden name', async () => {
+    const app = openApp('/patients', serve({ patients: [aPatient({ replaced: true })], hasMore: false }))
+
+    await searchByName(app, 'E')
+
+    expect(await screen.findByRole('status')).toHaveTextContent('1 patient matches. It is an old record that was replaced.')
   })
 
   test('show what is missing instead of leaving it out', async () => {

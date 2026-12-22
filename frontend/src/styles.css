@@ -225,6 +225,7 @@ main {
 
 .notice {
   max-width: none;
+  margin: 0 0 0.75rem;
   padding: 0.6rem 0.9rem;
   border-left: 4px solid;
   border-radius: 4px;

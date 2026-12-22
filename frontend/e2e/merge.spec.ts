@@ -3,6 +3,15 @@ import { expect, test } from '@playwright/test'
 import { logIn } from './login'
 import { hl7Headers } from './senders'
 
+function pid(recordNumber: string, familyName: string): string {
+  return `PID|1||${recordNumber}^^^HOSP_A^MR||${familyName}^Ada^M^^^^L||19700517|F`
+}
+
+/** The visit has the record number with a V before it. */
+function visit(recordNumber: string): string {
+  return `PV1|1|I|ICU^101^A||||||||||||||||V${recordNumber}^^^HOSP_A^VN|||||||||||||||||||||||||202612190815`
+}
+
 test('a supervisor finds the old number after a merge, and gets from the old record to the one that stays', async ({
   page,
   request,
@@ -24,10 +33,6 @@ test('a supervisor finds the old number after a merge, and gets from the old rec
     expect(answer.status(), await answer.text()).toBe(201)
     return ((await answer.json()) as { id: string }).id
   }
-  const pid = (number: string, family: string) => `PID|1||${number}^^^HOSP_A^MR||${family}^Ada^M^^^^L||19700517|F`
-  const visit = (number: string) =>
-    `PV1|1|I|ICU^101^A||||||||||||||||V${number}^^^HOSP_A^VN|||||||||||||||||||||||||202612190815`
-
   await send('20261219083000', 'ADT^A01^ADT_A01', [pid(staying, 'Example'), visit(staying)])
   const second = await send('20261221080000', 'ADT^A01^ADT_A01', [pid(retired, 'Maiden'), visit(retired)])
   await send('20261221110000', 'ADT^A40^ADT_A39', [pid(staying, 'Example'), `MRG|${retired}^^^HOSP_A^MR`])
