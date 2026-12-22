@@ -4,8 +4,9 @@ This shows the secured CareBridge in about ten minutes. An operator sees what ha
 data. A supervisor sees the patient, approves an update that CareBridge has rejected, and finds all of it in the audit
 trail. A system without a sender token cannot send at all.
 
-Start the stack and CareBridge [as the README describes](../README.md#run-it), and leave CareBridge running. You need
-no user of your own: the demo makes two. Run the commands from the repository root.
+Start the stack and CareBridge [as the README describes](../README.md#run-it), and leave CareBridge running. The
+quickest way needs only Docker: `./scripts/start.sh --app`. You need no user of your own: the demo makes two. Run the
+commands from the repository root.
 
 ## 1. Prepare the demo
 
@@ -13,7 +14,8 @@ no user of your own: the demo makes two. Run the commands from the repository ro
 ./scripts/demo.sh
 ```
 
-It takes about ten seconds, longer if the jar has not been built yet. The script:
+It takes about ten seconds, longer if the jar has not been built yet. With CareBridge in its container, it runs the
+commands there and needs no Java. The script:
 
 - creates a sender token for `hospital-a` and `hospital-a-lab`, keeps it in a temporary file that only you can read,
   and revokes it and deletes the file at the end, also if something fails;
@@ -149,7 +151,8 @@ Disable both demo users, so that no account stays that nobody uses:
 ./scripts/users.sh disable demo-supervisor
 ```
 
-A session that is still open lasts until it ends; restart CareBridge to end it at once. Running `./scripts/demo.sh`
+A session that is still open lasts until it ends; restart CareBridge to end it at once, in its container with
+`docker compose -f infra/compose.yaml --profile app restart app`. Running `./scripts/demo.sh`
 again enables the users with new passwords.
 
 The demo token is already revoked. The messages stay in CareBridge's database, and the patients, visits and lab

@@ -31,6 +31,7 @@ of them in the wrong order, and passes CareBridge's answers back.
 | Works today |
 |---|
 | FHIR R4 server on PostgreSQL, started and seeded with one command |
+| [CareBridge in a container](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md), so that the whole demo starts with one command and needs only Docker |
 | Reproducible synthetic dataset |
 | Patient search by name or identifier; a patient's visits and lab results |
 | HL7 v2 admissions, updates, discharges and lab results accepted over MLLP and HTTP, stored unchanged and checked |
@@ -118,11 +119,35 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Give each sending system a token for its own sources](docs/adr/0021-give-each-sender-a-token.md)
 - [Keep an audit trail that can only be added to](docs/adr/0022-keep-an-append-only-audit-trail.md)
 - [Let a supervisor approve another birth date](docs/adr/0023-let-a-supervisor-approve-another-birth-date.md)
+- [Run CareBridge in a container, as an option](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md)
 
 ## Run it
 
-You need Docker with Compose, Java 21, Node 24.15 or a later 24 release, `curl` and `bash`. The Gradle wrapper
-downloads Gradle.
+There are two ways. Both give the same CareBridge at the same addresses, and every command below works with either.
+
+| | You need |
+|---|---|
+| In a container, to try it | Docker with Compose, `curl` and `bash` |
+| With `bootRun`, to develop | All of that, and Java 21 and Node 24.15 or a later 24 release. The Gradle wrapper downloads Gradle |
+
+### In a container
+
+From the repository root, start the FHIR server, the databases and CareBridge, and load the synthetic patients:
+
+```bash
+./scripts/start.sh --app
+```
+
+The first time, this builds CareBridge's image, operator UI included, which takes a few minutes. Later starts build it
+again from your checkout, but Docker reuses the steps whose files have not changed. The script waits until everything
+is healthy. Inside its container CareBridge listens on all interfaces, but its ports are published on `127.0.0.1` only;
+[ADR 24](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md) explains why. To see its log:
+
+```bash
+docker compose -f infra/compose.yaml --profile app logs --follow app
+```
+
+### With `bootRun`
 
 Start the FHIR server and databases, and load the synthetic patients:
 
@@ -137,9 +162,11 @@ cd backend
 ./gradlew bootRun
 ```
 
-There are no users and no default password, so create the first one in another terminal, from the repository root.
-It asks for the password twice and does not show it. It needs at least 15 characters; a few words that you can
-remember work well:
+### The first user
+
+There are no users and no default password, so create the first one, from the repository root. With `bootRun`, do it
+in another terminal. It asks for the password twice and does not show it. It needs at least 15 characters; a few words
+that you can remember work well:
 
 ```bash
 ./scripts/users.sh create sam SUPERVISOR
@@ -155,7 +182,9 @@ A user has one of two roles:
 | `OPERATOR` | See the messages, their problems and attempts, and try a failed one again. No patient data |
 | `SUPERVISOR` | All of that, and see original messages, find the patient of a message, search and look at patients, approve an update with another birth date, and read the audit trail |
 
-The same script changes the users. They are kept in CareBridge's own database, and CareBridge need not be running:
+The same script changes the users. They are kept in CareBridge's own database. When CareBridge runs in its container,
+the script runs the command in there, so you need no Java. Otherwise it runs CareBridge's jar on your computer, and
+CareBridge need not be running:
 
 ```bash
 ./scripts/users.sh password sam
@@ -165,7 +194,8 @@ The same script changes the users. They are kept in CareBridge's own database, a
 ```
 
 A disabled user cannot log in again, but a session that is already open lasts until it ends. Restart CareBridge to end
-it at once. Every change is recorded in the audit trail, with the name of the user who ran the script on this computer.
+it at once: stop `bootRun` and start it again, or restart the container with
+`docker compose -f infra/compose.yaml --profile app restart app`. Every change is recorded in the audit trail, with the name of the user who ran the script on this computer.
 A supervisor reads the trail under **Audit trail** in the UI.
 
 Sending messages over HTTP needs a sender token, which says which sources a system may send for. A source is a
@@ -370,10 +400,11 @@ Anything else under `/api` is refused, also with a sender token. Without a sessi
 that may not do it, `403`. Both are JSON, like other errors, and never a redirect to the login page. Answers with patient data (the original
 message and everything about patients) carry `Cache-Control: no-store`, so that no browser or proxy keeps a copy.
 
-Stop the stack from the repository root. Add `--volumes` to delete its data as well:
+Stop the stack from the repository root, CareBridge's container included if it runs. Add `--volumes` to delete its
+data as well:
 
 ```bash
-docker compose -f infra/compose.yaml down
+docker compose -f infra/compose.yaml --profile app down
 ```
 
 This leaves the interface engine of the [engine walkthrough](docs/engine-walkthrough.md) running, if you started it.
@@ -381,16 +412,20 @@ Add `--profile engine` before `down` to stop it too.
 
 Messages that were stored by a version without [ADR 18](docs/adr/0018-judge-age-by-the-recorded-time.md) are not compared
 with newer ones. To start again with an empty message database, stop CareBridge and delete only that database. The FHIR
-server keeps its patients:
+server keeps its patients. Stop `bootRun` with Ctrl+C, or the container with the first command:
 
 ```bash
+docker compose -f infra/compose.yaml stop app
 docker compose -f infra/compose.yaml rm --stop --force app-db
 docker volume rm carebridge_app-db-data
 ./scripts/start.sh
 ```
 
-`FHIR_PORT` and `APP_DB_PORT` change the host ports, and `ENGINE_API_PORT` and `ENGINE_MLLP_PORT` those of the engine.
-CareBridge reads `FHIR_BASE_URL`, `APP_DB_URL` and `MLLP_PORT`.
+Add `--app` to the last command if CareBridge ran in its container.
+
+`FHIR_PORT` and `APP_DB_PORT` change the host ports, `APP_PORT` and `APP_MLLP_PORT` those of CareBridge's container, and
+`ENGINE_API_PORT` and `ENGINE_MLLP_PORT` those of the engine. With `bootRun`, CareBridge reads `FHIR_BASE_URL`,
+`APP_DB_URL` and `MLLP_PORT`. Its container gets those settings from the Compose file instead.
 
 ## Test it
 
@@ -442,6 +477,7 @@ Safari or Firefox, or with a screen reader.
 backend/    Java application
 frontend/   operator UI (React, TypeScript)
 infra/      Docker Compose stack, and the interface engine for a walkthrough
+Dockerfile  CareBridge's image, for ./scripts/start.sh --app
 fixtures/   synthetic data
 scripts/    start, seed, regenerate fixtures, manage users and sender tokens, prepare the demo
 docs/       roadmap, decision records, mapping documents, walkthroughs, screenshots
@@ -452,6 +488,9 @@ docs/       roadmap, decision records, mapping documents, walkthroughs, screensh
 People log in to the operator UI and the API, as [ADR 20](docs/adr/0020-log-in-with-a-session-and-two-roles.md)
 describes, but much is still open, so every service listens on the loopback interface only:
 
+- In its container, CareBridge listens on all of the container's interfaces, so that its ports can be published on the
+  host's `127.0.0.1`. Every container of the Compose project can reach it, as `app:8080` and `app:2575`
+  ([ADR 24](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md)).
 - Sending over HTTP needs a sender token ([ADR 21](docs/adr/0021-give-each-sender-a-token.md)), but sending over MLLP
   needs nothing. Whoever can reach port 2575 can send messages in the name of any hospital.
 - There is no encryption (TLS), so passwords, the session cookie and sender tokens travel in plain text, and the cookie

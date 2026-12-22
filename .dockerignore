@@ -1,0 +1,12 @@
+# The image of CareBridge needs only the sources of the backend and the UI. Everything else stays out, so that no
+# notes, local configuration, specifications or build output can end up in it.
+*
+!backend/
+!frontend/
+backend/build/
+backend/.gradle/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+**/.DS_Store

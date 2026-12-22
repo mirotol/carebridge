@@ -7,7 +7,8 @@ Start everything [as the README describes](../README.md#run-it), with a supervis
 operator UI at <http://127.0.0.1:8080>. Log in as the supervisor, because this walkthrough looks at a patient.
 Messages over HTTP need a sender token for `hospital-a` and `hospital-a-lab`. Create one as the README shows, in the
 terminal where you run the commands, so that `$sender_header` names the file with it.
-Run the commands from the repository root.
+Run the commands from the repository root. They are the same whether CareBridge runs in its container or with
+`bootRun`.
 
 The messages are about the same patient and the same order:
 
