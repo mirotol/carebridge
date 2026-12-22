@@ -327,6 +327,9 @@ class AdmissionWriterIntegrationTest {
 
         assertThatExceptionOfType(UnknownVisitException.class).isThrownBy(() ->
                 writer.write(discharge("no-end", "no-end-v1", "Example", "202612191640"), ONLY_THE_END));
+        assertThatExceptionOfType(UnknownVisitException.class).isThrownBy(() ->
+                writer.write(admission("no-end", "no-end-v1", "Example", "19700517"),
+                        Set.of(AdmissionPart.TAKES_PLACE)));
 
         assertThat(find(Encounter.class, VISIT_SYSTEM, "no-end-v1")).isEmpty();
         assertThat(onlyPatient("no-end").getMeta().getVersionId()).isEqualTo("1");

@@ -73,6 +73,8 @@ class BirthDateApprovalTest {
         assertThat(BirthDateApproval.refusalOf(
                 message(MessageType.DISCHARGE_CANCELLED, MessageStatus.REJECTED, OTHER_BIRTH_DATE))).isPresent();
         assertThat(BirthDateApproval.refusalOf(
+                message(MessageType.ADMISSION_CANCELLED, MessageStatus.REJECTED, OTHER_BIRTH_DATE))).isPresent();
+        assertThat(BirthDateApproval.refusalOf(
                 message(MessageType.LAB_RESULTS, MessageStatus.REJECTED, OTHER_BIRTH_DATE))).isPresent();
         var otherProblem = MessageIssue.error(Code.AMBIGUOUS_VISIT, "PV1-19", "The visit belongs to another patient");
         assertThat(BirthDateApproval.refusalOf(update(MessageStatus.REJECTED, OTHER_BIRTH_DATE, otherProblem)))

@@ -175,19 +175,19 @@ ERR||PID^1^3|101^Required field missing^HL70357|E|MISSING_VALUE^^L|||There is no
 CareBridge, as its first segment says: `CAREBRIDGE` is the sending application, and the hospital's `ADT1` the receiving
 one. The time and the control ID in MSH-7 and MSH-10 are new for every answer.
 
-A cancelled admission, ADT^A11. CareBridge does not read this event yet. The file is made from the admission, with
-another event and control ID. In HL7 v2.5.1 an A11 has [the structure
-`ADT_A09`](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading15):
+A transfer to another bed, ADT^A02. CareBridge does not read this event. The file is made from the admission, with
+another event and control ID. In HL7 v2.5.1 an A02 has [the structure
+`ADT_A02`](https://www.hl7.eu/HL7v2x/v251/std251/ch03.html#Heading6):
 
 ```bash
-sed 's/ADT^A01^ADT_A01/ADT^A11^ADT_A09/; s/MSG00001/MSG00011/' fixtures/hl7/adt-a01-admission.hl7 > /tmp/adt-a11.hl7
-send /tmp/adt-a11.hl7
+sed 's/ADT^A01^ADT_A01/ADT^A02^ADT_A02/; s/MSG00001/MSG00011/' fixtures/hl7/adt-a01-admission.hl7 > /tmp/adt-a02.hl7
+send /tmp/adt-a02.hl7
 ```
 
 ```text
-MSH|^~\&|CAREBRIDGE|CB|ADT1|HOSP_A|20261221013637+0000||ACK^A11^ACK|MMN9F5C6TBDSMTAS06N|P|2.5.1
+MSH|^~\&|CAREBRIDGE|CB|ADT1|HOSP_A|20261221013637+0000||ACK^A02^ACK|MMN9F5C6TBDSMTAS06N|P|2.5.1
 MSA|AR|MSG00011
-ERR||MSH^1^9^1^2|201^Unsupported event code^HL70357|E|UNSUPPORTED^^L|||Only ADT\S\A01, ADT\S\A03, ADT\S\A08, ADT\S\A13 and ORU\S\R01 messages are supported
+ERR||MSH^1^9^1^2|201^Unsupported event code^HL70357|E|UNSUPPORTED^^L|||Only ADT\S\A01, ADT\S\A03, ADT\S\A08, ADT\S\A11, ADT\S\A13 and ORU\S\R01 messages are supported
 ```
 
 `AR`, *application reject*: CareBridge does not take this kind of message at all. ERR-2 points at MSH-9.2, the event.
@@ -282,7 +282,7 @@ In the operator UI, **Messages** now lists all six, newest first:
 | Succeeded, 2 warnings | Discharge | MSG00004 | The same |
 | Succeeded | Patient update | MSG00005 | |
 | Rejected | Admission | MSG00012 | MSH-15: Enhanced acknowledgment mode is not supported… |
-| Rejected | Unknown type | MSG00011 | MSH-9: Only ADT^A01, ADT^A03, ADT^A08, ADT^A13 and ORU^R01 messages are supported |
+| Rejected | Unknown type | MSG00011 | MSH-9: Only ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13 and ORU^R01 messages are supported |
 | Rejected | Admission | MSG00002 | PID-3: There is no medical record number… |
 
 **With warnings** shows only the two late ones. Open the discharge, choose **Find patient**, and open the patient. Ada M
@@ -368,7 +368,7 @@ the two. Start CareBridge again: `./gradlew bootRun` in `backend/`, or `./script
 
 ```bash
 docker compose -f infra/compose.yaml --profile engine stop engine
-rm -f "$jar" /tmp/adt-a11.hl7 /tmp/adt-a01-enhanced.hl7 /tmp/adt-a01-down.hl7
+rm -f "$jar" /tmp/adt-a02.hl7 /tmp/adt-a01-enhanced.hl7 /tmp/adt-a01-down.hl7
 ```
 
 The engine keeps its own copy of every message and answer, in the volume `carebridge_engine-appdata`. To delete it,

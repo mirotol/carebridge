@@ -1,8 +1,8 @@
 package io.github.mirotol.carebridge.fhir;
 
 /**
- * Only the end of a visit is to be written, but the visit is not on the FHIR server, although a newer message has
- * written it. Somebody has removed it since. Contains no patient data.
+ * Only the end or the status of a visit is to be written, but the visit is not on the FHIR server, although a newer
+ * message has written it. Somebody has removed it since. Contains no patient data.
  */
 public class UnknownVisitException extends RuntimeException {
 

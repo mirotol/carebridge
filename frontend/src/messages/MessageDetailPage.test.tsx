@@ -59,6 +59,7 @@ test.each([
   ['PATIENT_UPDATE', 'Patient update'],
   ['DISCHARGE', 'Discharge'],
   ['DISCHARGE_CANCELLED', 'Discharge cancelled'],
+  ['ADMISSION_CANCELLED', 'Admission cancelled'],
   ['LAB_RESULTS', 'Lab results'],
   [null, 'Unknown'],
 ] as const)('shows the type %s as %s', async (type, shown) => {

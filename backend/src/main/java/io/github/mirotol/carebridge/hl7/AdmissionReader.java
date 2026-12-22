@@ -15,6 +15,7 @@ import ca.uhn.hl7v2.model.Message;
 import ca.uhn.hl7v2.model.v251.datatype.CX;
 import ca.uhn.hl7v2.model.v251.message.ADT_A01;
 import ca.uhn.hl7v2.model.v251.message.ADT_A03;
+import ca.uhn.hl7v2.model.v251.message.ADT_A09;
 import ca.uhn.hl7v2.model.v251.segment.EVN;
 import ca.uhn.hl7v2.model.v251.segment.PID;
 import ca.uhn.hl7v2.model.v251.segment.PV1;
@@ -30,18 +31,25 @@ final class AdmissionReader {
     /**
      * Adds to the issues whatever is wrong. If it adds any, the result is null or incomplete.
      *
-     * @param type only a discharge has a structure of its own. The others have that of an admission
+     * @param type a discharge and a cancelled admission have structures of their own. The others have that of an
+     *             admission
      */
     static Admission read(Message parsed, MessageType type, Hl7Properties.Source source, List<MessageIssue> issues)
             throws HL7Exception {
+        String structure = switch (type) {
+            case DISCHARGE -> "ADT_A03";
+            case ADMISSION_CANCELLED -> "ADT_A09";
+            default -> "ADT_A01";
+        };
         return switch (parsed) {
-            case ADT_A01 message when type != MessageType.DISCHARGE ->
+            case ADT_A01 message when structure.equals("ADT_A01") ->
                     read(type, message.getEVN(), message.getPID(), message.getPV1(), source, issues);
-            case ADT_A03 message when type == MessageType.DISCHARGE ->
+            case ADT_A03 message when structure.equals("ADT_A03") ->
+                    read(type, message.getEVN(), message.getPID(), message.getPV1(), source, issues);
+            case ADT_A09 message when structure.equals("ADT_A09") ->
                     read(type, message.getEVN(), message.getPID(), message.getPV1(), source, issues);
             default -> {
-                issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "The message structure must be "
-                        + (type == MessageType.DISCHARGE ? "ADT_A03" : "ADT_A01")));
+                issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9", "The message structure must be " + structure));
                 yield null;
             }
         };

@@ -116,7 +116,7 @@ public class MessageParser {
         MessageType type = MessageTypes.of(header).orElse(null);
         if (type == null) {
             issues.add(MessageIssue.error(UNSUPPORTED, "MSH-9",
-                    "Only ADT^A01, ADT^A03, ADT^A08, ADT^A13 and ORU^R01 messages are supported"));
+                    "Only ADT^A01, ADT^A03, ADT^A08, ADT^A11, ADT^A13 and ORU^R01 messages are supported"));
         }
         return type;
     }
@@ -190,7 +190,7 @@ public class MessageParser {
         try {
             Message message = new PipeParser(hapi).parse(text);
             return switch (type) {
-                case ADMISSION, PATIENT_UPDATE, DISCHARGE, DISCHARGE_CANCELLED ->
+                case ADMISSION, PATIENT_UPDATE, DISCHARGE, DISCHARGE_CANCELLED, ADMISSION_CANCELLED ->
                         AdmissionReader.read(message, type, source, issues);
                 case LAB_RESULTS -> LabResultsReader.read(message, source, issues);
             };

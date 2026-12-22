@@ -19,8 +19,8 @@ import io.github.mirotol.carebridge.mapping.VisitChanges;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
- * Writes an admission, an update or a discharge to the FHIR server: reads what is there, applies the changes, and
- * sends the patient and the visit in one transaction, so that the server never holds half of a message.
+ * Writes a message of the admission system to the FHIR server: reads what is there, applies the changes, and sends
+ * the patient and the visit in one transaction, so that the server never holds half of a message.
  *
  * <p>Writing the same admission again changes nothing, so it is safe to repeat after a timeout, when
  * we cannot know whether the first attempt arrived.
@@ -42,7 +42,8 @@ public class AdmissionWriter {
      * @throws FhirServerException      if the server gives no usable answer or refuses the admission
      * @throws InvalidResourceException if the result would not be valid FHIR
      * @throws UnknownPatientException  if only the visit is to be written, but the patient is not on the server
-     * @throws UnknownVisitException    if only the end of the visit is to be written, but the visit is not there
+     * @throws UnknownVisitException    if only the end or the status of the visit is to be written, but the visit is
+     *                                  not there
      */
     public List<MessageIssue> write(AdmissionChanges changes, Set<AdmissionPart> parts) {
         return resources.repeatAfterConflict(() -> readMergeWrite(changes, parts, false));
@@ -79,18 +80,20 @@ public class AdmissionWriter {
                 : patients.stream().findFirst().map(AdmissionWriter::referenceTo).orElse(null);
         List<MessageIssue> issues = List.of();
         boolean writesVisit = visit != null && parts.contains(AdmissionPart.VISIT);
-        boolean writesEnd = visit != null && parts.contains(AdmissionPart.END) && visit.saysEnd();
+        boolean changesVisit = visit != null && (parts.contains(AdmissionPart.END) && visit.saysEnd()
+                || parts.contains(AdmissionPart.TAKES_PLACE) && visit.saysWhetherItTakesPlace());
         if (writesVisit && patient == null) {
             // A newer message has written the patient, so somebody has removed them since. This message could
             // only bring back outdated data.
             throw new UnknownPatientException();
         }
-        if (!writesVisit && writesEnd && encounters.isEmpty()) {
-            // The same for the visit: an end needs a visit, and the rest of this one is outdated.
+        if (!writesVisit && changesVisit && encounters.isEmpty()) {
+            // The same for the visit: an end or a status needs one, and the rest of this one is outdated.
             throw new UnknownVisitException();
         }
-        if (writesVisit || writesEnd) {
-            issues = addVisit(transaction, visit, encounters, patient, writesVisit, writesEnd);
+        // Also if nothing is left to write, because the message can still contradict the visit.
+        if (writesVisit || visit != null && !encounters.isEmpty()) {
+            issues = addVisit(transaction, visit, encounters, patient, parts);
         }
         if (issues.stream().noneMatch(MessageIssue::isError)) {
             resources.send(transaction);
@@ -118,16 +121,15 @@ public class AdmissionWriter {
 
     /**
      * @param known the visit on the server, or none
-     * @param visit whether to write the visit itself, see {@link VisitChanges#applyTo}
-     * @param end   whether to write its end
+     * @param parts what to write, see {@link VisitChanges#applyTo}
      * @return what somebody should know. If it is an error, nothing was added
      */
     private List<MessageIssue> addVisit(Bundle transaction, VisitChanges changes, List<Encounter> known,
-            Reference patient, boolean visit, boolean end) {
+            Reference patient, Set<AdmissionPart> parts) {
         Encounter encounter = known.isEmpty() ? new Encounter() : known.getFirst();
         Encounter before = encounter.copy();
         List<MessageIssue> issues = changes.applyTo(
-                encounter, known.isEmpty() ? patient : before.getSubject(), visit, end);
+                encounter, known.isEmpty() ? patient : before.getSubject(), parts);
         if (issues.stream().anyMatch(MessageIssue::isError)) {
             return issues;
         }

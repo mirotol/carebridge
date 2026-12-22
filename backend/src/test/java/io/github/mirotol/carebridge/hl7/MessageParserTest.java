@@ -28,6 +28,7 @@ class MessageParserTest {
     private static final String UPDATE = MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A08^ADT_A01");
     private static final String DISCHARGE = MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A03^ADT_A03");
     private static final String CANCELLED_DISCHARGE = MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A13^ADT_A01");
+    private static final String CANCELLED_ADMISSION = MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A11^ADT_A09");
     /** Follows {@link #PV1}: the admission and the discharge time. */
     private static final String TIMES = "|".repeat(25) + "202612190815|202612191640";
 
@@ -67,7 +68,7 @@ class MessageParserTest {
 
     @Test
     void readsWhenAVisitStartedAndEnded() {
-        for (String message : new String[] {MESSAGE, UPDATE, DISCHARGE, CANCELLED_DISCHARGE}) {
+        for (String message : new String[] {MESSAGE, UPDATE, DISCHARGE, CANCELLED_DISCHARGE, CANCELLED_ADMISSION}) {
             Admission ended = admission(message.replace(PV1, PV1 + TIMES));
             assertThat(ended.admittedAt()).isEqualTo(new FieldValue.Present<>("202612190815"));
             assertThat(ended.dischargedAt()).isEqualTo(new FieldValue.Present<>("202612191640"));
@@ -97,8 +98,11 @@ class MessageParserTest {
         assertThat(admission(UPDATE).type()).isEqualTo(MessageType.PATIENT_UPDATE);
         assertThat(admission(DISCHARGE).type()).isEqualTo(MessageType.DISCHARGE);
         assertThat(admission(CANCELLED_DISCHARGE).type()).isEqualTo(MessageType.DISCHARGE_CANCELLED);
+        assertThat(admission(CANCELLED_ADMISSION).type()).isEqualTo(MessageType.ADMISSION_CANCELLED);
         assertThat(admission(UPDATE.replace("^ADT_A01", "")).type()).isEqualTo(MessageType.PATIENT_UPDATE);
         assertThat(admission(DISCHARGE.replace("^ADT_A03", "")).type()).isEqualTo(MessageType.DISCHARGE);
+        assertThat(admission(CANCELLED_ADMISSION.replace("^ADT_A09", "")).type())
+                .isEqualTo(MessageType.ADMISSION_CANCELLED);
     }
 
     static Stream<Arguments> updatesAboutThePatientOnly() {
@@ -185,7 +189,7 @@ class MessageParserTest {
                 Arguments.of("only a segment name", "MSH|", Code.UNREADABLE, "MSH"),
                 Arguments.of("line feeds", MESSAGE.replace("\r", "\r\n"), Code.UNREADABLE, "MSH"),
                 Arguments.of("an unknown sender", MESSAGE.replace("ADT1", "ADT9"), Code.UNKNOWN_SOURCE, "MSH-3"),
-                Arguments.of("another event", MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A11^ADT_A09"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("another event", MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A02^ADT_A02"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("another message", MESSAGE.replace("ADT^A01^ADT_A01", "ORM^O01^ORM_O01"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("an event of another message", MESSAGE.replace("ADT^A01^ADT_A01", "ORU^A01^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("a conflicting structure", MESSAGE.replace("^ADT_A01", "^ADT_A05"), Code.UNSUPPORTED, "MSH-9"),
@@ -225,6 +229,9 @@ class MessageParserTest {
                 Arguments.of("a cancelled discharge with the structure of a discharge", CANCELLED_DISCHARGE.replace("^ADT_A01", "^ADT_A03"), Code.UNSUPPORTED, "MSH-9"),
                 Arguments.of("a cancelled discharge without a visit", CANCELLED_DISCHARGE.replace(PV1 + "\r", ""), Code.MISSING_VALUE, "PV1"),
                 Arguments.of("a cancelled discharge without a visit number", CANCELLED_DISCHARGE.replace("V9001", ""), Code.MISSING_VALUE, "PV1-19"),
+                Arguments.of("a cancelled admission with the structure of an admission", CANCELLED_ADMISSION.replace("^ADT_A09", "^ADT_A01"), Code.UNSUPPORTED, "MSH-9"),
+                Arguments.of("a cancelled admission without a visit", CANCELLED_ADMISSION.replace(PV1 + "\r", ""), Code.MISSING_VALUE, "PV1"),
+                Arguments.of("a cancelled admission without a visit number", CANCELLED_ADMISSION.replace("V9001", ""), Code.MISSING_VALUE, "PV1-19"),
                 Arguments.of("an update without a record number", UPDATE.replace("12345^^^HOSP_A^MR", ""), Code.MISSING_VALUE, "PID-3"),
                 Arguments.of("an update of a visit from a stranger", UPDATE.replace("V9001^^^HOSP_A", "V9001^^^ELSEWHERE"), Code.UNKNOWN_AUTHORITY, "PV1-19"),
                 Arguments.of("an update of a visit without a patient class", UPDATE.replace("PV1|1|I|", "PV1|1||"), Code.MISSING_VALUE, "PV1-2"));
@@ -274,7 +281,7 @@ class MessageParserTest {
     /** A rejected message still has to be traceable to its sender. */
     @Test
     void keepsTheSourceAndControlIdOfARejectedMessage() {
-        ParsedMessage parsed = parse(MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A11"));
+        ParsedMessage parsed = parse(MESSAGE.replace("ADT^A01^ADT_A01", "ADT^A02"));
 
         assertThat(parsed.source()).isEqualTo("hospital-a");
         assertThat(parsed.controlId()).isEqualTo("MSG00001");

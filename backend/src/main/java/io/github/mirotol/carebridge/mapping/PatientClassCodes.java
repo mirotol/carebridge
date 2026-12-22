@@ -1,6 +1,7 @@
 package io.github.mirotol.carebridge.mapping;
 
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Encounter.EncounterStatus;
@@ -17,6 +18,15 @@ final class PatientClassCodes {
     private static final String SYSTEM_V3 = "http://terminology.hl7.org/CodeSystem/v3-ActCode";
 
     private PatientClassCodes() {
+    }
+
+    /** Finds the patient class of a visit on the server. Returns nothing if CareBridge would not write such a one. */
+    static Optional<PatientClass> of(Coding encounterClass) {
+        return Stream.of("E", "I", "O", "P", "R", "B", "C", "N", "U")
+                .flatMap(code -> toPatientClass(code).stream())
+                .filter(known -> known.encounterClass().getSystem().equals(encounterClass.getSystem())
+                        && known.encounterClass().getCode().equals(encounterClass.getCode()))
+                .findFirst();
     }
 
     /** Returns nothing for a code outside the table. The caller decides what that means. */

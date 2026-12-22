@@ -7,6 +7,7 @@ export const TYPES: Record<MessageType, string> = {
   PATIENT_UPDATE: 'Patient update',
   DISCHARGE: 'Discharge',
   DISCHARGE_CANCELLED: 'Discharge cancelled',
+  ADMISSION_CANCELLED: 'Admission cancelled',
   LAB_RESULTS: 'Lab results',
 }
 
