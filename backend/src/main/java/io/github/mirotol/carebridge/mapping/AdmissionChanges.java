@@ -29,6 +29,7 @@ public record AdmissionChanges(
         FieldValue<String> birthDate,
         FieldValue<AdministrativeGender> gender,
         boolean genderNotUnderstood,
+        ContactChanges contactDetails,
         VisitChanges visit) {
 
     private static final MessageIssue NO_NAME = MessageIssue.warning(MISSING_VALUE, "PID-5",
@@ -45,7 +46,8 @@ public record AdmissionChanges(
 
     /** The same for the patient with another record number, because a merge has retired this one. */
     public AdmissionChanges withMedicalRecordNumber(AssignedIdentifier surviving) {
-        return new AdmissionChanges(surviving, name, birthDate, gender, genderNotUnderstood, visit);
+        return new AdmissionChanges(
+                surviving, name, birthDate, gender, genderNotUnderstood, contactDetails, visit);
     }
 
     /**
@@ -99,5 +101,6 @@ public record AdmissionChanges(
             case FieldValue.Deleted<AdministrativeGender>() -> patient.setGenderElement(null);
             case FieldValue.Present<AdministrativeGender>(var code) -> patient.setGender(code);
         }
+        contactDetails.applyTo(patient);
     }
 }

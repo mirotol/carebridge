@@ -27,6 +27,9 @@ of them creates the patient and the visit if they are not known yet.
 | PID-5 | Name | `Patient.name` | Kept, or [marked as unknown](#missing-values) | |
 | PID-7 | Birth date | `Patient.birthDate` | Kept | Rejected |
 | PID-8 | Administrative sex | `Patient.gender` | Kept, or [`unknown`](#missing-values) | Warning, as if missing |
+| PID-11 | Address | [`Patient.address`](#address) | Kept | Warning, as if missing |
+| PID-13 | Home phone, also mobile and email | [`Patient.telecom`](#phone-and-email) | Kept | Warning, as if missing |
+| PID-14 | Business phone | [`Patient.telecom`](#phone-and-email) | Kept | Warning, as if missing |
 | PV1-2 | Patient class | `Encounter.class`, and `Encounter.status` unless the visit has ended or is cancelled | Rejected | Rejected |
 | PV1-4 | Admission type | `Encounter.type` | Kept, or [marked as unknown](#missing-values) | Warning, as if missing |
 | PV1-19 | Visit number | `Encounter.identifier` | Rejected. In an update: [no visit](#an-update-without-a-visit) | Rejected |
@@ -150,6 +153,92 @@ the patient is not. [The document about merges](adt-a40.md#later-messages-with-t
 - The new name replaces the whole official name, not only the parts that differ. Names with another use, such as
   `maiden`, stay.
 
+## Address
+
+PID-11 can have several addresses ([XAD](https://www.hl7.eu/HL7v2x/v251/std251/ch02a.html)). Each becomes one
+`Patient.address`:
+
+| HL7 v2 | FHIR |
+|---|---|
+| XAD-1.1 street address | First `line` |
+| XAD-1.2 street name, XAD-1.3 number | One `line` each, unless the first line contains them |
+| XAD-2 other designation | Last `line` |
+| XAD-3, XAD-4, XAD-5, XAD-6 | `city`, `state`, `postalCode`, `country`, as sent |
+| XAD-13 first and XAD-14 last date | `period`, as days. Dates that are not valid or contradict each other are left out, with a warning |
+
+**XAD-7, address type** (table 0190)
+
+| HL7 v2 | FHIR |
+|---|---|
+| `H` Home | `use: home` |
+| `B` Firm, `O` Office | `use: work` |
+| `C` Current or temporary | `use: temp` |
+| `BA` Bad address | `use: old`, which FHIR explains as "no longer in use (or was never correct but retained for records)" |
+| `M` Mailing | `type: postal` |
+| `L` Legal, `P` Permanent, or nothing | Neither, because FHIR has no word for it |
+| `N`, `BDL`, `BR` Birth, `F` Country of origin, `RH` Registry home | The address is ignored without a warning. It does not say where the patient is, and FHIR would take it for a current one |
+| Anything else | The address is used without a type, with a warning |
+
+An address needs a street, city, state, postal code or country. One of them is enough.
+
+**The state is not checked or translated.** [US
+Core](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) wants the two-letter USPS code if
+there is one, and allows any other text if not. `ON` for Ontario is fine. `New York` or `ny` should be `NY`, but is kept
+as sent, without a warning, and the patient still claims the profile. [ADR
+27](../adr/0027-claim-us-core-only-after-checking-it.md) says why.
+
+## Phone and email
+
+PID-13 and PID-14 can have several values too ([XTN](https://www.hl7.eu/HL7v2x/v251/std251/ch02a.html)). Each becomes
+one `Patient.telecom`, or two if it has a number and an email address. [US
+Core](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) demands a `system` and a `value` in
+every one, so a value without a complete number or an email address is left out, with a warning.
+
+| In the message | `value` |
+|---|---|
+| XTN-5 to XTN-8, in pieces: `^^^^1^212^5550123^45` | `+1 212 5550123 X45`. Used first, because HL7 recommends this form. It needs XTN-7, the local number |
+| XTN-12, a number that the sender could not take apart | As sent, with the extension from XTN-8 if it does not have it already |
+| XTN-1, one text | The same. Used only if there is neither of the others |
+| XTN-4, email address | As sent |
+
+**XTN-3, equipment type** (table 0202), says what a number is:
+
+| HL7 v2 | `system` |
+|---|---|
+| `PH` Telephone, or nothing | `phone`, because the fields are called "phone number". A beeper (`BPN`) in XTN-2 gives `pager` |
+| `CP` Cellular phone | `phone`, with `use: mobile`, whatever XTN-2 says |
+| `FX` Fax | `fax` |
+| `BP` Beeper | `pager` |
+| `MD` Modem, `TDD`, `TTY` | `other` |
+| `Internet`, `X.400` | Only for an email address in XTN-4, which is always `email`. A number, or an email address in XTN-1, is not used, with a warning |
+
+**XTN-2, use** (table 0201), says what it is for:
+
+| HL7 v2 | `use` |
+|---|---|
+| `PRN` Primary residence | `home` |
+| `WPN` Work | `work` |
+| Nothing, `NET` Network address, `BPN` Beeper | `home` in PID-13, `work` in PID-14 |
+| `ORN` Other residence, `VHN` Vacation home, `ASN` Answering service, `EMR` Emergency | None, because FHIR has no word for it |
+
+A code outside its table counts as missing, with a warning.
+
+## Several addresses and numbers
+
+| In PID-11, PID-13 or PID-14 | Effect |
+|---|---|
+| Nothing, or only empty repetitions | What is known stays |
+| `""` and no value | Everything that this field said before is removed |
+| Values | They replace everything that this field said before |
+| Values, but none that can be used | As if there was nothing, with a warning |
+
+Each field changes only its own entries. An extension on each entry says which field it came from, so what PID-14 says
+and what other systems have written stays when PID-13 changes. An entry that another system has already written in the
+same way is not added again. [ADR 29](../adr/0029-remember-which-field-a-phone-number-came-from.md) has the reasons.
+
+If they are missing, they are left out, without a [placeholder](#missing-values) and without a warning: US Core does not
+demand them.
+
 ## Codes
 
 **PID-8, administrative sex** (table 0001)
@@ -255,7 +344,7 @@ only the visit is left, but the patient is no longer on the FHIR server, the mes
 ```text
 MSH|^~\&|ADT1|HOSP_A|CAREBRIDGE|CB|20261219083000||ADT^A01^ADT_A01|MSG00001|P|2.5.1
 EVN||20261219083000
-PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F
+PID|1||12345^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F|||12 Example Street^Apt 4^Exampletown^NY^99999^USA^H||^PRN^PH^^1^212^5550100~^PRN^CP^^1^212^5550102~^NET^Internet^ada.example@example.com|^WPN^PH^^1^212^5550123^45
 PV1|1|I|ICU^101^A||||||||||||||||V9001^^^HOSP_A^VN|||||||||||||||||||||||||202612190815
 ```
 
@@ -276,8 +365,25 @@ becomes:
     }
   ],
   "name": [{ "use": "official", "family": "Example", "given": ["Ada", "M"] }],
+  "telecom": [
+    { "extension": [{ "url": "...", "valueString": "PID-13" }], "system": "phone", "value": "+1 212 5550100", "use": "home" },
+    { "extension": [{ "url": "...", "valueString": "PID-13" }], "system": "phone", "value": "+1 212 5550102", "use": "mobile" },
+    { "extension": [{ "url": "...", "valueString": "PID-13" }], "system": "email", "value": "ada.example@example.com", "use": "home" },
+    { "extension": [{ "url": "...", "valueString": "PID-14" }], "system": "phone", "value": "+1 212 5550123 X45", "use": "work" }
+  ],
   "gender": "female",
-  "birthDate": "1970-05-17"
+  "birthDate": "1970-05-17",
+  "address": [
+    {
+      "extension": [{ "url": "...", "valueString": "PID-11" }],
+      "use": "home",
+      "line": ["12 Example Street", "Apt 4"],
+      "city": "Exampletown",
+      "state": "NY",
+      "postalCode": "99999",
+      "country": "USA"
+    }
+  ]
 }
 ```
 
@@ -317,7 +423,8 @@ becomes:
 }
 ```
 
-The FHIR server assigns the resource IDs, so `Patient/1000` will differ.
+The FHIR server assigns the resource IDs, so `Patient/1000` will differ. The `url` of each extension is
+`https://carebridge.example/fhir/StructureDefinition/hl7-v2-field`.
 
 `meta.profile` says that the patient follows the [US Core
 6.1.0](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-patient.html) profile. CareBridge checks that
@@ -343,7 +450,7 @@ If that was a mistake, [`adt-a13-cancel-discharge.hl7`](../../fixtures/hl7/adt-a
 recorded at 17:30. The visit is `in-progress` again, and has no end. The next example does not need it.
 
 On the next morning, [`adt-a08-new-name.hl7`](../../fixtures/hl7/adt-a08-new-name.hl7) brings a new surname. Its PV1-45
-is empty, so the visit stays as it is, ended or not.
+is empty, so the visit stays as it is, ended or not. It has no address and no phone number either, so those stay too.
 
 In another story, the patient is not admitted after all. Instead of the discharge,
 [`adt-a11-cancel-admission.hl7`](../../fixtures/hl7/adt-a11-cancel-admission.hl7) follows the admission, recorded at
@@ -368,11 +475,30 @@ In another story, the patient is not admitted after all. Instead of the discharg
   discharge did not happen at the time of the event.
 - **Missing name, gender or admission type:** the guide does not say what to write. CareBridge follows [US
   Core](#missing-values).
+- **Address ([XAD](https://hl7.org/fhir/uv/v2mappings/ConceptMap-datatype-xad-to-address.html)):** the guide writes the
+  street name and the number as lines of their own, also if the first line has them. It keeps every type of address, and
+  says nothing about those that are not where the patient is. It maps the county (XAD-9) by its text, but in v2.5.1 it
+  is only a code, so CareBridge drops it, as it does the census tract (XAD-10) and the old county field (PID-12). The
+  types `BI` and `SH` in the guide are from later versions of HL7 v2.
+- **Phone and email ([XTN](https://hl7.org/fhir/uv/v2mappings/ConceptMap-datatype-xtn-to-contactpoint.html)):**
+  - Without an equipment type, the guide writes a `system` that is only marked as unknown. US Core demands a real one,
+    so CareBridge writes `phone`.
+  - The guide maps both XTN-2 and the equipment type `CP` to `use`. CareBridge prefers `mobile`, and writes the system
+    `phone`, which the guide leaves open.
+  - The guide needs an area code to build a number from its pieces. CareBridge needs only the local number.
+  - The guide uses XTN-4 only for the types `Internet` and `X.400`. In v2.5.1 it is always an email address, so
+    CareBridge always uses it.
+  - The guide sets the use `home` or `work` from the field only if XTN-2 is empty. CareBridge does so for `NET` and `BPN`
+    as well, because they say what it is and not what it is for.
+  - The guide also keeps the pieces in extensions. CareBridge drops them, and the comment in XTN-9. The use `PRS` and
+    the type `SAT` in the guide are from later versions of HL7 v2.
+- **Which field an entry came from:** the guide does not say how to change what an earlier message has written. The
+  [extension](#several-addresses-and-numbers) is our own.
 - **Time of birth:** the guide keeps it in an extension. CareBridge drops it.
 - **Other identifiers and names:** the guide maps every repetition of PID-3 and PID-5. CareBridge uses one of each.
 - **Recorded time (EVN-2):** the guide maps it to
   [`Provenance.recorded`](https://hl7.org/fhir/uv/v2mappings/ConceptMap-segment-evn-to-provenance.html). CareBridge
   uses it only to compare messages. It ignores the second component, the degree of precision, which HL7 keeps only for
   old systems.
-- **Other fields:** the ward and bed (PV1-3), address, phone and doctors are not mapped, and
-  neither is any segment other than EVN, PID and PV1.
+- **Other fields:** the ward and bed (PV1-3) and doctors are not mapped, and neither is any segment other than EVN, PID
+  and PV1.

@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
@@ -507,12 +508,12 @@ class VisitChangesTest {
     private static Admission message(MessageType type, String patientClass, FieldValue<String> start,
             FieldValue<String> end, FieldValue<String> event) {
         return new Admission(type, at("20261219165000"), MRN, new Absent<>(), NOTHING, NOTHING,
-                VISIT, patientClass, NOTHING, start, end, event, ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, VISIT, patientClass, NOTHING, start, end, event, ZoneId.of("America/New_York"));
     }
 
     private static Admission update(FieldValue<String> start, FieldValue<String> end) {
         return new Admission(MessageType.PATIENT_UPDATE, at("20261219165000"), MRN, new Absent<>(), NOTHING, NOTHING,
-                null, null, NOTHING, start, end, NOTHING, ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, null, null, NOTHING, start, end, NOTHING, ZoneId.of("America/New_York"));
     }
 
     private static FieldValue<String> at(String time) {

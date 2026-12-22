@@ -1,6 +1,7 @@
 package io.github.mirotol.carebridge.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -33,6 +34,8 @@ import io.github.mirotol.carebridge.fhir.FhirServerException;
 import io.github.mirotol.carebridge.fhir.LabReport;
 import io.github.mirotol.carebridge.fhir.LabReportDirectory;
 import io.github.mirotol.carebridge.fhir.LabReports;
+import io.github.mirotol.carebridge.fhir.PatientAddress;
+import io.github.mirotol.carebridge.fhir.PatientContact;
 import io.github.mirotol.carebridge.fhir.PatientDetails;
 import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientIdentifier;
@@ -51,6 +54,8 @@ class PatientControllerTest {
     private static final PatientIdentifier MRN = new PatientIdentifier("http://hospital.example/mrn", "12345");
     private static final PatientSummary ADA = new PatientSummary(
             "abc", "Ada Example", "1970", null, List.of(MRN), List.of(), false, List.of());
+    private static final PatientDetails ADA_WITHOUT_VISITS =
+            new PatientDetails(ADA, List.of(), List.of(), List.of(), false);
 
     @Autowired
     private MockMvc http;
@@ -79,6 +84,9 @@ class PatientControllerTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.patients[0].resourceId").value("abc"))
                 .andExpect(jsonPath("$.patients[0].medicalRecordNumbers[0].system").value(MRN.system()))
+                // Only what is needed to tell patients apart, so no address and no phone number.
+                .andExpect(jsonPath("$.patients[0].keys()").value(containsInAnyOrder("resourceId", "name", "birthDate",
+                        "gender", "medicalRecordNumbers", "retiredRecordNumbers", "replaced", "replacedBy")))
                 .andExpect(jsonPath("$.hasMore").value(true));
     }
 
@@ -102,7 +110,12 @@ class PatientControllerTest {
                         List.of(new Visit.Code("http://snomed.info/sct", "185349003", null)))),
                 "2026-12-19T08:15:00-05:00", "2026-12-20");
         var empty = new Visit("v2", List.of(), null, null, List.of(), null, null);
-        when(patients.find("abc")).thenReturn(Optional.of(new PatientDetails(ADA, List.of(full, empty), false)));
+        when(patients.find("abc")).thenReturn(Optional.of(new PatientDetails(ADA,
+                List.of(new PatientAddress("home", null, List.of("12 Example Street", "Exampletown NY 99999", "USA"),
+                        null, "2026-12-31")),
+                List.of(new PatientContact("phone", "mobile", "+1 212 5550102", null, null),
+                        new PatientContact("email", null, "ada@example.com", null, null)),
+                List.of(full, empty), false)));
 
         http.perform(get("/api/patients/abc"))
                 .andExpect(status().isOk())
@@ -114,6 +127,15 @@ class PatientControllerTest {
                             "medicalRecordNumbers": [{"system": "http://hospital.example/mrn", "value": "12345"}],
                             "retiredRecordNumbers": [], "replaced": false, "replacedBy": []
                           },
+                          "addresses": [{
+                            "use": "home", "type": null,
+                            "lines": ["12 Example Street", "Exampletown NY 99999", "USA"],
+                            "from": null, "until": "2026-12-31"
+                          }],
+                          "contacts": [
+                            {"system": "phone", "use": "mobile", "value": "+1 212 5550102", "from": null, "until": null},
+                            {"system": "email", "use": null, "value": "ada@example.com", "from": null, "until": null}
+                          ],
                           "visits": [
                             {
                               "resourceId": "v1",
@@ -239,7 +261,7 @@ class PatientControllerTest {
 
     @Test
     void recordsWhoLookedAtWhichPatient() throws Exception {
-        when(patients.find("abc")).thenReturn(Optional.of(new PatientDetails(ADA, List.of(), false)));
+        when(patients.find("abc")).thenReturn(Optional.of(ADA_WITHOUT_VISITS));
         when(labReports.findByPatient("abc")).thenReturn(Optional.of(new LabReports(List.of(), false)));
 
         http.perform(get("/api/patients/abc")).andExpect(status().isOk());
@@ -262,7 +284,7 @@ class PatientControllerTest {
     @Test
     void showsNothingIfItCannotBeRecorded() throws Exception {
         when(patients.findByFamilyName("example")).thenReturn(new PatientMatches(List.of(ADA), false));
-        when(patients.find("abc")).thenReturn(Optional.of(new PatientDetails(ADA, List.of(), false)));
+        when(patients.find("abc")).thenReturn(Optional.of(ADA_WITHOUT_VISITS));
         when(labReports.findByPatient("abc")).thenReturn(Optional.of(new LabReports(List.of(), false)));
         audit.breakIt();
 

@@ -13,7 +13,7 @@ function serve(matches: { patients: ReturnType<typeof aPatient>[]; hasMore: bool
     }
     return path.startsWith('/api/patients?')
       ? matches
-      : { patient: matches.patients[0], visits: [], hasMoreVisits: false }
+      : { patient: matches.patients[0], addresses: [], contacts: [], visits: [], hasMoreVisits: false }
   }
 }
 

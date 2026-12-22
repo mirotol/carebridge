@@ -45,6 +45,7 @@ answers back.
 | Updates and discharges (ADT^A08 and ADT^A03); [a visit that has ended is not reopened by accident](docs/adr/0019-reopen-a-visit-only-when-told.md) |
 | Cancelled discharges (ADT^A13), which [open the visit again](docs/adr/0025-take-back-a-discharge-or-an-admission.md), and cancelled admissions (ADT^A11), after which it did not take place |
 | Two records of one person merged (ADT^A40), with [everything that belongs to them](docs/adr/0026-merge-patients-with-the-servers-operation.md). Late messages with the retired number go to the right patient |
+| Addresses, phone numbers and email addresses of a patient kept, replaced or removed, [without touching what another field or another system says](docs/adr/0029-remember-which-field-a-phone-number-came-from.md). Only supervisors see them |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected |
 | Resources checked against their [US Core 6.1.0 profile](docs/adr/0027-claim-us-core-only-after-checking-it.md), which they claim only if they follow it. [A missing value is marked as missing](docs/adr/0028-say-that-a-value-is-missing.md), never guessed |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
@@ -131,6 +132,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Merge patients with the FHIR server's own operation](docs/adr/0026-merge-patients-with-the-servers-operation.md)
 - [Claim US Core only after checking it](docs/adr/0027-claim-us-core-only-after-checking-it.md)
 - [Say that a value is missing](docs/adr/0028-say-that-a-value-is-missing.md)
+- [Remember which field an address or a phone number came from](docs/adr/0029-remember-which-field-a-phone-number-came-from.md)
 
 ## Run it
 
@@ -409,7 +411,7 @@ rm "$cookies"
 | `POST /api/messages/{id}/retry` | Operator, supervisor. Needs `X-XSRF-TOKEN` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, an update or a discharge, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
 | `POST /api/messages/{id}/birth-date-approval` | Supervisor. Needs `X-XSRF-TOKEN` | Approve a `REJECTED` patient update (A08) whose only error is another birth date than the known patient's, and try it again at once without that check. Recorded in the audit trail first. `200`: tried, and the status tells how it went. `409`: not possible, for example because it is not such an update, a newer message has written the patient's data, or the FHIR server no longer has exactly one patient with the record number. The approval counts for this attempt only |
 | `GET /api/patients?family=` or `?identifier=system\|value` | Supervisor | Find patients, at most 50. `hasMore` says whether others match too; if so, refine the search. `replaced` is true for a record that must no longer be used, because another one of the same person has replaced it. `replacedBy` has the `resourceId` of that one, or is empty if it is not known here. `retiredRecordNumbers` are no longer valid, for example since a merge |
-| `GET /api/patients/{id}` | Supervisor | Show a patient, described as in the search, and their latest visits, newest first, at most 50. A record with `replaced` usually has none, because a merge has moved them. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
+| `GET /api/patients/{id}` | Supervisor | Show a patient, described as in the search, with their `addresses` and `contacts` (phone numbers and email addresses), which the search leaves out, and their latest visits, newest first, at most 50. A record with `replaced` usually has none, because a merge has moved them. `hasMoreVisits` says whether there are older ones. The ID is `resourceId` from the search, not a medical record number |
 | `GET /api/patients/{id}/lab-reports` | Supervisor | Show the patient's latest laboratory reports with all their results, newest first, at most 50. `hasMore` says whether there are older ones. `entered-in-error` means that a result was withdrawn and must not be used. `found` is false for a result that the FHIR server did not return, and `hasMoreDetails` is true if there is something that CareBridge does not show |
 | `GET /api/audit` | Supervisor | Show the audit trail, newest first. Filter with `event=LOGIN,LOGOUT`, `actor=` a user name or the name of a sender token, and `from=` and `to=` as moments such as `2026-12-21T08:00:00Z`. Pages like the message list. Reading it is recorded too. Nothing can change or remove an entry |
 
@@ -467,7 +469,7 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
 Seven more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
-visit and from a lab result to its correction, an operator cannot reach patient data or the audit trail, a supervisor
+address and visit and from a lab result to its correction, an operator cannot reach patient data or the audit trail, a supervisor
 finds in the audit trail that they opened an original message, a supervisor approves an update with another birth date
 that an operator cannot approve, a supervisor finds an old record after a merge and gets to the one that stays, and a
 wrong password is refused.

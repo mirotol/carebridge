@@ -236,6 +236,25 @@ class MessageIntakeIntegrationTest {
         assertThat(visit.getPeriod().getEndElement().getValueAsString()).isEqualTo("2026-12-19T16:40:00-05:00");
     }
 
+    /** ADR 18. The example admission was recorded on the day before the update, and arrives after it. */
+    @Test
+    void doesNotBringBackAnOldAddressOrNumberWithALateMessage() {
+        byte[] update = changed(exampleOf("adt-a08-new-name.hl7", "MOVED"), "MSG00005", "MOVED-A08");
+        send(changed(update, "19700517|F", "19700517|F|||7 Sample Road^^Exampletown||\"\"|^WPN^PH^^1^212^5550124"),
+                HttpStatus.CREATED);
+
+        InboundMessage late = send(admissionOf("MOVED"), HttpStatus.CREATED);
+
+        assertThat(late.issues()).extracting(MessageIssue::code, MessageIssue::location)
+                .contains(tuple(MessageIssue.Code.SUPERSEDED, "PID"));
+        Patient patient = only(Patient.class, "https://hospital-a.example/mrn", "MOVED");
+        assertThat(patient.getAddress()).singleElement()
+                .satisfies(address -> assertThat(address.getLine().getFirst().getValue()).isEqualTo("7 Sample Road"));
+        assertThat(patient.getTelecom()).singleElement()
+                .satisfies(contact -> assertThat(contact.getValue()).isEqualTo("+1 212 5550124"));
+        assertThat(patient.getMeta().getVersionId()).isEqualTo("1");
+    }
+
     @Test
     void opensAVisitAgainWhenItsDischargeIsCancelled() {
         send(changed(exampleOf("adt-a03-discharge.hl7", "UNDONE"), "MSG00004", "UNDONE-1"), HttpStatus.CREATED);

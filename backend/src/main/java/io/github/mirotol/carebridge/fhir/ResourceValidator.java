@@ -2,7 +2,9 @@ package io.github.mirotol.carebridge.fhir;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.hl7.fhir.common.hapi.validation.support.CommonCodeSystemsTerminologyService;
@@ -11,6 +13,7 @@ import org.hl7.fhir.common.hapi.validation.support.NpmPackageValidationSupport;
 import org.hl7.fhir.common.hapi.validation.support.ValidationSupportChain;
 import org.hl7.fhir.common.hapi.validation.validator.FhirInstanceValidator;
 import org.hl7.fhir.r4.model.Resource;
+import org.hl7.fhir.utilities.i18n.I18nConstants;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -19,6 +22,7 @@ import ca.uhn.fhir.context.support.DefaultProfileValidationSupport;
 import ca.uhn.fhir.context.support.IValidationSupport;
 import ca.uhn.fhir.validation.FhirValidator;
 import ca.uhn.fhir.validation.ResultSeverityEnum;
+import ca.uhn.fhir.validation.SingleValidationMessage;
 import ca.uhn.fhir.validation.ValidationOptions;
 
 /**
@@ -33,6 +37,18 @@ class ResourceValidator {
 
     /** The version that the US regulation names. */
     private static final String US_CORE = "us-core/hl7.fhir.us.core-6.1.0.tgz";
+
+    /**
+     * The validator's warning that a plain text, such as the state of an address, is not in a list that is only
+     * <a href="https://hl7.org/fhir/R4/terminologies.html#extensible">extensible</a>. That is allowed. A code that must
+     * be from its list has another ID, and so has a coding, which names its own code system.
+     */
+    private static final String OUTSIDE_OPEN_LIST = I18nConstants.TERMINOLOGY_TX_NOVALID_17;
+    /**
+     * An error that the validator adds to that warning, because it looks for the text in the code system of the list.
+     * On its own it is a real one: a coding has a code that its own code system does not have.
+     */
+    private static final String UNKNOWN_CODE = I18nConstants.TERMINOLOGY_PASSTHROUGH_TX_MESSAGE;
 
     private final FhirValidator baseRules;
     private final FhirValidator allRules;
@@ -114,9 +130,16 @@ class ResourceValidator {
 
     /** Reports only where the problems are, because the validator's own texts can quote patient data. */
     private static String errors(FhirValidator rules, Resource resource, ValidationOptions options) {
-        return rules.validateWithResult(resource, options).getMessages().stream()
+        List<SingleValidationMessage> messages = rules.validateWithResult(resource, options).getMessages();
+        Set<String> outsideOpenList = messages.stream()
+                .filter(message -> OUTSIDE_OPEN_LIST.equals(message.getMessageId()))
+                .map(SingleValidationMessage::getLocationString)
+                .collect(Collectors.toSet());
+        return messages.stream()
                 .filter(message -> message.getSeverity().compareTo(ResultSeverityEnum.ERROR) >= 0)
-                .map(message -> message.getLocationString())
+                .filter(message -> !(UNKNOWN_CODE.equals(message.getMessageId())
+                        && outsideOpenList.contains(message.getLocationString())))
+                .map(SingleValidationMessage::getLocationString)
                 .distinct()
                 .collect(Collectors.joining(", "));
     }

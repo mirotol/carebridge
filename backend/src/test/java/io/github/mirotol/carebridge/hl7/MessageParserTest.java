@@ -57,6 +57,7 @@ class MessageParserTest {
                 new FieldValue.Present<>(new PersonName("Example", "Ada", "M", null, null)),
                 new FieldValue.Present<>("19700517"),
                 new FieldValue.Present<>("F"),
+                ContactDetails.NOT_MENTIONED,
                 new AssignedIdentifier("https://a.example/visit", "V9001"),
                 "I",
                 new FieldValue.Absent<>(),

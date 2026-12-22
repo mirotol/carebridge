@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
@@ -183,13 +184,14 @@ class AdmissionMapperTest {
 
     private static Admission admission(
             FieldValue<PersonName> name, FieldValue<String> birthDate, FieldValue<String> sex) {
-        return new Admission(MessageType.ADMISSION, RECORDED, MRN, name, birthDate, sex, VISIT, "I",
+        return new Admission(MessageType.ADMISSION, RECORDED, MRN, name, birthDate, sex,
+                ContactDetails.NOT_MENTIONED, VISIT, "I",
                 new Absent<>(), new Absent<>(), new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static Admission visit(String patientClass, FieldValue<String> type, FieldValue<String> admittedAt) {
         return new Admission(MessageType.ADMISSION, RECORDED, MRN, new Absent<>(), new Absent<>(), new Absent<>(),
-                VISIT, patientClass, type, admittedAt, new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, VISIT, patientClass, type, admittedAt, new Absent<>(), new Absent<>(), ZoneId.of("America/New_York"));
     }
 
     private static FieldValue<String> text(String value) {

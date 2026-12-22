@@ -9,7 +9,8 @@ test('a supervisor follows an admission from the message to the visit', async ({
   const controlId = `MSG${run}`
   const recordNumber = `${run}`
   const visitNumber = `V${run}`
-  const pid = `PID|1||${recordNumber}^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F`
+  const contacts = '12 Example Street^Apt 4^Exampletown^NY^99999^USA^H||^PRN^CP^^1^212^5550102|^WPN^PH^^1^212^5550123^45'
+  const pid = `PID|1||${recordNumber}^^^HOSP_A^MR||Example^Ada^M^^^^L||19700517|F|||${contacts}`
 
   const answer = await request.post('/api/messages/hl7', {
     headers: hl7Headers(),
@@ -39,6 +40,9 @@ test('a supervisor follows an admission from the message to the visit', async ({
   await page.getByRole('button', { name: 'Find patient' }).click()
   await page.getByRole('row').filter({ hasText: recordNumber }).getByRole('link', { name: 'Ada M Example' }).click()
   await expect(page.getByRole('heading', { name: 'Ada M Example' })).toBeVisible()
+  await expect(page.getByText('12 Example Street')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Mobile phone' })).toContainText('+1 212 5550102')
+  await expect(page.getByRole('listitem').filter({ hasText: 'Work phone' })).toContainText('+1 212 5550123 X45')
 
   const visit = page.getByRole('row').filter({ hasText: visitNumber })
   await expect(visit).toContainText('19 Dec 2026, 08:15:00 UTC−05:00')

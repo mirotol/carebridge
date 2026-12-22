@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import ca.uhn.fhir.context.FhirContext;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
@@ -490,7 +491,7 @@ class MissingValuesTest {
             FieldValue<String> birthDate, FieldValue<String> sex, FieldValue<String> type, FieldValue<String> end) {
         return AdmissionMapper.map(new Admission(event, new Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), name, birthDate, sex,
-                new AssignedIdentifier("https://a.example/visit", "1"), "I", type,
+                ContactDetails.NOT_MENTIONED, new AssignedIdentifier("https://a.example/visit", "1"), "I", type,
                 new Present<>("202612190815"), end, new Absent<>(), ZoneId.of("America/New_York")),
                 Instant.parse("2026-12-19T13:31:00Z"));
     }

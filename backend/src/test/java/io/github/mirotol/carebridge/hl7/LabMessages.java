@@ -28,10 +28,15 @@ public final class LabMessages {
     }
 
     private static Hl7Properties.Source configured(String source) {
+        return settings().sources().get(source);
+    }
+
+    /** The real ones, from application.yaml. */
+    static Hl7Properties settings() {
         try {
             var file = new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yaml"));
             return new Binder(ConfigurationPropertySources.from(file))
-                    .bind("carebridge.hl7", Hl7Properties.class).get().sources().get(source);
+                    .bind("carebridge.hl7", Hl7Properties.class).get();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

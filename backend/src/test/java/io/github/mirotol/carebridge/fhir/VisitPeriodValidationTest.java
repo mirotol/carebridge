@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import ca.uhn.fhir.context.FhirContext;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
@@ -55,6 +56,7 @@ class VisitPeriodValidationTest {
     private static Admission discharge(String start, String end) {
         return new Admission(MessageType.DISCHARGE, new Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
+                ContactDetails.NOT_MENTIONED,
                 new AssignedIdentifier("https://a.example/visit", "1"), "I", new Absent<>(),
                 new Present<>(start), new Present<>(end), new Absent<>(), ZoneId.of("America/New_York"));
     }

@@ -132,7 +132,8 @@ final class SegmentReader {
         return index < parts.size() ? parts.get(index) : null;
     }
 
-    private static boolean hasLeftOver(Type component) throws HL7Exception {
+    /** Whether the library has dropped something that does not fit the definition of this value. */
+    static boolean hasLeftOver(Type component) throws HL7Exception {
         var extra = component.getExtraComponents();
         for (int i = 0; i < extra.numComponents(); i++) {
             if (!extra.getComponent(i).isEmpty()) {
