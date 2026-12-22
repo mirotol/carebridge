@@ -13,10 +13,13 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 import org.hl7.fhir.r4.model.Address;
 import org.hl7.fhir.r4.model.Address.AddressUse;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.CodeType;
+import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.ContactPoint;
 import org.hl7.fhir.r4.model.ContactPoint.ContactPointSystem;
 import org.hl7.fhir.r4.model.ContactPoint.ContactPointUse;
@@ -44,6 +47,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.PersonName;
+import io.github.mirotol.carebridge.hl7.RaceAndEthnicity;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
@@ -219,6 +223,55 @@ class AdmissionWriterIntegrationTest {
 
     private static List<String> numbersOf(Patient patient) {
         return patient.getTelecom().stream().map(ContactPoint::getValue).toList();
+    }
+
+    /** The server has to give back both extensions as we wrote them, or every repeat would look like a change. */
+    @Test
+    void keepsRaceAndEthnicityAndRepeatsNothing() {
+        Patient existing = existingPatient("race-1");
+        existing.addExtension(US_CORE + "us-core-birthsex", new CodeType("F"));
+        client.create().resource(existing).execute();
+        String races = "2028-9^Asian^HL70005~2034-7^Chinese^CDCREC~2106-3";
+
+        for (int i = 0; i < 2; i++) {
+            assertThat(writeRaceAndEthnicity(races, "U", EVERYTHING)).isEmpty();
+        }
+        assertThat(writeRaceAndEthnicity("", "", EVERYTHING)).isEmpty();
+        Patient written = onlyPatient("race-1");
+        assertThat(written.getMeta().getVersionId()).isEqualTo("2");
+        assertThat(claimsOf(written)).containsExactly(US_CORE + "us-core-patient");
+        assertThat(extensionsOf(written)).containsExactly("us-core-birthsex: F",
+                "us-core-race: ombCategory 2028-9, ombCategory 2106-3, detailed 2034-7, text Asian, Chinese, White",
+                "us-core-ethnicity: ombCategory UNK, text unknown");
+
+        for (int i = 0; i < 2; i++) {
+            assertThat(writeRaceAndEthnicity("\"\"", "N", EVERYTHING)).isEmpty();
+        }
+        // An outdated message brings nothing back.
+        assertThat(writeRaceAndEthnicity(races, "U", NOTHING)).isEmpty();
+        written = onlyPatient("race-1");
+        assertThat(written.getMeta().getVersionId()).isEqualTo("3");
+        assertThat(claimsOf(written)).containsExactly(US_CORE + "us-core-patient");
+        assertThat(extensionsOf(written)).containsExactly("us-core-birthsex: F",
+                "us-core-ethnicity: ombCategory 2186-5, text Not Hispanic or Latino");
+        assertThat(STACK.serverLog()).doesNotContain("2028-9", "2034-7", "Chinese", "2186-5", "Latino");
+    }
+
+    private static List<MessageIssue> writeRaceAndEthnicity(String race, String ethnicity, Set<AdmissionPart> parts) {
+        AdmissionChanges changes = AdmissionMapper.map(AdmissionMessages.withRaceAndEthnicity(race, ethnicity),
+                Instant.parse("2026-12-19T13:30:00Z")).changes();
+        return writer.write(
+                changes.withMedicalRecordNumber(new AssignedIdentifier(MRN_SYSTEM, "race-1")), parts);
+    }
+
+    private static List<String> extensionsOf(Patient patient) {
+        return patient.getExtension().stream().map(extension ->
+                extension.getUrl().replace(US_CORE, "") + ": " + (extension.hasValue()
+                        ? extension.getValue().primitiveValue()
+                        : extension.getExtension().stream().map(part -> part.getUrl() + " "
+                                        + (part.getValue() instanceof Coding coding
+                                                ? coding.getCode() : part.getValue().primitiveValue()))
+                                .collect(Collectors.joining(", ")))).toList();
     }
 
     /** Another system may write a name without a family or a given name, which US Core does not allow. */
@@ -564,7 +617,7 @@ class AdmissionWriterIntegrationTest {
                 new Present<>("20261219083000"),
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
                 family == null ? new Absent<>() : new Present<>(new PersonName(family, "Ada", null, null, null)),
-                birth, gender, ContactDetails.NOT_MENTIONED,
+                birth, gender, ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
                 visitNumber == null ? null : new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I",
                 admissionType, new Present<>("202612190815"), dischargedAt, new Absent<>(),
                 ZoneId.of("America/New_York")),

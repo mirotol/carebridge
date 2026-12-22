@@ -78,9 +78,9 @@ and always uses the same rules.
   it keeps the state as sent, and the patient has the claim although they do not follow the profile there. The same
   goes for every other extensible list, such as the one for the type of a visit. The package of 9.0.0 does not even
   contain the list of states.
-- **Race, ethnicity and birth sex.** With only the package of 6.1.0, the validator refuses correct codes for these too,
-  because lists that it needs are not in there. CareBridge does not write these fields yet. But if another system has
-  added them, the patient loses the claim, with a warning, although it may be true.
+- **Race, ethnicity and birth sex.** The package only refers to the lists of codes for these, so CareBridge [adds
+  them](0030-store-race-and-ethnicity-without-showing-them.md#the-lists-for-the-check). A right code from another system
+  no longer costs the claim, and a wrong one does.
 - If the FHIR server writes a resource but its answer is lost, the next attempt finds nothing to change, and the warning
   is lost.
 - CareBridge does not check what a [merge](0026-merge-patients-with-the-servers-operation.md) changes, because the FHIR

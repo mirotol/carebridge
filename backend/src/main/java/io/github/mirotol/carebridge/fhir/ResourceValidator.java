@@ -68,7 +68,7 @@ class ResourceValidator {
             throw new UncheckedIOException(e);
         }
         baseRules = validator(context, definitions);
-        allRules = validator(context, definitions, usCore);
+        allRules = validator(context, definitions, usCore, UsCoreCodeLists.support(context));
     }
 
     private static FhirValidator validator(FhirContext context, IValidationSupport... definitions) {

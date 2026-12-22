@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Bundle.HTTPVerb;
@@ -85,6 +86,10 @@ class PatientApiIntegrationTest {
 
     /** Parts of the address, the numbers and the email address in the example admission. */
     private static final String[] CONTACT_DETAILS = {"Example Street", "Exampletown", "5550", "ada.example@"};
+
+    /** The race and the ethnicity in the same message, and how US Core calls them. */
+    private static final String[] RACE_AND_ETHNICITY = {
+            "2028-9", "2106-3", "2186-5", "Asian", "White", "Hispanic", "Latino", "us-core-race", "us-core-ethnicity"};
 
     @DynamicPropertySource
     static void fhirServer(DynamicPropertyRegistry registry) {
@@ -172,6 +177,44 @@ class PatientApiIntegrationTest {
             assertThat(textOf(operator, address, HttpStatus.FORBIDDEN)).as(address).doesNotContain(CONTACT_DETAILS);
         }
         assertThat(textOf(operator, "/api/messages/" + message, HttpStatus.OK)).doesNotContain(CONTACT_DETAILS);
+    }
+
+    /** They are stored, but only the original message shows them, and only to a supervisor. */
+    @Test
+    void neverShowsTheRaceOrTheEthnicity(CapturedOutput output) {
+        String message = send("adt-a01-admission.hl7", "12345^", "race-1^", "V9001^", "V-race-1^",
+                "MSG00001", "MSG-race-1");
+        // A code that we do not know gives a warning, and the validator's own text about such a problem has the value.
+        String unclear = send("adt-a01-admission.hl7", "12345^", "race-2^", "V9001^", "V-race-2^",
+                "MSG00001", "MSG-race-2", "2028-9^Asian^HL70005", "ZQ9^Zqxrace^L", "N^Not", "ZQ8^Zqxethnicity^L~N^Not");
+        String patient = search("identifier", MRN + "|race-1").patients().getFirst().resourceId();
+        String other = search("identifier", MRN + "|race-2").patients().getFirst().resourceId();
+        Patient stored = fhir.read().resource(Patient.class).withId(patient).execute();
+        assertThat(stored.getExtension()).hasSize(2);
+        String[] values = Stream.concat(Stream.of(RACE_AND_ETHNICITY), Stream.of("ZQ9", "ZQ8", "Zqx"))
+                .toArray(String[]::new);
+
+        assertThat(textOf(http, "/api/messages/" + unclear, HttpStatus.OK)).contains("PID-10", "PID-22");
+        RestTestClient operator = TestLogins.as(Role.OPERATOR, server, jdbc);
+        for (String address : List.of("/api/messages", "/api/messages/" + message, "/api/messages/" + unclear,
+                "/api/messages/" + message + "/attempts", "/api/messages/" + unclear + "/attempts")) {
+            assertThat(textOf(http, address, HttpStatus.OK)).as(address).doesNotContain(values);
+            assertThat(textOf(operator, address, HttpStatus.OK)).as(address).doesNotContain(values);
+        }
+        for (String address : List.of("/api/patients/" + patient, "/api/patients/" + other,
+                "/api/patients/" + patient + "/lab-reports", "/api/patients?family=Example",
+                "/api/messages/" + message + "/patients")) {
+            assertThat(textOf(http, address, HttpStatus.OK)).as(address).doesNotContain(values);
+            assertThat(textOf(operator, address, HttpStatus.FORBIDDEN)).as(address).doesNotContain(values);
+        }
+        String payload = "/api/messages/" + message + "/payload";
+        assertThat(textOf(http, payload, HttpStatus.OK)).contains("2028-9^Asian");
+        assertThat(textOf(operator, payload, HttpStatus.FORBIDDEN)).doesNotContain(values);
+
+        // The whole audit trail and all problems, as they are stored, and the log.
+        assertThat(jdbc.sql("SELECT coalesce(string_agg(entry::text, ' '), '') FROM audit_entry entry")
+                .query(String.class).single()).contains(patient).doesNotContain(values);
+        assertThat(output).doesNotContain(values);
     }
 
     private static String textOf(RestTestClient client, String address, HttpStatus expected) {

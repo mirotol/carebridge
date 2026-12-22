@@ -10,7 +10,7 @@ package io.github.mirotol.carebridge.hl7;
  * @param type             XAD-7, such as "H" for home
  * @param validFrom        XAD-13
  * @param validUntil       XAD-14
- * @param cut              whether the library has dropped a part, see {@link ContactReader}
+ * @param cut              whether the library has dropped a part, see {@link Repetitions#isCut}
  */
 public record PostalAddress(
         String streetAddress,

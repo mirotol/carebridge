@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.fhir;
 
+import static io.github.mirotol.carebridge.fhir.TestValidators.VALIDATOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
@@ -11,12 +12,12 @@ import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Reference;
 import org.junit.jupiter.api.Test;
 
-import ca.uhn.fhir.context.FhirContext;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.ContactDetails;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
+import io.github.mirotol.carebridge.hl7.RaceAndEthnicity;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageType;
@@ -26,8 +27,6 @@ import io.github.mirotol.carebridge.messaging.MessageType;
  * fail although nothing is wrong with it.
  */
 class VisitPeriodValidationTest {
-
-    private static final ResourceValidator VALIDATOR = new ResourceValidator(FhirContext.forR4());
 
     /** Around midnight in New York and in UTC, and as precise or vague as HL7 v2 allows. */
     private static final List<String> TIMES = List.of(
@@ -56,7 +55,7 @@ class VisitPeriodValidationTest {
     private static Admission discharge(String start, String end) {
         return new Admission(MessageType.DISCHARGE, new Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), new Absent<>(), new Absent<>(), new Absent<>(),
-                ContactDetails.NOT_MENTIONED,
+                ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
                 new AssignedIdentifier("https://a.example/visit", "1"), "I", new Absent<>(),
                 new Present<>(start), new Present<>(end), new Absent<>(), ZoneId.of("America/New_York"));
     }

@@ -46,6 +46,7 @@ answers back.
 | Cancelled discharges (ADT^A13), which [open the visit again](docs/adr/0025-take-back-a-discharge-or-an-admission.md), and cancelled admissions (ADT^A11), after which it did not take place |
 | Two records of one person merged (ADT^A40), with [everything that belongs to them](docs/adr/0026-merge-patients-with-the-servers-operation.md). Late messages with the retired number go to the right patient |
 | Addresses, phone numbers and email addresses of a patient kept, replaced or removed, [without touching what another field or another system says](docs/adr/0029-remember-which-field-a-phone-number-came-from.md). Only supervisors see them |
+| Race and ethnicity of a patient [stored as US Core wants them, but never shown](docs/adr/0030-store-race-and-ethnicity-without-showing-them.md) and never used to match patients. Only the original message, which supervisors can open, has them |
 | Patient and visit matched, validated and written in one transaction; unclear matches rejected |
 | Resources checked against their [US Core 6.1.0 profile](docs/adr/0027-claim-us-core-only-after-checking-it.md), which they claim only if they follow it. [A missing value is marked as missing](docs/adr/0028-say-that-a-value-is-missing.md), never guessed |
 | Lab results mapped and written as linked reports and results, [with rules for corrections](docs/mappings/oru-r01.md#corrections) |
@@ -133,6 +134,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Claim US Core only after checking it](docs/adr/0027-claim-us-core-only-after-checking-it.md)
 - [Say that a value is missing](docs/adr/0028-say-that-a-value-is-missing.md)
 - [Remember which field an address or a phone number came from](docs/adr/0029-remember-which-field-a-phone-number-came-from.md)
+- [Store race and ethnicity without showing them](docs/adr/0030-store-race-and-ethnicity-without-showing-them.md)
 
 ## Run it
 
@@ -406,7 +408,7 @@ rm "$cookies"
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `DISCHARGE_CANCELLED`, `ADMISSION_CANCELLED`, `PATIENT_MERGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent. `birthDateApprovedBy` names the supervisor who approved that attempt, or is null |
-| `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text. `�` marks bytes that do not fit the message's character set |
+| `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text, with everything that it says about the patient. `�` marks bytes that do not fit the message's character set |
 | `GET /api/messages/{id}/patients` | Supervisor | Find every patient who has the record number in the message, or the number that has replaced it in a merge. Each is described as in the patient search. Empty if there is nobody, if the message had a mistake and was rejected when it was read, or if it repeats a control ID |
 | `POST /api/messages/{id}/retry` | Operator, supervisor. Needs `X-XSRF-TOKEN` | Try a `FAILED` message again at once. `200`: tried, and the status tells how it went. `409`: not possible, for example because newer messages have already written what this one contains: the patient and the visit of an admission, an update or a discharge, or results for the same order. If only the patient's data is outdated, the visit is still written, and the message has a warning |
 | `POST /api/messages/{id}/birth-date-approval` | Supervisor. Needs `X-XSRF-TOKEN` | Approve a `REJECTED` patient update (A08) whose only error is another birth date than the known patient's, and try it again at once without that check. Recorded in the audit trail first. `200`: tried, and the status tells how it went. `409`: not possible, for example because it is not such an update, a newer message has written the patient's data, or the FHIR server no longer has exactly one patient with the record number. The approval counts for this attempt only |

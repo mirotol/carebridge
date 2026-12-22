@@ -1,5 +1,7 @@
 package io.github.mirotol.carebridge.fhir;
 
+import static io.github.mirotol.carebridge.fhir.TestValidators.BOTH;
+import static io.github.mirotol.carebridge.fhir.TestValidators.CONTEXT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
@@ -22,7 +24,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import ca.uhn.fhir.context.FhirContext;
 import io.github.mirotol.carebridge.hl7.AdmissionMessages;
 import io.github.mirotol.carebridge.hl7.LabMessages;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
@@ -35,9 +36,6 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
  */
 class ContactDetailsTest {
 
-    private static final FhirContext CONTEXT = FhirContext.forR4();
-    private static final List<ResourceValidator> VALIDATORS = List.of(new ResourceValidator(CONTEXT),
-            new ResourceValidator(CONTEXT, "us-core/hl7.fhir.us.core-9.0.0.tgz"));
     private static final String SOURCE_FIELD = "https://carebridge.example/fhir/StructureDefinition/hl7-v2-field";
 
     private static final String NOTHING = "";
@@ -444,7 +442,7 @@ class ContactDetailsTest {
     }
 
     private static void assertFollowsUsCore(Patient patient) {
-        for (ResourceValidator validator : VALIDATORS) {
+        for (ResourceValidator validator : BOTH) {
             assertThat(validator.validate(patient.copy())).as(encoded(patient)).isEmpty();
         }
     }

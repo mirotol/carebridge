@@ -1,5 +1,7 @@
 package io.github.mirotol.carebridge.fhir;
 
+import static io.github.mirotol.carebridge.fhir.TestValidators.BOTH;
+import static io.github.mirotol.carebridge.fhir.TestValidators.CONTEXT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
@@ -27,7 +29,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import ca.uhn.fhir.context.FhirContext;
 import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.ContactDetails;
@@ -37,6 +38,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.LabMessages;
 import io.github.mirotol.carebridge.hl7.PersonName;
+import io.github.mirotol.carebridge.hl7.RaceAndEthnicity;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
 import io.github.mirotol.carebridge.mapping.AdmissionMapper;
 import io.github.mirotol.carebridge.mapping.AdmissionPart;
@@ -52,10 +54,6 @@ import io.github.mirotol.carebridge.messaging.MessageType;
  * follow US Core, the one that we claim and the current one.
  */
 class MissingValuesTest {
-
-    private static final FhirContext CONTEXT = FhirContext.forR4();
-    private static final List<ResourceValidator> VALIDATORS = List.of(new ResourceValidator(CONTEXT),
-            new ResourceValidator(CONTEXT, "us-core/hl7.fhir.us.core-9.0.0.tgz"));
 
     private static final String EXTENSION = "http://hl7.org/fhir/StructureDefinition/data-absent-reason";
     private static final String REASONS = "http://terminology.hl7.org/CodeSystem/data-absent-reason";
@@ -465,7 +463,7 @@ class MissingValuesTest {
     }
 
     private static void assertFollowsUsCore(Resource resource) {
-        for (ResourceValidator validator : VALIDATORS) {
+        for (ResourceValidator validator : BOTH) {
             assertThat(validator.validate(resource.copy())).isEmpty();
         }
     }
@@ -491,7 +489,8 @@ class MissingValuesTest {
             FieldValue<String> birthDate, FieldValue<String> sex, FieldValue<String> type, FieldValue<String> end) {
         return AdmissionMapper.map(new Admission(event, new Present<>("20261219083000"),
                 new AssignedIdentifier("https://a.example/mrn", "1"), name, birthDate, sex,
-                ContactDetails.NOT_MENTIONED, new AssignedIdentifier("https://a.example/visit", "1"), "I", type,
+                ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
+                new AssignedIdentifier("https://a.example/visit", "1"), "I", type,
                 new Present<>("202612190815"), end, new Absent<>(), ZoneId.of("America/New_York")),
                 Instant.parse("2026-12-19T13:31:00Z"));
     }

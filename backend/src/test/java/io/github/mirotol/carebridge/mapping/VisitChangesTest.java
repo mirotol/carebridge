@@ -23,6 +23,7 @@ import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
 import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
+import io.github.mirotol.carebridge.hl7.RaceAndEthnicity;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessageIssue.Code;
 import io.github.mirotol.carebridge.messaging.MessageType;
@@ -508,12 +509,14 @@ class VisitChangesTest {
     private static Admission message(MessageType type, String patientClass, FieldValue<String> start,
             FieldValue<String> end, FieldValue<String> event) {
         return new Admission(type, at("20261219165000"), MRN, new Absent<>(), NOTHING, NOTHING,
-                ContactDetails.NOT_MENTIONED, VISIT, patientClass, NOTHING, start, end, event, ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
+                VISIT, patientClass, NOTHING, start, end, event, ZoneId.of("America/New_York"));
     }
 
     private static Admission update(FieldValue<String> start, FieldValue<String> end) {
         return new Admission(MessageType.PATIENT_UPDATE, at("20261219165000"), MRN, new Absent<>(), NOTHING, NOTHING,
-                ContactDetails.NOT_MENTIONED, null, null, NOTHING, start, end, NOTHING, ZoneId.of("America/New_York"));
+                ContactDetails.NOT_MENTIONED, RaceAndEthnicity.NOT_MENTIONED,
+                null, null, NOTHING, start, end, NOTHING, ZoneId.of("America/New_York"));
     }
 
     private static FieldValue<String> at(String time) {

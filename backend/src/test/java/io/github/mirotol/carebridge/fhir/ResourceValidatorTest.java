@@ -1,5 +1,8 @@
 package io.github.mirotol.carebridge.fhir;
 
+import static io.github.mirotol.carebridge.fhir.TestValidators.BOTH;
+import static io.github.mirotol.carebridge.fhir.TestValidators.NEWER_US_CORE;
+import static io.github.mirotol.carebridge.fhir.TestValidators.VALIDATOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -28,17 +31,10 @@ import org.hl7.fhir.r4.model.Resource;
 import org.hl7.fhir.r4.model.StringType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import ca.uhn.fhir.context.FhirContext;
-
 class ResourceValidatorTest {
-
-    private static final FhirContext CONTEXT = FhirContext.forR4();
-    private static final ResourceValidator VALIDATOR = new ResourceValidator(CONTEXT);
-    /** The current version. CareBridge does not use it, but what it writes should follow it too. */
-    private static final ResourceValidator NEWER_US_CORE =
-            new ResourceValidator(CONTEXT, "us-core/hl7.fhir.us.core-9.0.0.tgz");
 
     private static final String US_CORE = "http://hl7.org/fhir/us/core/StructureDefinition/";
     private static final String SECTIONS = "http://terminology.hl7.org/CodeSystem/v2-0074";
@@ -66,7 +62,7 @@ class ResourceValidatorTest {
 
     @Test
     void claimsTheProfileOfWhatFollowsUsCore() {
-        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+        for (ResourceValidator validator : BOTH) {
             assertFollows(validator, patient(), "us-core-patient");
             assertFollows(validator, visit().addType(new CodeableConcept().setText("Emergency")), "us-core-encounter");
             assertFollows(validator, report("LAB"), "us-core-diagnosticreport-lab");
@@ -111,18 +107,111 @@ class ResourceValidatorTest {
         assertThat(VALIDATOR.validate(patient)).isEmpty();
     }
 
-    /**
-     * The package of US Core 6.1.0 does not contain the codes for race and birth sex, so the validator refuses correct
-     * ones. That must never stop a message. It does cost the claim, which is a known limit (ADR 27).
-     */
-    @Test
-    void neverStopsAMessageBecauseOfAUsCoreExtension() {
-        Patient patient = patient();
-        patient.addExtension(race("2106-3"));
-        patient.addExtension(US_CORE + "us-core-birthsex", new CodeType("F"));
+    /** Its package only refers to the lists for these, so CareBridge adds them (ADR 30). */
+    @ParameterizedTest
+    @CsvSource({
+            "us-core-race, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2106-3",
+            // Other race.
+            "us-core-race, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2131-1",
+            "us-core-race, ombCategory, http://terminology.hl7.org/CodeSystem/v3-NullFlavor, UNK",
+            "us-core-race, detailed, urn:oid:2.16.840.1.113883.6.238, 2034-7",
+            "us-core-race, detailed, urn:oid:2.16.840.1.113883.6.238, 2131-1",
+            "us-core-ethnicity, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2135-2",
+            "us-core-ethnicity, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2186-5",
+            "us-core-ethnicity, ombCategory, http://terminology.hl7.org/CodeSystem/v3-NullFlavor, UNK",
+            "us-core-ethnicity, detailed, urn:oid:2.16.840.1.113883.6.238, 2148-5"})
+    void acceptsARightRaceOrEthnicity(String extension, String part, String system, String code) {
+        for (ResourceValidator validator : BOTH) {
+            Patient patient = patient();
+            patient.addExtension(raceOrEthnicity(extension, part, new Coding(system, code, null)));
 
-        assertThat(VALIDATOR.validate(patient)).isPresent();
-        assertThat(claimsOf(patient)).isEmpty();
+            assertFollows(validator, patient, "us-core-patient");
+        }
+    }
+
+    /** It costs the claim, but never stops a message, because only US Core has these lists. */
+    @ParameterizedTest
+    @CsvSource({
+            // No such code.
+            "us-core-race, ombCategory, urn:oid:2.16.840.1.113883.6.238, 9999-9",
+            "us-core-race, detailed, urn:oid:2.16.840.1.113883.6.238, 9999-9",
+            "us-core-ethnicity, ombCategory, urn:oid:2.16.840.1.113883.6.238, 9999-9",
+            "us-core-ethnicity, detailed, urn:oid:2.16.840.1.113883.6.238, 9999-9",
+            // A detail is not a category, and the other way round.
+            "us-core-race, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2034-7",
+            "us-core-ethnicity, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2148-5",
+            "us-core-ethnicity, detailed, urn:oid:2.16.840.1.113883.6.238, 2135-2",
+            // An ethnicity is not a race, and the other way round.
+            "us-core-race, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2135-2",
+            "us-core-race, detailed, urn:oid:2.16.840.1.113883.6.238, 2148-5",
+            "us-core-ethnicity, ombCategory, urn:oid:2.16.840.1.113883.6.238, 2106-3",
+            // The right code, but from another code system, or the other way round.
+            "us-core-race, ombCategory, http://terminology.hl7.org/CodeSystem/v2-0005, 2106-3",
+            "us-core-race, ombCategory, http://example.org/races, 2106-3",
+            "us-core-race, ombCategory, http://terminology.hl7.org/CodeSystem/v3-NullFlavor, OTH",
+            "us-core-ethnicity, ombCategory, http://terminology.hl7.org/CodeSystem/v2-0189, H",
+            "us-core-ethnicity, ombCategory, http://terminology.hl7.org/CodeSystem/v3-NullFlavor, NI"})
+    void refusesAWrongRaceOrEthnicity(String extension, String part, String system, String code) {
+        for (ResourceValidator validator : BOTH) {
+            Patient patient = patient();
+            patient.addExtension(raceOrEthnicity(extension, part, new Coding(system, code, null)));
+
+            assertThat(validator.validate(patient)).hasValueSatisfying(
+                    places -> assertThat(places).startsWith("Patient.extension[0]").doesNotContain(code));
+            assertThat(claimsOf(patient)).isEmpty();
+        }
+    }
+
+    /** CareBridge does not write the birth sex, but another system may. */
+    @Test
+    void judgesTheBirthSex() {
+        for (ResourceValidator validator : BOTH) {
+            for (String code : List.of("F", "M", "UNK", "ASKU", "OTH")) {
+                Patient patient = patient();
+                patient.addExtension(US_CORE + "us-core-birthsex", new CodeType(code));
+                assertFollows(validator, patient, "us-core-patient");
+            }
+            for (String code : List.of("Q", "f", "female")) {
+                Patient patient = patient();
+                patient.addExtension(US_CORE + "us-core-birthsex", new CodeType(code));
+                assertThat(validator.validate(patient)).as(code).contains("Patient.extension[0].value.ofType(code)");
+                assertThat(claimsOf(patient)).isEmpty();
+            }
+        }
+    }
+
+    /** The lists are only about the extensions of US Core. */
+    @Test
+    void doesNotJudgeSuchACodeAnywhereElse() {
+        for (ResourceValidator validator : BOTH) {
+            Patient patient = patient();
+            // "Race" itself, the concept above all others.
+            patient.addExtension("http://example.org/asked-about",
+                    new Coding("urn:oid:2.16.840.1.113883.6.238", "1000-9", null));
+
+            assertFollows(validator, patient, "us-core-patient");
+        }
+    }
+
+    @Test
+    void demandsATextAndNoMoreThanTheAllowedCategories() {
+        var system = "urn:oid:2.16.840.1.113883.6.238";
+        for (ResourceValidator validator : BOTH) {
+            Patient withoutText = patient();
+            withoutText.addExtension().setUrl(US_CORE + "us-core-race")
+                    .addExtension("ombCategory", new Coding(system, "2106-3", null));
+            assertThat(validator.validate(withoutText)).isPresent();
+
+            Patient two = patient();
+            two.addExtension(raceOrEthnicity("us-core-ethnicity", "ombCategory", new Coding(system, "2135-2", null)));
+            two.getExtension().getFirst().addExtension("ombCategory", new Coding(system, "2186-5", null));
+            assertThat(validator.validate(two)).isPresent();
+
+            Patient twice = patient();
+            twice.addExtension(raceOrEthnicity("us-core-race", "ombCategory", new Coding(system, "2106-3", null)));
+            twice.addExtension(raceOrEthnicity("us-core-race", "ombCategory", new Coding(system, "2106-3", null)));
+            assertThat(validator.validate(twice)).isPresent();
+        }
     }
 
     /**
@@ -132,7 +221,7 @@ class ResourceValidatorTest {
     @ParameterizedTest
     @ValueSource(strings = {"NY", "ON", "Bavaria", "New York", "ny"})
     void allowsAStateThatIsNotInTheListOfUsCore(String state) {
-        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+        for (ResourceValidator validator : BOTH) {
             Patient patient = patient();
             patient.addAddress().setCity("Exampletown").setState("NY");
             patient.addAddress().setCity("Exampletown").setState(state);
@@ -144,14 +233,14 @@ class ResourceValidatorTest {
 
     @Test
     void stillReportsEverythingElseAboutAPatientWithSuchAState() {
-        // A code that must be from its list. Only the package of 6.1.0 has one that base FHIR does not demand too.
-        Patient wrongCode = patient();
-        wrongCode.addAddress().setState("ON");
-        wrongCode.addExtension(US_CORE + "us-core-birthsex", new CodeType("Q"));
-        assertThat(VALIDATOR.validate(wrongCode)).contains("Patient.extension[0].value.ofType(code)");
-        assertThat(claimsOf(wrongCode)).isEmpty();
+        for (ResourceValidator validator : BOTH) {
+            // A code that must be from its list.
+            Patient wrongCode = patient();
+            wrongCode.addAddress().setState("ON");
+            wrongCode.addExtension(US_CORE + "us-core-birthsex", new CodeType("Q"));
+            assertThat(validator.validate(wrongCode)).contains("Patient.extension[0].value.ofType(code)");
+            assertThat(claimsOf(wrongCode)).isEmpty();
 
-        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
             Patient incomplete = patient();
             incomplete.addAddress().setState("ON");
             incomplete.getIdentifierFirstRep().setSystem(null);
@@ -168,7 +257,7 @@ class ResourceValidatorTest {
         Patient unknownCode = patient().setMaritalStatus(new CodeableConcept(
                 new Coding("http://terminology.hl7.org/CodeSystem/v3-MaritalStatus", "nonsense", null)));
 
-        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+        for (ResourceValidator validator : BOTH) {
             for (Patient patient : List.of(noSystem, unknownCode)) {
                 patient.addAddress().setState("ON");
 
@@ -212,7 +301,8 @@ class ResourceValidatorTest {
 
         // The validator's own text about this one has the code in it.
         Patient other = patient();
-        other.addExtension(race("Secret"));
+        other.addExtension(raceOrEthnicity(
+                "us-core-race", "ombCategory", new Coding("urn:oid:2.16.840.1.113883.6.238", "Secret", null)));
         assertThat(VALIDATOR.validate(other).orElseThrow()).startsWith("Patient.extension").doesNotContain("Secret");
     }
 
@@ -252,11 +342,11 @@ class ResourceValidatorTest {
         return patient;
     }
 
-    private static Extension race(String code) {
-        var race = new Extension(US_CORE + "us-core-race");
-        race.addExtension("ombCategory", new Coding("urn:oid:2.16.840.1.113883.6.238", code, null));
-        race.addExtension("text", new StringType("As stated"));
-        return race;
+    private static Extension raceOrEthnicity(String name, String part, Coding coding) {
+        var extension = new Extension(US_CORE + name);
+        extension.addExtension(part, coding);
+        extension.addExtension("text", new StringType("As stated"));
+        return extension;
     }
 
     private static Encounter visit() {

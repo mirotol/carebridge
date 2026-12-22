@@ -47,6 +47,7 @@ public final class AdmissionMapper {
                 gender,
                 genderNotUnderstood,
                 ContactMapper.toChanges(admission.contactDetails(), issues),
+                RaceAndEthnicityMapper.toChanges(admission.raceAndEthnicity(), issues),
                 visit(admission, issues));
         return new MappedAdmission(issues.stream().anyMatch(MessageIssue::isError) ? null : changes, recordedAt, issues);
     }

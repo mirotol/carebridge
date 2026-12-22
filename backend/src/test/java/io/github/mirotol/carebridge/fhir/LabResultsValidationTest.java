@@ -1,5 +1,7 @@
 package io.github.mirotol.carebridge.fhir;
 
+import static io.github.mirotol.carebridge.fhir.TestValidators.NEWER_US_CORE;
+import static io.github.mirotol.carebridge.fhir.TestValidators.VALIDATOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -21,7 +23,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import ca.uhn.fhir.context.FhirContext;
 import io.github.mirotol.carebridge.hl7.LabMessages;
 import io.github.mirotol.carebridge.hl7.LabResults;
 import io.github.mirotol.carebridge.mapping.LabResultsMapper;
@@ -31,10 +32,6 @@ import io.github.mirotol.carebridge.messaging.MessageIssue;
 /** Whether the validator agrees with the mapping of lab results, and what the validator does not check. */
 class LabResultsValidationTest {
 
-    private static final FhirContext CONTEXT = FhirContext.forR4();
-    private static final ResourceValidator VALIDATOR = new ResourceValidator(CONTEXT);
-    private static final ResourceValidator NEWER_US_CORE =
-            new ResourceValidator(CONTEXT, "us-core/hl7.fhir.us.core-9.0.0.tgz");
     private static final UcumUnits UNITS = new UcumUnits();
 
     private static final String OBR = "OBR|1||L1^LAB1|24326-1^Electrolytes^LN|||202612190905|202612190910"
