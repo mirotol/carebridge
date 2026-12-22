@@ -64,10 +64,11 @@ class BirthDateApproval {
         }
         // Checked here first, so that a message that can never be approved costs no search on the FHIR server.
         refuseIfPresent(refusalOf(message.get()));
-        String patientId = patientOf(id);
+        String patientKey = messages.findPatientKey(id).orElseThrow(BirthDateApproval::notExactlyOnePatient);
+        String patientId = patientOf(patientKey);
         Optional<Claim> claim = transaction.execute(status -> {
             Optional<Claim> claimed = messages.claimForApproval(id, BirthDateApproval::refusalOf,
-                    MessageProcessor.PATIENT_KEY, supervisor.name(), retry.lease());
+                    MessageProcessor.patientPart(patientKey), supervisor.name(), retry.lease());
             claimed.ifPresent(ignored -> audit.record(AuditRecord.birthDateApproved(supervisor, id, patientId)));
             return claimed;
         });
@@ -91,17 +92,17 @@ class BirthDateApproval {
     }
 
     /** The FHIR server's ID of the patient whose birth date the update would replace. */
-    private String patientOf(UUID id) {
-        List<PatientSummary> found = messages.findPatientKey(id)
-                .map(PatientIdentifier::parse)
-                .map(patients::findByIdentifier)
-                .map(matches -> matches.patients())
-                .orElse(List.of());
+    private String patientOf(String patientKey) {
+        List<PatientSummary> found = patients.findByIdentifier(PatientIdentifier.parse(patientKey)).patients();
         if (found.size() != 1) {
-            throw new RestartRefusedException("The FHIR server no longer has exactly one patient with the record number "
-                    + "of this message. Find the patient of this message to see who has it");
+            throw notExactlyOnePatient();
         }
         return found.getFirst().resourceId();
+    }
+
+    private static RestartRefusedException notExactlyOnePatient() {
+        return new RestartRefusedException("The FHIR server no longer has exactly one patient with the record number "
+                + "of this message. Find the patient of this message to see who has it");
     }
 
     private static void refuseIfPresent(Optional<String> refusal) {

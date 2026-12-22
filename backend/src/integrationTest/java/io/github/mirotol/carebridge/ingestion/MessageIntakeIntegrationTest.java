@@ -352,7 +352,8 @@ class MessageIntakeIntegrationTest {
         send(admissionOf("LAB-WAIT"), HttpStatus.CREATED);
         Claim earlier = messages.save(admission("LAB-WAIT-2"), Duration.ofMinutes(5));
         messages.recordReading(earlier, MessageType.ADMISSION, "hospital-a", "LAB-WAIT-2",
-                new PatientWrites("https://hospital-a.example/mrn|LAB-WAIT", List.of("patient"), null), List.of());
+                new PatientWrites("https://hospital-a.example/mrn|LAB-WAIT",
+                        List.of("patient https://hospital-a.example/mrn|LAB-WAIT"), null), List.of());
 
         InboundMessage waiting = send(labResults("LAB-WAIT", "LAB-WAIT-1"), HttpStatus.ACCEPTED);
         assertThat(waiting.status()).isEqualTo(MessageStatus.WAITING);

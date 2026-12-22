@@ -51,13 +51,15 @@ public class MessageStore {
     private final JsonMapper json;
     /** Keeps a message and its attempts in step: both change, or neither does. */
     private final TransactionOperations transaction;
+    private final RetiredPatients retired;
     private final PatientQueue queue;
 
     MessageStore(JdbcClient jdbc, JsonMapper json, TransactionOperations transaction) {
         this.jdbc = jdbc;
         this.json = json;
         this.transaction = transaction;
-        this.queue = new PatientQueue(jdbc);
+        this.retired = new RetiredPatients(jdbc);
+        this.queue = new PatientQueue(jdbc, retired);
     }
 
     /**
@@ -97,14 +99,14 @@ public class MessageStore {
                         select id, attempt, attempts_before_restart, received_at, payload
                         from inbound_message message
                         where due_at <= now()
-                          and not exists (select 1 from inbound_message earlier
-                                          where earlier.patient_key = message.patient_key
-                                            and earlier.patient_order < message.patient_order
-                                            and earlier.due_at is not null)
+                          and not exists (select 1 from inbound_message other
+                                          where %s
+                                            and other.patient_order < message.patient_order
+                                            and other.due_at is not null)
                         order by due_at
                         limit 1
                         for update of message skip locked
-                        """)
+                        """.formatted(PatientQueue.SAME_PATIENT))
                 .query((row, rowNumber) -> new Claim(
                         row.getObject("id", UUID.class), row.getInt("attempt") + 1,
                         row.getInt("attempts_before_restart"), receivedAt(row), row.getBytes("payload")))
@@ -128,11 +130,11 @@ public class MessageStore {
      * Returns nothing if there is no such message.
      *
      * @throws RestartRefusedException if it has not failed, if newer messages have written what it writes, or if
-     *                                 another one that writes the same is not finished
+     *                                 another one that writes the same, or a merge, is not finished
      */
     public Optional<Claim> claimForRestart(UUID id, Duration lease) {
         return transaction.execute(status -> {
-            findPatientKey(id).ifPresent(queue::lock);
+            queue.lock(id);
             Optional<InboundMessage> message = find(id);
             if (message.isEmpty()) {
                 return Optional.empty();
@@ -163,7 +165,7 @@ public class MessageStore {
     public Optional<Claim> claimForApproval(UUID id, Function<InboundMessage, Optional<String>> refusalOf,
             String patientPart, String approvedBy, Duration lease) {
         return transaction.execute(status -> {
-            findPatientKey(id).ifPresent(queue::lock);
+            queue.lock(id);
             Optional<InboundMessage> message = find(id);
             if (message.isEmpty()) {
                 return Optional.empty();
@@ -217,6 +219,9 @@ public class MessageStore {
      * is the same, and REJECTED when it is not. It becomes WAITING if an earlier message for the same
      * patient is not finished. Otherwise, it can be written now, except for what newer messages have written.
      *
+     * <p>A merge waits for the earlier messages of both its patients, and their later ones wait for it. If a merge has
+     * retired the message's record number, the message belongs to the patient with the surviving one.
+     *
      * <p>What may be written is decided here and for this attempt only. Until the attempt ends, later messages for
      * the patient wait, and older ones that write the same cannot be restarted. The next attempt decides again.
      *
@@ -240,9 +245,26 @@ public class MessageStore {
         return new Reading(message, Set.of());
     }
 
-    /** Records that the message has been written to the FHIR server. */
+    /**
+     * Records that the message has been written to the FHIR server. If it is a merge, the record number that it
+     * retires is replaced by the surviving one from now on, for every message that has it: those that are here, and
+     * those that are still to come. Both happen, or neither does.
+     *
+     * <p>Whether two patients may be merged is up to the caller. If a merge names a number that is retired already, its
+     * survivor is meant here, so that there is never a circle.
+     */
     public InboundMessage recordSuccess(Claim claim, List<MessageIssue> issues) {
-        return finish(claim, MessageStatus.SUCCEEDED, null, issues, Outcome.SUCCEEDED, null);
+        return transaction.execute(status -> {
+            boolean isMerge = queue.isMerge(claim.messageId());
+            if (isMerge) {
+                retired.lockAlone();
+            }
+            InboundMessage written = finish(claim, MessageStatus.SUCCEEDED, null, issues, Outcome.SUCCEEDED, null);
+            if (isMerge) {
+                queue.joinPatientsOf(claim.messageId());
+            }
+            return written;
+        });
     }
 
     /** Records that the message turned out to be unusable after it had been read. */
@@ -391,12 +413,24 @@ public class MessageStore {
     }
 
     /**
-     * The patient as given to {@link #recordReading}. Returns nothing if the message was rejected while it was
-     * read, if it repeats a control ID, or if it does not exist. Patient data, so it must not reach a log.
+     * The patient as given to {@link #recordReading}, or the surviving one if a merge has retired that number.
+     * Returns nothing if the message was rejected while it was read, if it repeats a control ID, or if it does not
+     * exist. Patient data, so it must not reach a log.
      */
     public Optional<String> findPatientKey(UUID id) {
         return jdbc.sql("select patient_key from inbound_message where id = :id and patient_key is not null")
                 .param("id", id).query(String.class).optional();
+    }
+
+    /**
+     * The record number that is used instead of this one, or nothing if no merge has retired it. After several merges
+     * it is the last one, which is never retired itself. While a merge can be written, the answers for its two numbers
+     * do not change, because everything else about the two patients waits. Patient data, so it must not reach a log.
+     *
+     * <p>Nobody asks yet, because CareBridge still refuses merges.
+     */
+    public Optional<String> findSurvivingKey(String patientKey) {
+        return retired.findSurvivor(patientKey);
     }
 
     private InboundMessage recordUnusable(
@@ -419,7 +453,7 @@ public class MessageStore {
     /** Decides about the messages for one patient one at a time, so that no two of them miss each other. */
     private Reading recordUsable(Claim claim, MessageType type, String source, String controlId,
             PatientWrites writes, List<MessageIssue> issues) {
-        queue.lock(writes.patientKey());
+        PatientWrites current = queue.lock(writes);
         boolean firstReading = jdbc.sql("select patient_order is null from inbound_message where id = :id")
                 .param("id", claim.messageId()).query(Boolean.class).single();
         TimeRange recordedAt = writes.recordedAt();
@@ -427,7 +461,8 @@ public class MessageStore {
                         update inbound_message
                         set status = case status when 'WAITING' then 'RECEIVED' else status end,
                             type = :type, source = :source, control_id = :controlId,
-                            issues = cast(:issues as jsonb), patient_key = :patientKey, writes = :writes,
+                            issues = cast(:issues as jsonb), patient_key = :patientKey,
+                            second_patient_key = :secondPatientKey, writes = :writes,
                             recorded_at = case when :isTimeKnown then tstzrange(
                                 cast(:recordedFrom as timestamptz), cast(:recordedUntil as timestamptz)) end,
                             patient_order = coalesce(patient_order, nextval('inbound_message_patient_order'))
@@ -435,7 +470,8 @@ public class MessageStore {
                 .param("type", nameOf(type))
                 .param("source", source)
                 .param("controlId", controlId)
-                .param("patientKey", writes.patientKey())
+                .param("patientKey", current.patientKey())
+                .param("secondPatientKey", current.retiredKey())
                 // As an array, which Spring passes on as it is. It would turn a list into several parameters.
                 .param("writes", writes.keys().toArray(String[]::new))
                 .param("isTimeKnown", recordedAt != null)
@@ -449,8 +485,10 @@ public class MessageStore {
         if (firstReading && claim.attempt() > 1) {
             // One that is divisible waits for them instead, and then writes what they have left.
             if (!type.isDivisible() && queue.hasNewerArrival(claim.messageId())) {
-                // Its place is before them, should somebody restart it.
-                change(claim, "update inbound_message set patient_order = 0").query(this::toMessage).optional();
+                // Its place is before them, should somebody restart it. No two messages may have the same one, or
+                // neither would wait for the other.
+                change(claim, "update inbound_message set patient_order = -patient_order")
+                        .query(this::toMessage).optional();
                 return finished(recordFailure(claim, false, SUPERSEDED, Stream.concat(issues.stream(), Stream.of(
                         MessageIssue.error(MessageIssue.Code.SUPERSEDED, null, SUPERSEDED))).toList()));
             }
@@ -459,7 +497,8 @@ public class MessageStore {
         if (queue.hasEarlierUnfinished(claim.messageId())) {
             return finished(finish(claim, MessageStatus.WAITING, Duration.ZERO, issues, Outcome.POSTPONED, null));
         }
-        return new Reading(read, type.isDivisible() ? overtakenPartsOf(claim.messageId()) : Set.of());
+        return new Reading(read, type.isDivisible() ? overtakenPartsOf(claim.messageId()) : Set.of(),
+                current.patientKey().equals(writes.patientKey()) ? null : current.patientKey());
     }
 
     private Set<String> overtakenPartsOf(UUID id) {

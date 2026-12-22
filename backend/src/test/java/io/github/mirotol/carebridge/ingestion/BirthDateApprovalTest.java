@@ -91,7 +91,7 @@ class BirthDateApprovalTest {
         });
 
         assertThat(approval.approve(ID, SUPERVISOR)).map(InboundMessage::status).hasValue(MessageStatus.SUCCEEDED);
-        verify(messages).claimForApproval(eq(ID), any(), eq(MessageProcessor.PATIENT_KEY), eq("sam"), any());
+        verify(messages).claimForApproval(eq(ID), any(), eq("patient https://a.example/mrn|1"), eq("sam"), any());
     }
 
     /** Fail closed: without an entry, nothing is written. In the application, the claim is rolled back with it. */

@@ -19,7 +19,7 @@ message could stop a whole hospital.
   patient's later admissions out of the record until somebody notices.
 - **A person can restart a failed message, unless that could undo newer data.** It is refused if newer messages have
   written everything that it writes, or, for lab results, any of it. It is also refused while another message that
-  writes the same thing is being written, or is going to be written first.
+  writes the same thing, or a merge of the patient, is being written, or is going to be written first.
 - **A message can be overtaken before it is read.** This happens if CareBridge stops right after saving it and the
   sender goes on to the next one. Lab results are then not used if the newer message writes the same thing. They
   become `FAILED` with the issue `SUPERSEDED`. An admission waits until the newer message is finished, and then writes
@@ -38,6 +38,12 @@ message could stop a whole hospital.
   admission.
 - **Waiting does not make this difference.** A lab result waits for an earlier admission, because it may need the
   patient that the admission creates.
+- **The order can hold for two patients at once.** A merge says that two record numbers are the same person, and that
+  one of them is retired. It waits for the earlier messages of both, and their later ones wait for it. Once it has
+  succeeded, all messages of the retired number belong to the queue of the surviving one, also those that arrive later.
+  Visits and orders are then compared across both numbers, but the patient's data only within one: what the hospital
+  says about the retired record is not newer data about the surviving one. The message table can do this already, but
+  CareBridge still rejects merges (ADT^A40).
 
 ## Consequences
 
@@ -50,6 +56,11 @@ message could stop a whole hospital.
   be written by a restart either. The laboratory has to send them again.
 - Only `FAILED` messages can be restarted. Most rejected ones never got a place in the queue, so restarting them
   could undo newer data.
-- The message table now holds the record number in a column of its own, and the numbers of visits and orders in
-  another. They are patient data, so they stay out of the logs, and the message list and details leave them out.
-  CareBridge uses it to [look up the patient of a message](0013-show-patient-data-only-on-request.md) on request.
+- For a moment, recording a merge holds up the messages of every patient, and not only of these two. Merges are rare,
+  and this way no message has to lock one more patient when it turns out that its number is retired.
+- The key of the patient's data has the record number in it since the message table can merge patients. Messages from
+  before that have a key without it, and newer ones are not compared with them. As in
+  [ADR 18](0018-judge-age-by-the-recorded-time.md), that is accepted, because there is only test data.
+- The message table now holds the record number in a column of its own, that of a second patient in another, and the
+  numbers of visits and orders in a third. Another table holds the retired numbers. They are patient data, so they stay
+  out of the logs, and the message list and details leave them out. CareBridge uses the record number to [look up the patient of a message](0013-show-patient-data-only-on-request.md) on request.
