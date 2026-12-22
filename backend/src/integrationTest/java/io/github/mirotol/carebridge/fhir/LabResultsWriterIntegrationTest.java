@@ -27,6 +27,7 @@ import org.hl7.fhir.r4.model.Encounter.EncounterStatus;
 import org.hl7.fhir.r4.model.Observation;
 import org.hl7.fhir.r4.model.Observation.ObservationStatus;
 import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.PrimitiveType;
 import org.hl7.fhir.r4.model.Reference;
 import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
@@ -60,6 +61,13 @@ class LabResultsWriterIntegrationTest {
     private static final String VISIT_SYSTEM = "https://hospital-a.example/visit";
     private static final String ORDER_SYSTEM = "https://hospital-a.example/lab1/order";
     private static final String RESULT_SYSTEM = "https://hospital-a.example/lab1/result";
+
+    private static final String SECTIONS = "http://terminology.hl7.org/CodeSystem/v2-0074";
+    private static final String LAB_REPORT_PROFILE =
+            "http://hl7.org/fhir/us/core/StructureDefinition/us-core-diagnosticreport-lab";
+    private static final String LAB_RESULT_PROFILE =
+            "http://hl7.org/fhir/us/core/StructureDefinition/us-core-observation-lab";
+    private static final String OTHER_PROFILE = "http://example.org/StructureDefinition/a-report";
 
     private static IGenericClient client;
     private static LabResultsWriter writer;
@@ -561,12 +569,132 @@ class LabResultsWriterIntegrationTest {
         existingVisit("cancel", existingPatient("cancel"));
         writer.write(results("cancel", orderWithStatus("P", "cancel", result(1, "5.10", "P"))));
 
-        assertThat(writer.write(results("cancel", orderWithStatus("X", "cancel", withoutValue(1, "X"))))).isEmpty();
+        // US Core wants a reason if there is no value.
+        assertThat(writer.write(results("cancel", orderWithStatus("X", "cancel", withoutValue(1, "X")))))
+                .singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.PROFILE_NOT_MET, "OBX[1]"));
+        assertThat(claimsOf(onlyResult("cancel", 1))).isEmpty();
         assertReport("cancel", DiagnosticReportStatus.CANCELLED, 2);
         assertThat(writer.write(results("cancel", order("cancel", result(1, "5.30"))))).isEmpty();
 
         assertThat(historyOf(onlyResult("cancel", 1))).containsExactly("preliminary 5.10", "cancelled", "final 5.30");
         assertReport("cancel", DiagnosticReportStatus.FINAL, 3);
+        assertThat(claimsOf(onlyResult("cancel", 1))).containsExactly(LAB_RESULT_PROFILE);
+    }
+
+    @Test
+    void claimsUsCoreForWhatFollowsIt() {
+        existingVisit("claim", existingPatient("claim"));
+
+        assertThat(writer.write(results("claim", order("claim", result(1, "139"))))).isEmpty();
+
+        assertThat(claimsOf(onlyReport("claim"))).containsExactly(LAB_REPORT_PROFILE);
+        assertThat(sectionsOf(onlyReport("claim"))).containsExactly("CH", "LAB");
+        assertThat(claimsOf(onlyResult("claim", 1))).containsExactly(LAB_RESULT_PROFILE);
+    }
+
+    /** US Core demands the time of a final report, and base FHIR does not. */
+    @Test
+    void writesAReportThatBreaksOnlyUsCoreWithoutTheClaim() {
+        existingVisit("only", existingPatient("only"));
+        String complete = order("only", result(1, "139"));
+        LabResultsChanges incomplete = results("only", complete.replace("20261219104000", ""));
+
+        assertThat(writer.write(incomplete)).singleElement().satisfies(issue -> {
+            assertIssue(issue, Severity.WARNING, Code.PROFILE_NOT_MET, "OBR[1]");
+            assertThat(issue.description()).contains("US Core", "at DiagnosticReport").doesNotContain("only");
+        });
+        assertReport("only", DiagnosticReportStatus.FINAL, 1);
+        assertThat(claimsOf(onlyReport("only"))).isEmpty();
+        // The result has nothing to do with it.
+        assertThat(claimsOf(onlyResult("only", 1))).containsExactly(LAB_RESULT_PROFILE);
+
+        // Nothing is written, so there is nothing to say about it.
+        assertThat(writer.write(incomplete)).isEmpty();
+        assertReport("only", DiagnosticReportStatus.FINAL, 1);
+    }
+
+    /** FHIR servers may keep parts of meta on an update. This one replaces the profiles, which we rely on. */
+    @Test
+    void takesBackAClaimAndKeepsThatOfSomebodyElse() {
+        existingVisit("back", existingPatient("back"));
+        String complete = order("back", result(1, "139"));
+        writer.write(results("back", complete));
+        DiagnosticReport claimed = onlyReport("back");
+        claimed.getMeta().addProfile(OTHER_PROFILE).addTag("http://example.org/tags", "ours", null);
+        client.update().resource(claimed).execute();
+
+        assertThat(writer.write(results("back", complete.replace("20261219104000", "\"\"")))).singleElement()
+                .satisfies(issue -> assertIssue(issue, Severity.WARNING, Code.PROFILE_NOT_MET, "OBR[1]"));
+        assertThat(claimsOf(onlyReport("back"))).containsExactly(OTHER_PROFILE);
+        assertThat(onlyReport("back").getMeta().getTag()).hasSize(1);
+        assertReport("back", DiagnosticReportStatus.FINAL, 3);
+
+        assertThat(writer.write(results("back", complete))).isEmpty();
+        assertThat(claimsOf(onlyReport("back"))).containsExactlyInAnyOrder(OTHER_PROFILE, LAB_REPORT_PROFILE);
+        // The server sorts the claims, which must not look like a change.
+        assertThat(writer.write(results("back", complete))).isEmpty();
+        assertReport("back", DiagnosticReportStatus.FINAL, 4);
+    }
+
+    /** As CareBridge wrote them before it knew US Core. */
+    @Test
+    void addsWhatIsMissingToAReportFromBefore() {
+        existingVisit("before", existingPatient("before"));
+        LabResultsChanges changes = results("before", order("before", result(1, "139")));
+        writer.write(changes);
+        DiagnosticReport report = onlyReport("before");
+        report.getCategory().removeIf(category -> category.hasCoding(SECTIONS, "LAB"));
+        Observation result = onlyResult("before", 1);
+        for (Resource old : List.of(report, result)) {
+            old.getMeta().setProfile(null);
+            client.update().resource(old).execute();
+        }
+        assertThat(sectionsOf(onlyReport("before"))).containsExactly("CH");
+        assertThat(claimsOf(onlyReport("before"))).isEmpty();
+
+        for (int i = 0; i < 2; i++) {
+            assertThat(writer.write(changes)).isEmpty();
+
+            assertReport("before", DiagnosticReportStatus.FINAL, 3);
+            assertThat(sectionsOf(onlyReport("before"))).containsExactly("CH", "LAB");
+            assertThat(claimsOf(onlyReport("before"))).containsExactly(LAB_REPORT_PROFILE);
+            // The message changes nothing about the result, so it stays as it was.
+            assertThat(onlyResult("before", 1).getMeta().getVersionId()).isEqualTo("2");
+        }
+
+        assertThat(writer.write(results("before", order("before", result(1, "140", "C"))))).isEmpty();
+        assertThat(claimsOf(onlyResult("before", 1))).containsExactly(LAB_RESULT_PROFILE);
+    }
+
+    @Test
+    void claimsNothingForAReportFromAnotherService() {
+        existingVisit("xray", existingPatient("xray"));
+
+        assertThat(writer.write(results("xray", order("xray", result(1, "139")).replace("|CH|", "|RAD|")))).isEmpty();
+
+        assertThat(sectionsOf(onlyReport("xray"))).containsExactly("RAD");
+        assertThat(claimsOf(onlyReport("xray"))).isEmpty();
+        assertThat(onlyResult("xray", 1).hasCategory()).isFalse();
+        assertThat(claimsOf(onlyResult("xray", 1))).isEmpty();
+    }
+
+    /** What breaks base FHIR is not written, also if it breaks US Core too. */
+    @Test
+    void stopsAtAReportThatIsNotValidFhir() {
+        existingVisit("broken", existingPatient("broken"));
+        String complete = order("broken", result(1, "139"));
+        writer.write(results("broken", complete));
+        DiagnosticReport broken = onlyReport("broken");
+        // An image needs a link. The server does not check that.
+        broken.addMedia().setComment("no link");
+        client.update().resource(broken).execute();
+
+        assertThatExceptionOfType(InvalidResourceException.class).isThrownBy(() -> writer.write(
+                results("broken", order("broken", result(1, "140", "C")).replace("20261219104000", "\"\""))));
+
+        assertReport("broken", DiagnosticReportStatus.FINAL, 2);
+        assertThat(historyOf(onlyResult("broken", 1))).containsExactly("final 139");
     }
 
     @Test
@@ -736,6 +864,14 @@ class LabResultsWriterIntegrationTest {
         DiagnosticReport report = onlyReport(order);
         assertThat(report.getStatus()).isEqualTo(status);
         assertThat(report.getMeta().getVersionId()).isEqualTo(String.valueOf(version));
+    }
+
+    private static List<String> claimsOf(Resource resource) {
+        return resource.getMeta().getProfile().stream().map(PrimitiveType::getValue).toList();
+    }
+
+    private static List<String> sectionsOf(DiagnosticReport report) {
+        return report.getCategory().stream().map(category -> category.getCodingFirstRep().getCode()).toList();
     }
 
     private static String valueOf(Observation result) {

@@ -153,7 +153,7 @@ public final class Acknowledgment {
             case UNKNOWN_PATIENT, UNKNOWN_VISIT, UNKNOWN_RESULT, AMBIGUOUS_PATIENT, AMBIGUOUS_VISIT, AMBIGUOUS_RESULT,
                     RETIRED_NUMBER -> ErrorCondition.UNKNOWN_KEY;
             case CONFLICTING_RESULT, REUSED_CONTROL_ID -> ErrorCondition.DUPLICATE_KEY;
-            case SUPERSEDED, NOT_WRITTEN -> ErrorCondition.INTERNAL;
+            case PROFILE_NOT_MET, SUPERSEDED, NOT_WRITTEN -> ErrorCondition.INTERNAL;
         };
     }
 

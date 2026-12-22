@@ -17,7 +17,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.DiagnosticReport;
 import org.hl7.fhir.r4.model.DiagnosticReport.DiagnosticReportStatus;
 import org.hl7.fhir.r4.model.Encounter;
@@ -97,8 +96,9 @@ public class LabResultsWriter {
         }
 
         Reference encounter = visits.size() == 1 ? referenceTo(visits.getFirst()) : null;
-        resources.send(transaction(plan, referenceTo(patient), encounter));
-        return Stream.concat(issues.stream(), visitWarnings(changes, visits).stream()).toList();
+        PendingWrites writes = writes(plan, referenceTo(patient), encounter);
+        resources.send(writes);
+        return Stream.of(issues, writes.warnings(), visitWarnings(changes, visits)).flatMap(List::stream).toList();
     }
 
     /**
@@ -250,8 +250,8 @@ public class LabResultsWriter {
                 change, null, null, MessageIssue.error(AMBIGUOUS_RESULT, change.location(), description));
     }
 
-    private Bundle transaction(List<PlannedReport> plan, Reference patient, Reference encounter) {
-        var transaction = new Bundle().setType(Bundle.BundleType.TRANSACTION);
+    private PendingWrites writes(List<PlannedReport> plan, Reference patient, Reference encounter) {
+        var writes = new PendingWrites();
         for (PlannedReport report : plan) {
             if (report.status() == null) {
                 continue;
@@ -259,35 +259,37 @@ public class LabResultsWriter {
             var results = new ArrayList<Reference>();
             for (PlannedResult result : report.results()) {
                 if (result.status() != null) {
-                    results.add(add(transaction, result.existing(), new Observation(), result.change().identifier(),
-                            patient, resource ->
+                    results.add(add(writes, result.existing(), new Observation(), result.change().location(),
+                            result.change().identifier(), patient, resource ->
                                     result.change().applyTo(resource, result.status(), patient, encounter)));
                 } else if (result.existing() != null) {
                     results.add(referenceTo(result.existing()));
                 }
             }
-            add(transaction, report.existing(), new DiagnosticReport(), report.change().identifier(), patient,
-                    resource -> report.change().applyTo(resource, report.status(), patient, encounter, results));
+            add(writes, report.existing(), new DiagnosticReport(), report.change().location(),
+                    report.change().identifier(), patient, resource ->
+                            report.change().applyTo(resource, report.status(), patient, encounter, results));
         }
-        return transaction;
+        return writes;
     }
 
     /**
-     * Adds the resource to the transaction, if there is anything to write.
+     * Adds the resource to what is written, if there is anything to write.
      *
      * @param existing what the server has, or null
      * @param empty    what to fill if it has nothing
+     * @param location the segment that the change comes from
      * @return a reference to the resource, for others in the same transaction
      */
-    private <T extends Resource> Reference add(Bundle transaction, T existing, T empty,
+    private <T extends Resource> Reference add(PendingWrites writes, T existing, T empty, String location,
             AssignedIdentifier identifier, Reference patient, Consumer<T> change) {
         if (existing == null) {
             change.accept(empty);
-            return resources.addCreate(transaction, empty, sameResult(identifier, patient));
+            return resources.addCreate(writes, empty, location, sameResult(identifier, patient));
         }
         Resource before = existing.copy();
         change.accept(existing);
-        resources.addUpdateIfChanged(transaction, before, existing);
+        resources.addUpdateIfChanged(writes, before, existing, location);
         return referenceTo(existing);
     }
 

@@ -5,8 +5,8 @@ import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.AMBIGUOUS
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
-import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
@@ -74,9 +74,9 @@ public class AdmissionWriter {
             return doubts;
         }
 
-        var transaction = new Bundle().setType(Bundle.BundleType.TRANSACTION);
+        var writes = new PendingWrites();
         Reference patient = parts.contains(AdmissionPart.PATIENT)
-                ? addPatient(transaction, changes, patients)
+                ? addPatient(writes, changes, patients)
                 : patients.stream().findFirst().map(AdmissionWriter::referenceTo).orElse(null);
         List<MessageIssue> issues = List.of();
         boolean writesVisit = visit != null && parts.contains(AdmissionPart.VISIT);
@@ -93,25 +93,26 @@ public class AdmissionWriter {
         }
         // Also if nothing is left to write, because the message can still contradict the visit.
         if (writesVisit || visit != null && !encounters.isEmpty()) {
-            issues = addVisit(transaction, visit, encounters, patient, parts);
+            issues = addVisit(writes, visit, encounters, patient, parts);
         }
-        if (issues.stream().noneMatch(MessageIssue::isError)) {
-            resources.send(transaction);
+        if (issues.stream().anyMatch(MessageIssue::isError)) {
+            return issues;
         }
-        return issues;
+        resources.send(writes);
+        return Stream.concat(issues.stream(), writes.warnings().stream()).toList();
     }
 
     /** @param known the patient on the server, or nobody */
-    private Reference addPatient(Bundle transaction, AdmissionChanges changes, List<Patient> known) {
+    private Reference addPatient(PendingWrites writes, AdmissionChanges changes, List<Patient> known) {
         if (known.isEmpty()) {
             var patient = new Patient();
             changes.applyTo(patient);
-            return resources.addCreate(transaction, patient, samePerson(patient, changes.medicalRecordNumber()));
+            return resources.addCreate(writes, patient, "PID", samePerson(patient, changes.medicalRecordNumber()));
         }
         Patient patient = known.getFirst();
         Patient before = patient.copy();
         changes.applyTo(patient);
-        resources.addUpdateIfChanged(transaction, before, patient);
+        resources.addUpdateIfChanged(writes, before, patient, "PID");
         return referenceTo(patient);
     }
 
@@ -124,7 +125,7 @@ public class AdmissionWriter {
      * @param parts what to write, see {@link VisitChanges#applyTo}
      * @return what somebody should know. If it is an error, nothing was added
      */
-    private List<MessageIssue> addVisit(Bundle transaction, VisitChanges changes, List<Encounter> known,
+    private List<MessageIssue> addVisit(PendingWrites writes, VisitChanges changes, List<Encounter> known,
             Reference patient, Set<AdmissionPart> parts) {
         Encounter encounter = known.isEmpty() ? new Encounter() : known.getFirst();
         Encounter before = encounter.copy();
@@ -134,9 +135,9 @@ public class AdmissionWriter {
             return issues;
         }
         if (known.isEmpty()) {
-            resources.addCreate(transaction, encounter, identifiedBy(changes.visitNumber()));
+            resources.addCreate(writes, encounter, "PV1", identifiedBy(changes.visitNumber()));
         } else {
-            resources.addUpdateIfChanged(transaction, before, encounter);
+            resources.addUpdateIfChanged(writes, before, encounter, "PV1");
         }
         return issues;
     }

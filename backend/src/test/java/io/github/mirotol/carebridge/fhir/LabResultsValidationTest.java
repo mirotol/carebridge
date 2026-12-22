@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -12,8 +13,10 @@ import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.DiagnosticReport;
 import org.hl7.fhir.r4.model.Observation;
 import org.hl7.fhir.r4.model.Observation.ObservationStatus;
+import org.hl7.fhir.r4.model.PrimitiveType;
 import org.hl7.fhir.r4.model.Quantity;
 import org.hl7.fhir.r4.model.Reference;
+import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,6 +33,8 @@ class LabResultsValidationTest {
 
     private static final FhirContext CONTEXT = FhirContext.forR4();
     private static final ResourceValidator VALIDATOR = new ResourceValidator(CONTEXT);
+    private static final ResourceValidator NEWER_US_CORE =
+            new ResourceValidator(CONTEXT, "us-core/hl7.fhir.us.core-9.0.0.tgz");
     private static final UcumUnits UNITS = new UcumUnits();
 
     private static final String OBR = "OBR|1||L1^LAB1|24326-1^Electrolytes^LN|||202612190905|202612190910"
@@ -42,7 +47,39 @@ class LabResultsValidationTest {
         LabResults results = LabMessages.read(LabMessages.fixture(fixture));
 
         assertThat(LabResultsMapper.map(results, UNITS::isValid).issues()).isEmpty();
-        assertValid(results);
+        // The version that we claim, and the current one.
+        for (ResourceValidator validator : List.of(VALIDATOR, NEWER_US_CORE)) {
+            assertThat(resourcesOf(results)).hasSizeGreaterThan(1).allSatisfy(resource -> {
+                assertThat(validator.validate(resource)).isEmpty();
+                assertThat(resource.getMeta().getProfile()).singleElement().extracting(PrimitiveType::getValue)
+                        .isEqualTo(UsCoreProfile.ofType(resource).url());
+            });
+        }
+    }
+
+    /**
+     * US Core demands a value or a reason why there is none, and CareBridge writes no reasons. Such results are written
+     * without the claim.
+     */
+    @Test
+    void doesNotClaimUsCoreForAResultWithoutAValue() {
+        List<Resource> resources = resourcesOf(LabMessages.readOrder(OBR,
+                observation(1, "NM|NA^Na^L||5.10|mmol/L^^UCUM|3.5-5.1||||F"),
+                observation(2, "|NA^Na^L|||||A|||F"),
+                observation(3, "|NA^Na^L||||||||I"),
+                observation(4, "|NA^Na^L||||||||X")));
+
+        assertThat(resources).extracting(resource -> VALIDATOR.validate(resource).orElse("follows"))
+                .containsExactly("follows", "follows", "Observation", "Observation", "Observation");
+    }
+
+    @Test
+    void doesNotClaimUsCoreForAReportWithoutATime() {
+        List<Resource> resources = resourcesOf(LabMessages.readOrder(
+                OBR.replace("20261219104000.1234", ""), observation(1, "NM|NA^Na^L||5.10||||||F")));
+
+        assertThat(VALIDATOR.validate(resources.getFirst())).contains("DiagnosticReport");
+        assertThat(resources.getFirst().getMeta().hasProfile()).isFalse();
     }
 
     @Test
@@ -82,9 +119,9 @@ class LabResultsValidationTest {
     /** So a unit must be checked before it is called UCUM. A wrong one would stop the message as our own fault. */
     @Test
     void refusesAUnitThatIsNotUcum() {
-        assertThatCode(() -> VALIDATOR.requireValid(withUnit("mmol/L"))).doesNotThrowAnyException();
+        assertThatCode(() -> VALIDATOR.validate(withUnit("mmol/L"))).doesNotThrowAnyException();
         assertThatExceptionOfType(InvalidResourceException.class)
-                .isThrownBy(() -> VALIDATOR.requireValid(withUnit("MMOL/L")));
+                .isThrownBy(() -> VALIDATOR.validate(withUnit("MMOL/L")));
     }
 
     /** It has no list of LOINC codes, so a code with a typing error is not noticed. */
@@ -93,7 +130,7 @@ class LabResultsValidationTest {
         Observation observation = withUnit("mmol/L");
         observation.setCode(new CodeableConcept(new Coding("http://loinc.org", "not-a-code", null)));
 
-        assertThatCode(() -> VALIDATOR.requireValid(observation)).doesNotThrowAnyException();
+        assertThatCode(() -> VALIDATOR.validate(observation)).doesNotThrowAnyException();
     }
 
     private static Observation withUnit(String code) {
@@ -111,16 +148,23 @@ class LabResultsValidationTest {
         MappedLabResults mapped = LabResultsMapper.map(results, UNITS::isValid);
         assertThat(mapped.issues()).noneMatch(MessageIssue::isError)
                 .noneMatch(issue -> issue.code() == MessageIssue.Code.UNKNOWN_CODE);
+        resourcesOf(results).forEach(VALIDATOR::validate);
+    }
+
+    /** Each report, followed by its results. */
+    private static List<Resource> resourcesOf(LabResults results) {
         var patient = new Reference("Patient/1");
-        mapped.changes().reports().forEach(changes -> {
+        var resources = new ArrayList<Resource>();
+        LabResultsMapper.map(results, UNITS::isValid).changes().reports().forEach(changes -> {
             var report = new DiagnosticReport();
             changes.applyTo(report, changes.status(), patient, null, List.of(new Reference("Observation/1")));
-            VALIDATOR.requireValid(report);
+            resources.add(report);
             changes.observations().forEach(change -> {
                 var observation = new Observation();
                 change.applyTo(observation, change.status(), patient, null);
-                VALIDATOR.requireValid(observation);
+                resources.add(observation);
             });
         });
+        return resources;
     }
 }

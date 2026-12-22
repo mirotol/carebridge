@@ -43,7 +43,7 @@ class VisitPeriodValidationTest {
                 List<MessageIssue> issues = AdmissionMapper.map(discharge(start, end), Instant.now()).changes().visit()
                         .applyTo(encounter, new Reference("Patient/1"));
                 if (issues.stream().noneMatch(MessageIssue::isError)) {
-                    assertThatCode(() -> VALIDATOR.requireValid(encounter)).as("%s to %s", start, end)
+                    assertThatCode(() -> VALIDATOR.validate(encounter)).as("%s to %s", start, end)
                             .doesNotThrowAnyException();
                     kept += encounter.getPeriod().hasEnd() ? 1 : 0;
                 }
