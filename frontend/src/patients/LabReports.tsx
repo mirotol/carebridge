@@ -11,7 +11,7 @@ import { Numbers } from './Numbers'
 import { NotRecorded } from './PatientTable'
 
 /** Loaded apart from the patient, so that the visits stay on the screen if this fails. */
-export function LabReports({ patientId }: { patientId: string }) {
+export function LabReports({ patientId, replaced }: { patientId: string; replaced: boolean }) {
   const found = useQuery({
     queryKey: ['lab-reports', patientId],
     queryFn: ({ signal }) => fetchLabReports(patientId, signal),
@@ -27,7 +27,11 @@ export function LabReports({ patientId }: { patientId: string }) {
       ) : found.data === undefined ? (
         <Loading what="the lab results" />
       ) : found.data.reports.length === 0 ? (
-        <p>None. The FHIR server has no report for this patient that is marked as laboratory work.</p>
+        <p>
+          {replaced
+            ? 'None in this old record. That does not mean that the person has none. Look in the record that replaced it.'
+            : 'None. The FHIR server has no report for this patient that is marked as laboratory work.'}
+        </p>
       ) : (
         <>
           <p>

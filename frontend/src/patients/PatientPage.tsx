@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 
 import { type Code, fetchPatientDetails, type PatientDetails, type Visit, type VisitType } from '../api'
+import { Badge } from '../Badge'
 import { NotFound } from '../NotFound'
 import { Loading } from '../Refreshing'
 import { RecordedTime } from '../time'
@@ -53,6 +54,7 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
   return (
     <>
       <h1>{patient.name ?? 'Patient without a name'}</h1>
+      {patient.replaced && <Replaced by={patient.replacedBy} />}
       <p className="lead">As on the FHIR server now.</p>
       <dl className="facts">
         <dt>Born</dt>
@@ -63,6 +65,14 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
         <dd>
           <Numbers numbers={patient.medicalRecordNumbers} />
         </dd>
+        {patient.retiredRecordNumbers.length > 0 && (
+          <>
+            <dt>Retired record numbers</dt>
+            <dd>
+              <Numbers numbers={patient.retiredRecordNumbers} />
+            </dd>
+          </>
+        )}
         <dt>FHIR server ID</dt>
         <dd>
           <code>{patient.resourceId}</code>
@@ -71,7 +81,11 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
       <section>
         <h2>Visits</h2>
         {visits.length === 0 ? (
-          <p>None on the FHIR server.</p>
+          <p>
+            {patient.replaced
+              ? 'None in this old record. That does not mean that the person has none. Look in the record that replaced it.'
+              : 'None on the FHIR server.'}
+          </p>
         ) : (
           <>
             <p>
@@ -87,8 +101,33 @@ function Patient({ details: { patient, visits, hasMoreVisits } }: { details: Pat
           </>
         )}
       </section>
-      <LabReports patientId={patient.resourceId} />
+      <LabReports patientId={patient.resourceId} replaced={patient.replaced} />
     </>
+  )
+}
+
+/**
+ * Each record shows its own links and does not follow them. After several merges on our FHIR server they lead straight
+ * to the last record. Links from another system can go in a circle or lead to nobody, and the reader then sees where.
+ */
+function Replaced({ by }: { by: string[] }) {
+  return (
+    <div className="notice notice-warning">
+      <p>
+        <strong>This is an old record that was replaced. Do not use it any more.</strong> Another record of the same
+        person is used instead. Visits and lab results that are missing here can be there.
+      </p>
+      {by.length === 0 ? (
+        <p>The FHIR server does not say which record that is, or it is not on this server.</p>
+      ) : (
+        by.map((id) => (
+          <p key={id}>
+            <Link to={`/patients/${encodeURIComponent(id)}`}>Open the record that replaced it</Link> (FHIR server ID{' '}
+            <code>{id}</code>)
+          </p>
+        ))
+      )}
+    </div>
   )
 }
 
@@ -116,7 +155,9 @@ function VisitTable({ visits }: { visits: Visit[] }) {
             <td data-label="Type">
               <Types types={visit.types} />
             </td>
-            <td data-label="Status">{visit.status ?? <NotRecorded />}</td>
+            <td data-label="Status">
+              <VisitStatus status={visit.status} />
+            </td>
             <td data-label="Visit number">
               <Numbers numbers={visit.visitNumbers} />
             </td>
@@ -125,6 +166,16 @@ function VisitTable({ visits }: { visits: Visit[] }) {
       </tbody>
     </table>
   )
+}
+
+/** These visits did not take place, or not for this patient. Without an end, they would look like one that goes on. */
+const NOT_A_VISIT = ['cancelled', 'entered-in-error']
+
+function VisitStatus({ status }: { status: string | null }) {
+  if (status === null) {
+    return <NotRecorded />
+  }
+  return NOT_A_VISIT.includes(status) ? <Badge kind="bad">{status}</Badge> : status
 }
 
 function Types({ types }: { types: VisitType[] }) {

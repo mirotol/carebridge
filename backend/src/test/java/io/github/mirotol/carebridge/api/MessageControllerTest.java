@@ -157,8 +157,8 @@ class MessageControllerTest {
         when(messages.find(ID)).thenReturn(Optional.of(MESSAGE));
         when(messages.findPatientKey(ID)).thenReturn(Optional.of(MRN.toString()));
         when(patients.findByIdentifier(MRN)).thenReturn(new PatientMatches(List.of(
-                new PatientSummary("a", "Ada Example", "1970", null, List.of(MRN)),
-                new PatientSummary("b", "Bo Example", null, null, List.of(MRN))), false));
+                new PatientSummary("a", "Ada Example", "1970", null, List.of(MRN), List.of(), false, List.of()),
+                new PatientSummary("b", "Bo Example", null, null, List.of(MRN), List.of(), false, List.of())), false));
 
         http.perform(get("/api/messages/{id}/patients", ID))
                 .andExpect(status().isOk())

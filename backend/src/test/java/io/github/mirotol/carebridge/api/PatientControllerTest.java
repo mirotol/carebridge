@@ -49,7 +49,8 @@ import io.github.mirotol.carebridge.security.TestSenderTokens;
 class PatientControllerTest {
 
     private static final PatientIdentifier MRN = new PatientIdentifier("http://hospital.example/mrn", "12345");
-    private static final PatientSummary ADA = new PatientSummary("abc", "Ada Example", "1970", null, List.of(MRN));
+    private static final PatientSummary ADA = new PatientSummary(
+            "abc", "Ada Example", "1970", null, List.of(MRN), List.of(), false, List.of());
 
     @Autowired
     private MockMvc http;
@@ -110,7 +111,8 @@ class PatientControllerTest {
                         {
                           "patient": {
                             "resourceId": "abc", "name": "Ada Example", "birthDate": "1970", "gender": null,
-                            "medicalRecordNumbers": [{"system": "http://hospital.example/mrn", "value": "12345"}]
+                            "medicalRecordNumbers": [{"system": "http://hospital.example/mrn", "value": "12345"}],
+                            "retiredRecordNumbers": [], "replaced": false, "replacedBy": []
                           },
                           "visits": [
                             {
