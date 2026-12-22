@@ -77,9 +77,6 @@ class MessageProcessor {
     private static final MessageIssue CANCELLATION_SUPERSEDED = MessageIssue.warning(MessageIssue.Code.SUPERSEDED,
             "EVN", "A newer message has already said whether this visit takes place, so this one did not cancel it");
 
-    /** Every key starts with its kind, so that different kinds never share one. This one needs nothing else. */
-    static final String PATIENT_KEY = "patient";
-
     private final MessageStore messages;
     private final MessageParser parser;
     private final AdmissionWriter admissionWriter;
@@ -196,11 +193,12 @@ class MessageProcessor {
     /**
      * The parts that a message has, each with the key that it is compared by. A message has only the parts that it says
      * something about, so that an update with an empty PV1-45, which says nothing about the end, cannot overtake a
-     * discharge. In the order of {@link AdmissionPart}.
+     * discharge. In the order of {@link AdmissionPart}. Every key starts with its kind, so that different kinds never
+     * share one.
      */
     private static Map<AdmissionPart, String> keysOf(Admission admission) {
         var keys = new EnumMap<AdmissionPart, String>(AdmissionPart.class);
-        keys.put(AdmissionPart.PATIENT, PATIENT_KEY);
+        keys.put(AdmissionPart.PATIENT, patientPart(key(admission.medicalRecordNumber())));
         if (admission.visitNumber() == null) {
             return keys;
         }
@@ -221,6 +219,14 @@ class MessageProcessor {
             keys.put(AdmissionPart.DISCHARGE, "discharge " + visit);
         }
         return keys;
+    }
+
+    /**
+     * The key of the patient's own data. It has the record number in it, because after a merge two numbers are one
+     * patient. What the hospital says about the retired record is then not newer data about the surviving one.
+     */
+    static String patientPart(String patientKey) {
+        return "patient " + patientKey;
     }
 
     /** The system is a URI that we configured and has no "|", so two identifiers never give the same key. */

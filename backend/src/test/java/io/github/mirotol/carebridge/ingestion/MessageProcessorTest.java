@@ -83,7 +83,7 @@ class MessageProcessorTest {
     private static final MessageIssue WARNING = MessageIssue.warning(Code.UNKNOWN_CODE, "PV1-4", "unknown type");
 
     /** What an admission writes, as the store knows it. */
-    private static final String PATIENT = "patient";
+    private static final String PATIENT = "patient https://a.example/mrn|1";
     private static final String VISIT = "visit https://a.example/visit|2";
     private static final String END = "end https://a.example/visit|2";
     private static final String TAKES_PLACE = "takes-place https://a.example/visit|2";

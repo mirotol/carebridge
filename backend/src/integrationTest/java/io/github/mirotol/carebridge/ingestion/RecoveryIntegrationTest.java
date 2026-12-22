@@ -83,8 +83,6 @@ class RecoveryIntegrationTest {
     }
 
     private static final Duration LEASE = Duration.ofMinutes(5);
-    /** What MessageProcessor says that an admission writes, apart from the visit. */
-    private static final List<String> PATIENT = List.of("patient");
     private static final int PROXY_PORT = 8666;
     private static final FhirStack FHIR = new FhirStack();
     private static final ToxiproxyContainer TOXIPROXY =
@@ -192,7 +190,7 @@ class RecoveryIntegrationTest {
         assertThatExceptionOfType(ClaimLostException.class)
                 .isThrownBy(() -> messages.recordReading(
                         slow, MessageType.ADMISSION, "hospital-a", "SLOW",
-                        new PatientWrites("patient", PATIENT, null), List.of()));
+                        new PatientWrites("patient", List.of("patient patient"), null), List.of()));
 
         assertThat(messages.find(slow.messageId())).contains(written);
         assertThat(messages.findAttempts(slow.messageId()).getFirst().outcome()).isNull();
@@ -259,7 +257,9 @@ class RecoveryIntegrationTest {
         Claim newer = messages.save(admission("BUSY", "BUSY-2", "Married"), LEASE);
         messages.recordReading(
                 newer, MessageType.ADMISSION, "hospital-a", "BUSY-2",
-                new PatientWrites("https://hospital-a.example/mrn|BUSY", PATIENT, null), List.of());
+                new PatientWrites("https://hospital-a.example/mrn|BUSY",
+                        // What MessageProcessor says that an admission writes, apart from the visit.
+                        List.of("patient https://hospital-a.example/mrn|BUSY"), null), List.of());
 
         assertThatExceptionOfType(RestartRefusedException.class).isThrownBy(() -> intake.retry(older.id()));
 
