@@ -16,7 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.ContactPoint.ContactPointSystem;
 import org.hl7.fhir.r4.model.Encounter;
+import org.hl7.fhir.r4.model.Enumerations.AdministrativeGender;
 import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.PrimitiveType;
 import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -32,6 +34,7 @@ import io.github.mirotol.carebridge.hl7.Admission;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
 import io.github.mirotol.carebridge.hl7.FieldValue;
 import io.github.mirotol.carebridge.hl7.FieldValue.Absent;
+import io.github.mirotol.carebridge.hl7.FieldValue.Deleted;
 import io.github.mirotol.carebridge.hl7.FieldValue.Present;
 import io.github.mirotol.carebridge.hl7.PersonName;
 import io.github.mirotol.carebridge.mapping.AdmissionChanges;
@@ -48,6 +51,7 @@ class AdmissionWriterIntegrationTest {
     private static final FhirContext CONTEXT = FhirContext.forR4();
     private static final String MRN_SYSTEM = "https://a.example/mrn";
     private static final String VISIT_SYSTEM = "https://a.example/visit";
+    private static final String US_CORE = "http://hl7.org/fhir/us/core/StructureDefinition/";
 
     private static final Set<AdmissionPart> EVERYTHING = EnumSet.allOf(AdmissionPart.class);
     private static final Set<AdmissionPart> ONLY_THE_VISIT = Set.of(AdmissionPart.VISIT);
@@ -113,6 +117,58 @@ class AdmissionWriterIntegrationTest {
 
         assertThat(onlyPatient("same-1").getMeta().getVersionId()).isEqualTo("1");
         assertThat(onlyVisit("same-v1").getMeta().getVersionId()).isEqualTo("1");
+    }
+
+    /** The visit has a type here. Most have none, and then CareBridge claims nothing and says nothing. */
+    @Test
+    void claimsUsCoreForWhatFollowsIt() {
+        assertThat(writer.write(admission("claim-1", "claim-v1", "Example", "19700517"), EVERYTHING)).isEmpty();
+        assertThat(writer.write(admission("claim-1", "claim-v2", "Example", "19700517", new Absent<>()), EVERYTHING))
+                .isEmpty();
+
+        assertThat(claimsOf(onlyPatient("claim-1"))).containsExactly(US_CORE + "us-core-patient");
+        assertThat(claimsOf(onlyVisit("claim-v1"))).containsExactly(US_CORE + "us-core-encounter");
+        assertThat(claimsOf(onlyVisit("claim-v2"))).isEmpty();
+
+        // A type that is removed takes the claim with it.
+        writer.write(admission("claim-1", "claim-v1", "Example", "19700517", new Deleted<>()), EVERYTHING);
+        assertThat(onlyVisit("claim-v1").hasType()).isFalse();
+        assertThat(claimsOf(onlyVisit("claim-v1"))).isEmpty();
+    }
+
+    @Test
+    void writesAPatientWhoBreaksOnlyUsCoreWithoutTheClaim() {
+        AdmissionChanges changes = patientWithGender("gender-1", new Absent<>());
+
+        assertThat(writer.write(changes, EVERYTHING)).singleElement().satisfies(issue -> {
+            assertThat(issue).extracting(MessageIssue::isError, MessageIssue::code, MessageIssue::location)
+                    .containsExactly(false, Code.PROFILE_NOT_MET, "PID");
+            assertThat(issue.description()).doesNotContain("gender-1", "Example", "1970");
+        });
+        assertThat(claimsOf(onlyPatient("gender-1"))).isEmpty();
+        assertThat(writer.write(changes, EVERYTHING)).isEmpty();
+        assertThat(onlyPatient("gender-1").getMeta().getVersionId()).isEqualTo("1");
+
+        assertThat(writer.write(patientWithGender("gender-1", new Present<>("F")), EVERYTHING)).isEmpty();
+        assertThat(claimsOf(onlyPatient("gender-1"))).containsExactly(US_CORE + "us-core-patient");
+
+        assertThat(writer.write(patientWithGender("gender-1", new Deleted<>()), EVERYTHING)).hasSize(1);
+        assertThat(claimsOf(onlyPatient("gender-1"))).isEmpty();
+    }
+
+    /** What another system has added can break base FHIR, and its server does not check that either. */
+    @Test
+    void stopsAtAPatientWhoIsNotValidFhir() {
+        Patient existing = existingPatient("broken-1");
+        existing.addContact().setGender(AdministrativeGender.FEMALE);
+        client.create().resource(existing).execute();
+
+        assertThatExceptionOfType(InvalidResourceException.class).isThrownBy(() ->
+                writer.write(admission("broken-1", "broken-v1", "Married", "19700517"), EVERYTHING))
+                .withMessageNotContaining("Married");
+
+        assertThat(onlyPatient("broken-1").getMeta().getVersionId()).isEqualTo("1");
+        assertThat(find(Encounter.class, VISIT_SYSTEM, "broken-v1")).isEmpty();
     }
 
     @Test
@@ -400,6 +456,18 @@ class AdmissionWriterIntegrationTest {
         return message(MessageType.ADMISSION, recordNumber, visitNumber, family, birthDate, new Absent<>());
     }
 
+    private static AdmissionChanges admission(String recordNumber, String visitNumber, String family,
+            String birthDate, FieldValue<String> admissionType) {
+        return message(MessageType.ADMISSION, recordNumber, visitNumber, family, birthDate, new Absent<>(),
+                new Present<>("F"), admissionType);
+    }
+
+    /** An update without a visit. */
+    private static AdmissionChanges patientWithGender(String recordNumber, FieldValue<String> gender) {
+        return message(MessageType.PATIENT_UPDATE, recordNumber, null, "Example", "19700517", new Absent<>(), gender,
+                new Absent<>());
+    }
+
     private static AdmissionChanges discharge(String recordNumber, String visitNumber, String family, String end) {
         return message(MessageType.DISCHARGE, recordNumber, visitNumber, family, "19700517", new Present<>(end));
     }
@@ -411,14 +479,21 @@ class AdmissionWriterIntegrationTest {
 
     private static AdmissionChanges message(MessageType type, String recordNumber, String visitNumber, String family,
             String birthDate, FieldValue<String> dischargedAt) {
+        return message(type, recordNumber, visitNumber, family, birthDate, dischargedAt, new Present<>("F"),
+                new Present<>("E"));
+    }
+
+    private static AdmissionChanges message(MessageType type, String recordNumber, String visitNumber, String family,
+            String birthDate, FieldValue<String> dischargedAt, FieldValue<String> gender,
+            FieldValue<String> admissionType) {
         FieldValue<String> birth = birthDate == null ? new Absent<>() : new Present<>(birthDate);
         return AdmissionMapper.map(new Admission(
                 type,
                 new Present<>("20261219083000"),
                 new AssignedIdentifier(MRN_SYSTEM, recordNumber),
-                new Present<>(new PersonName(family, "Ada", null, null, null)), birth, new Present<>("F"),
+                new Present<>(new PersonName(family, "Ada", null, null, null)), birth, gender,
                 visitNumber == null ? null : new AssignedIdentifier(VISIT_SYSTEM, visitNumber), "I",
-                new Present<>("E"), new Present<>("202612190815"), dischargedAt, new Absent<>(),
+                admissionType, new Present<>("202612190815"), dischargedAt, new Absent<>(),
                 ZoneId.of("America/New_York")),
                 Instant.parse("2026-12-19T13:30:00Z")).changes();
     }
@@ -447,6 +522,10 @@ class AdmissionWriterIntegrationTest {
         return client.search().forResource(type).where(Patient.IDENTIFIER.exactly().systemAndCode(system, value))
                 .cacheControl(noCache()).returnBundle(Bundle.class).execute().getEntry().stream()
                 .map(Bundle.BundleEntryComponent::getResource).map(type::cast).toList();
+    }
+
+    private static List<String> claimsOf(Resource resource) {
+        return resource.getMeta().getProfile().stream().map(PrimitiveType::getValue).toList();
     }
 
     private static CacheControlDirective noCache() {

@@ -76,8 +76,11 @@ public final class ServiceSectionCodes {
         return Optional.ofNullable(DISPLAY_BY_CODE.get(code)).map(display -> new Coding(SYSTEM, code, display));
     }
 
-    /** What a report is about if the message does not say: it comes from a laboratory. */
-    static Coding laboratory() {
+    /**
+     * What every report from a laboratory says, next to the section that did the work. Also what a report is about if
+     * the message does not say.
+     */
+    public static Coding laboratory() {
         return toCoding("LAB").orElseThrow();
     }
 
@@ -86,7 +89,8 @@ public final class ServiceSectionCodes {
         return LABORATORY.stream().sorted().map(code -> toCoding(code).orElseThrow()).toList();
     }
 
+    /** @param section may come from the FHIR server, where a coding need not have a code */
     static boolean isLaboratory(Coding section) {
-        return LABORATORY.contains(section.getCode());
+        return SYSTEM.equals(section.getSystem()) && section.hasCode() && LABORATORY.contains(section.getCode());
     }
 }

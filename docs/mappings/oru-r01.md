@@ -23,7 +23,7 @@ third OBX segment, counted through the whole message.
 | OBR-4 | What was ordered | `DiagnosticReport.code` | Rejected | [See codes](#codes) |
 | OBR-7, OBR-8 | Start and end of the observation | `DiagnosticReport.effective[x]` | Kept | Rejected |
 | OBR-22 | Time of the report | `DiagnosticReport.issued` | Kept | Rejected; warning if it has no seconds |
-| OBR-24 | Service section | `DiagnosticReport.category` | Kept, or `LAB` | Warning, as if missing |
+| OBR-24 | Service section | `DiagnosticReport.category`, [with `LAB`](#codes) | Kept, or `LAB` | Warning, as if missing |
 | OBR-25 | Status of the order's results | `DiagnosticReport.status`, [with rules](#status-of-the-report) | Rejected | Rejected |
 | OBX-2, OBX-5 | Value and its type | `Observation.value[x]` | [See values](#values) | Rejected |
 | OBX-3 | The test | `Observation.code` | Rejected | [See codes](#codes) |
@@ -250,12 +250,37 @@ the map, such as `H`, `LL` and `N`, stay the same and get the system
 
 **OBR-24, service section** ([map for table
 0074](https://hl7.org/fhir/uv/v2mappings/ConceptMap-table-hl70074-to-v2-0074.html)): the codes stay the same, with the
-system [v2-0074](http://terminology.hl7.org/CodeSystem/v2-0074). Without a code that can be used, a new report gets
-`LAB`.
+system [v2-0074](http://terminology.hl7.org/CodeSystem/v2-0074).
+
+- **A section of a laboratory**, such as `CH`: the report also gets `LAB` from the same system, because [US
+  Core](#us-core) looks for that code. The section stays, because it says more.
+- **Another service**, such as `RAD` for radiology: the report gets only that code.
+- **No code that can be used**: a new report gets `LAB`. A report that exists keeps what it has, and gets `LAB` if that
+  is a section of a laboratory.
+
+FHIR does not say which sections belong to a laboratory. [The
+list](../../backend/src/main/java/io/github/mirotol/carebridge/mapping/ServiceSectionCodes.java) is our choice.
 
 Observations get the category [`laboratory`](https://hl7.org/fhir/R4/codesystem-observation-category.html), unless
-OBR-24 names another kind of service, such as `RAD` for radiology. This is our choice: base FHIR does not require a
-category. Profiles such as US Core do, but CareBridge does not claim to conform to them.
+OBR-24 names another kind of service. Base FHIR requires no category, but US Core does.
+
+## US Core
+
+Reports and results from a laboratory should follow two profiles of [US Core
+6.1.0](https://hl7.org/fhir/us/core/STU6.1/), and then say so in `meta.profile`:
+[`us-core-diagnosticreport-lab`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-diagnosticreport-lab.html)
+and [`us-core-observation-lab`](https://hl7.org/fhir/us/core/STU6.1/StructureDefinition-us-core-observation-lab.html).
+CareBridge checks each of them before it writes it. One that breaks only its profile is written without that claim, with
+the warning `PROFILE_NOT_MET` at its OBR or OBX. [ADR 27](../adr/0027-claim-us-core-only-after-checking-it.md) says why.
+
+These rules come from the profiles, not from base FHIR, and a message can break them:
+
+| Rule | Broken by |
+|---|---|
+| A report that is `partial`, `preliminary`, `final`, `corrected`, `amended` or `appended` has a time of the observation and a time of the report | Neither OBR-7 nor OBR-8, or no OBR-22 that is exact to the second |
+| A result has a value, or a reason why there is none. CareBridge writes no reasons | A result that is pending (`I`) or cancelled (`X`), or has only an abnormal flag |
+
+A report from another service claims neither profile, and nor do its results.
 
 ## Dates and times
 
@@ -298,6 +323,7 @@ The order becomes:
 ```json
 {
   "resourceType": "DiagnosticReport",
+  "meta": { "profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-diagnosticreport-lab"] },
   "identifier": [
     {
       "type": {
@@ -312,6 +338,9 @@ The order becomes:
   "category": [
     {
       "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v2-0074", "code": "CH", "display": "Chemistry" }]
+    },
+    {
+      "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v2-0074", "code": "LAB", "display": "Laboratory" }]
     }
   ],
   "code": {
@@ -336,6 +365,7 @@ and the second result becomes:
 ```json
 {
   "resourceType": "Observation",
+  "meta": { "profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-observation-lab"] },
   "identifier": [{ "system": "https://hospital-a.example/lab1/result", "value": "L26-1001/LN/2823-3/1" }],
   "status": "final",
   "category": [
@@ -381,6 +411,7 @@ to 4.30. That result and the report become `corrected`, and the other three resu
 
 ## Differences from the official guide
 
+- **Category of a report:** `LAB` is added to the section of a laboratory, for US Core.
 - **Identifier of a result:** made by CareBridge, as described above. The guide keeps OBX-4 in an extension.
 - **Units:** the guide copies the code and its system. CareBridge uses only valid UCUM as a code.
 - **Reference range:** kept as text. The guide allows to split it into numbers too, but laboratories write it in many
@@ -397,6 +428,8 @@ to 4.30. That result and the report become `corrected`, and the other three resu
 
 ## Known limits
 
+- CareBridge does not check whether a LOINC code exists, so a report or result with a wrong one still claims its US Core
+  profile.
 - If a withdrawn result is replaced by a preliminary one (`P`), and that one becomes final (`F`), the result ends as
   `final`. Only its history on the FHIR server then shows that there was a wrong one. The same is true for a report that
   was withdrawn as a whole, if OBR-25 is `P` and then `F`.

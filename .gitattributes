@@ -3,6 +3,7 @@
 gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+*.tgz binary
 # HL7 v2 segments end with a carriage return, which Git must not change.
 *.hl7 -text
 fixtures/synthea/*.json linguist-generated=true -diff

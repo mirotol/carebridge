@@ -1,47 +1,123 @@
 package io.github.mirotol.carebridge.fhir;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.hl7.fhir.common.hapi.validation.support.CommonCodeSystemsTerminologyService;
 import org.hl7.fhir.common.hapi.validation.support.InMemoryTerminologyServerValidationSupport;
+import org.hl7.fhir.common.hapi.validation.support.NpmPackageValidationSupport;
 import org.hl7.fhir.common.hapi.validation.support.ValidationSupportChain;
 import org.hl7.fhir.common.hapi.validation.validator.FhirInstanceValidator;
 import org.hl7.fhir.r4.model.Resource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.context.support.DefaultProfileValidationSupport;
+import ca.uhn.fhir.context.support.IValidationSupport;
 import ca.uhn.fhir.validation.FhirValidator;
 import ca.uhn.fhir.validation.ResultSeverityEnum;
+import ca.uhn.fhir.validation.ValidationOptions;
 
 /**
- * Checks resources against base FHIR R4 before they are sent. The server does not do this by default:
- * it accepts an Encounter without a class, for example.
+ * Checks resources before they are sent, against base FHIR R4 and their US Core profile. The server does not do this
+ * by default: it accepts an Encounter without a class, for example.
+ *
+ * <p>Base FHIR is a must. US Core is not: a resource that breaks only its profile is still good to have, but must not
+ * claim to follow it (ADR 27).
  */
 @Component
 class ResourceValidator {
 
-    private final FhirValidator validator;
+    /** The version that the US regulation names. */
+    private static final String US_CORE = "us-core/hl7.fhir.us.core-6.1.0.tgz";
 
+    private final FhirValidator baseRules;
+    private final FhirValidator allRules;
+
+    @Autowired
     ResourceValidator(FhirContext context) {
-        var rules = new FhirInstanceValidator(new ValidationSupportChain(
-                new DefaultProfileValidationSupport(context),
-                new CommonCodeSystemsTerminologyService(context),
-                new InMemoryTerminologyServerValidationSupport(context)));
-        // Existing patients may claim profiles, such as US Core, that we do not have the rules for.
-        rules.setErrorForUnknownProfiles(false);
-        validator = context.newValidator().registerValidatorModule(rules);
+        this(context, US_CORE);
     }
 
-    /** Reports only where the problem is, because the validator's own texts can quote patient data. */
-    void requireValid(Resource resource) {
-        String places = validator.validateWithResult(resource).getMessages().stream()
+    /** @param usCorePackage where the official package is on the classpath */
+    ResourceValidator(FhirContext context, String usCorePackage) {
+        var definitions = new DefaultProfileValidationSupport(context);
+        var usCore = new NpmPackageValidationSupport(context);
+        try {
+            usCore.loadPackageFromClasspath(usCorePackage);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        baseRules = validator(context, definitions);
+        allRules = validator(context, definitions, usCore);
+    }
+
+    private static FhirValidator validator(FhirContext context, IValidationSupport... definitions) {
+        var support = new ValidationSupportChain(definitions);
+        support.addValidationSupport(new CommonCodeSystemsTerminologyService(context));
+        support.addValidationSupport(new InMemoryTerminologyServerValidationSupport(context));
+        var rules = new FhirInstanceValidator(support);
+        // Existing patients may claim profiles that we do not have the rules for.
+        rules.setErrorForUnknownProfiles(false);
+        return context.newValidator().registerValidatorModule(rules);
+    }
+
+    /**
+     * Checks a resource that is about to be written, and corrects what it says about itself: afterwards it claims its
+     * US Core profile in {@code meta.profile} if it follows it, and otherwise not. Claims of other profiles stay as
+     * they are.
+     *
+     * @return where the resource breaks its US Core profile. Empty if it does not, or is not meant to follow one
+     * @throws InvalidResourceException if the resource is not valid FHIR
+     */
+    Optional<String> validate(Resource resource) {
+        UsCoreProfile profile = UsCoreProfile.ofType(resource);
+        if (profile != null) {
+            resource.getMeta().getProfile().removeIf(claim -> profile.url().equals(claim.getValue()));
+        }
+        if (!UsCoreProfile.isMeantFor(resource)) {
+            requireValidFhir(resource);
+            return Optional.empty();
+        }
+        // The profile repeats the rules of base FHIR, so one pass is enough for a resource that follows it.
+        String places = errors(
+                allRules, withoutUsCoreClaims(resource), new ValidationOptions().addProfile(profile.url()));
+        if (places.isEmpty()) {
+            resource.getMeta().addProfile(profile.url());
+            return Optional.empty();
+        }
+        requireValidFhir(resource);
+        return Optional.of(places);
+    }
+
+    /**
+     * Without the US Core package. With it, the validator would also judge US Core extensions and profiles that
+     * somebody else has added, and could stop a message because of them.
+     */
+    private void requireValidFhir(Resource resource) {
+        String places = errors(baseRules, resource, new ValidationOptions());
+        if (!places.isEmpty()) {
+            throw new InvalidResourceException("The resource is not valid FHIR R4 at " + places);
+        }
+    }
+
+    /** The validator also checks every profile that a resource claims, but here only ours counts. */
+    private static Resource withoutUsCoreClaims(Resource resource) {
+        Resource copy = resource.copy();
+        copy.getMeta().getProfile()
+                .removeIf(claim -> claim.hasValue() && claim.getValue().startsWith(UsCoreProfile.GUIDE));
+        return copy;
+    }
+
+    /** Reports only where the problems are, because the validator's own texts can quote patient data. */
+    private static String errors(FhirValidator rules, Resource resource, ValidationOptions options) {
+        return rules.validateWithResult(resource, options).getMessages().stream()
                 .filter(message -> message.getSeverity().compareTo(ResultSeverityEnum.ERROR) >= 0)
                 .map(message -> message.getLocationString())
                 .distinct()
                 .collect(Collectors.joining(", "));
-        if (!places.isEmpty()) {
-            throw new InvalidResourceException("The resource is not valid FHIR R4 at " + places);
-        }
     }
 }

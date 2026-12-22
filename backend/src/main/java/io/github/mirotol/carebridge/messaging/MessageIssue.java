@@ -40,6 +40,8 @@ public record MessageIssue(Severity severity, Code code, String location, String
         CONFLICTING_RESULT,
         /** The status in the message does not fit what is known. As a warning: another one was used. */
         CONFLICTING_STATUS,
+        /** What was written is valid FHIR, but does not follow its US Core profile. Always a warning. */
+        PROFILE_NOT_MET,
         REUSED_CONTROL_ID,
         SUPERSEDED,
         NOT_WRITTEN

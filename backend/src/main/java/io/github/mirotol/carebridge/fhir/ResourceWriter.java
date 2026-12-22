@@ -1,5 +1,7 @@
 package io.github.mirotol.carebridge.fhir;
 
+import static io.github.mirotol.carebridge.messaging.MessageIssue.Code.PROFILE_NOT_MET;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
@@ -31,6 +33,7 @@ import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 import ca.uhn.fhir.rest.server.exceptions.PreconditionFailedException;
 import ca.uhn.fhir.rest.server.exceptions.ResourceVersionConflictException;
 import io.github.mirotol.carebridge.hl7.AssignedIdentifier;
+import io.github.mirotol.carebridge.messaging.MessageIssue;
 
 /**
  * Finds and writes resources of any type without losing what somebody else writes at the same time. The
@@ -144,38 +147,52 @@ class ResourceWriter {
     }
 
     /**
-     * Adds a new resource to the transaction.
+     * Adds a new resource to what is written.
      *
-     * @param match closes the gap between our search and this write, in which somebody else may create it
+     * @param location the segment of the message that it comes from, for a warning
+     * @param match    closes the gap between our search and this write, in which somebody else may create it
      * @return a reference to the new resource, for others in the same transaction
      * @throws InvalidResourceException if the resource is not valid FHIR
      */
-    Reference addCreate(Bundle transaction, Resource resource, String match) {
-        validator.requireValid(resource);
+    Reference addCreate(PendingWrites writes, Resource resource, String location, String match) {
+        validate(writes, resource, location);
         // The server replaces this temporary ID with the real one, also where other resources refer to it.
         String temporaryId = "urn:uuid:" + UUID.randomUUID();
-        transaction.addEntry().setFullUrl(temporaryId).setResource(resource).getRequest()
+        writes.transaction().addEntry().setFullUrl(temporaryId).setResource(resource).getRequest()
                 .setMethod(HTTPVerb.POST)
                 .setUrl(resource.fhirType())
                 .setIfNoneExist(resource.fhirType() + "?" + match);
         return new Reference(temporaryId);
     }
 
-    /** @throws InvalidResourceException if the resource is not valid FHIR */
-    void addUpdateIfChanged(Bundle transaction, Resource before, Resource after) {
+    /**
+     * Adds a changed resource to what is written. One that the message does not change is left alone, whatever it
+     * claims, so that a repeated message never makes a new version.
+     *
+     * @param location as in {@link #addCreate}
+     * @throws InvalidResourceException if the resource is not valid FHIR
+     */
+    void addUpdateIfChanged(PendingWrites writes, Resource before, Resource after, String location) {
         if (before.equalsDeep(after)) {
             return;
         }
-        validator.requireValid(after);
-        transaction.addEntry().setResource(after).getRequest()
+        validate(writes, after, location);
+        writes.transaction().addEntry().setResource(after).getRequest()
                 .setMethod(HTTPVerb.PUT)
                 .setUrl(after.fhirType() + "/" + after.getIdElement().getIdPart())
                 // Refuses the update if the resource is no longer the version that we read.
                 .setIfMatch("W/\"" + before.getMeta().getVersionId() + "\"");
     }
 
-    /** Writes everything in the transaction or nothing. Does nothing if there is nothing to write. */
-    void send(Bundle transaction) {
+    private void validate(PendingWrites writes, Resource resource, String location) {
+        validator.validate(resource).ifPresent(places -> writes.warn(MessageIssue.warning(PROFILE_NOT_MET, location,
+                "The FHIR " + resource.fhirType() + " was written, but without the claim that it follows US Core, "
+                        + "because it breaks a rule of that profile at " + places)));
+    }
+
+    /** Writes everything or nothing. Does nothing if there is nothing to write. */
+    void send(PendingWrites writes) {
+        Bundle transaction = writes.transaction();
         if (!transaction.hasEntry()) {
             return;
         }
