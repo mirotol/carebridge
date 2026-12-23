@@ -6,5 +6,5 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties("carebridge.fhir")
-record FhirProperties(URI baseUrl, Duration connectTimeout, Duration readTimeout) {
+record FhirProperties(URI baseUrl, Duration connectTimeout, Duration readTimeout, Duration checkInterval) {
 }

@@ -57,4 +57,4 @@ do not all return at once. After 100 attempts the message is `FAILED`, and a per
   gave people a login to CareBridge, but the FHIR server still has none and stays on the loopback address, so this
   stays as it is.
 - Nobody is told that a message has failed. The operator UI lists it under "Needs attention", but somebody has to look
-  there.
+  there. Since [ADR 32](0032-show-health-and-metrics-on-their-own-port.md), a monitoring tool can read how many have.

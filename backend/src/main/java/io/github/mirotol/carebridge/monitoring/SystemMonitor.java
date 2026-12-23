@@ -7,6 +7,7 @@ import java.util.TreeMap;
 
 import org.springframework.stereotype.Service;
 
+import io.github.mirotol.carebridge.fhir.FhirServerCheck;
 import io.github.mirotol.carebridge.hl7.ConfiguredSource;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.messaging.CountsBySource;
@@ -24,9 +25,11 @@ public class SystemMonitor {
 
     private final MessageStatistics messages;
     private final List<ConfiguredSource> configured;
+    private final FhirServerCheck fhirServer;
 
-    SystemMonitor(MessageStatistics messages, MessageParser parser) {
+    SystemMonitor(MessageStatistics messages, MessageParser parser, FhirServerCheck fhirServer) {
         this.messages = messages;
+        this.fhirServer = fhirServer;
         this.configured = parser.sources();
     }
 
@@ -42,6 +45,7 @@ public class SystemMonitor {
                         messages.findLastReceivedAt(source.getKey()).orElse(null),
                         lastDay.of(source.getKey()), now))
                 .toList();
-        return new SystemOverview(now, sources, lastDay.unknown(), messages.findQueueState(GRACE));
+        return new SystemOverview(now, sources, lastDay.unknown(), messages.findQueueState(GRACE),
+                fhirServer.state());
     }
 }

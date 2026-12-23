@@ -30,6 +30,6 @@ RUN groupadd --system carebridge \
     && useradd --system --gid carebridge --no-create-home --shell /usr/sbin/nologin carebridge
 COPY --from=backend /carebridge.jar /app/carebridge.jar
 USER carebridge
-# HTTP and MLLP. The Compose file says on which addresses they listen.
-EXPOSE 8080 2575
+# HTTP, MLLP, and health with metrics. The Compose file says on which addresses they listen.
+EXPOSE 8080 2575 8082
 ENTRYPOINT ["java", "-jar", "/app/carebridge.jar"]

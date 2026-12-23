@@ -78,15 +78,19 @@ services:
       # listens on all of its own interfaces, and the ports below are published on the host's loopback only.
       SERVER_ADDRESS: 0.0.0.0
       CAREBRIDGE_MLLP_ADDRESS: 0.0.0.0
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       # Passed on only if set where Compose runs, for the outage walkthrough. Otherwise application.yaml decides.
       CAREBRIDGE_RETRY_MAXATTEMPTS:
       CAREBRIDGE_RETRY_FIRSTWAIT:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
       - "127.0.0.1:${APP_MLLP_PORT:-2575}:2575"
+      # Health and metrics, without a login.
+      - "127.0.0.1:${APP_MANAGEMENT_PORT:-8082}:8082"
     healthcheck:
-      # The page of the operator UI, which needs no login.
-      test: ["CMD", "curl", "--silent", "--fail", "--output", "/dev/null", "http://127.0.0.1:8080/"]
+      # The page of the operator UI, because health has a server of its own, which can work while the main one does not.
+      # Then whether CareBridge can store a message, which it cannot without its database.
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/ && curl -sf -o /dev/null http://127.0.0.1:8082/actuator/health/readiness"]
       interval: 5s
       timeout: 5s
       start_period: 60s

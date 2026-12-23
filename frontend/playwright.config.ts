@@ -23,7 +23,7 @@ export default defineConfig({
   },
   webServer: {
     // The laboratory may be quiet for a second only, so that a test can see it go silent.
-    command: `java -jar ${JAR} --server.port=8081 --carebridge.mllp.port=0 --logging.level.root=warn --carebridge.hl7.sources.hospital-a-lab.silence-limit=1s`,
+    command: `java -jar ${JAR} --server.port=8081 --carebridge.mllp.port=0 --management.server.port=0 --logging.level.root=warn --carebridge.hl7.sources.hospital-a-lab.silence-limit=1s`,
     url: address,
     // Spring Boot also writes its errors there.
     stdout: 'pipe',
