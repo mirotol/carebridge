@@ -82,6 +82,10 @@ carebridge:
         sending-facility: HOSP_A
         # For times sent without an offset. Only the hospital can say what its clocks mean.
         time-zone: America/New_York
+        # How long this system may send nothing before the overview calls it silent. It has to fit its quietest hours,
+        # such as a night or a weekend, so only the hospital can say it. This value is made up. Without one, the system
+        # is never called silent.
+        silence-limit: 4h
         # Keys are the assigning authorities as written in the messages. The brackets keep them exact:
         # without them, Spring drops characters such as spaces and slashes.
         mrn-systems:
@@ -93,6 +97,7 @@ carebridge:
         sending-application: LAB1
         sending-facility: HOSP_A
         time-zone: America/New_York
+        silence-limit: 12h
         mrn-systems:
           "[HOSP_A]": https://hospital-a.example/mrn
         visit-number-systems:

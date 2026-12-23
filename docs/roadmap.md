@@ -14,6 +14,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
 | **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | Done |
 | **M9 US Core** | Every patient, visit, lab report and lab result that CareBridge writes from the example messages follows its [US Core 6.1.0 profile](adr/0027-claim-us-core-only-after-checking-it.md) and says so, a missing value is marked as missing, and a patient's address, phone, race and ethnicity are kept | Done |
+| **M10 Monitoring** | One page shows which hospital systems have gone silent and whether messages are stuck, an outside tool can read the same numbers without seeing patient data, and a walkthrough proves that a silent sender raises an alert | In progress |
 
 ## Left out of M4
 

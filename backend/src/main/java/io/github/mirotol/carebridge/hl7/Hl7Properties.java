@@ -1,5 +1,6 @@
 package io.github.mirotol.carebridge.hl7;
 
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.Map;
 import java.util.Optional;
@@ -23,6 +24,8 @@ record Hl7Properties(String processingId, Map<String, Source> sources) {
      * A system that may send messages.
      *
      * @param timeZone           the zone of the hospital's clocks, for times sent without an offset
+     * @param silenceLimit       how long it may normally send nothing, or null if nobody has said so. Only the hospital
+     *                           can say it: a laboratory may be quiet for a whole night
      * @param mrnSystems         the identifier system for each authority that assigns record numbers
      * @param visitNumberSystems the same for visit numbers. Kept apart because one authority usually
      *                           assigns both, and visit 12345 is not patient 12345.
@@ -36,6 +39,7 @@ record Hl7Properties(String processingId, Map<String, Source> sources) {
             String sendingApplication,
             String sendingFacility,
             ZoneId timeZone,
+            Duration silenceLimit,
             Map<String, String> mrnSystems,
             Map<String, String> visitNumberSystems,
             Map<String, String> fillerOrderSystems,
@@ -44,6 +48,9 @@ record Hl7Properties(String processingId, Map<String, Source> sources) {
 
         /** A source that never sends lab results needs no settings for them, and the other way round. */
         Source {
+            if (silenceLimit != null && !silenceLimit.isPositive()) {
+                throw new IllegalArgumentException("A silence-limit must be longer than nothing, such as 4h");
+            }
             mrnSystems = orEmpty(mrnSystems);
             visitNumberSystems = orEmpty(visitNumberSystems);
             fillerOrderSystems = orEmpty(fillerOrderSystems);
