@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { InboundMessage } from '../api'
 import { Loading, NotReachable, OutOfDate } from '../Refreshing'
 import { Time } from '../time'
-import { addressOf, ALL, type Filter, findFilter, MAIN_FILTERS, STATUS_FILTERS } from './filters'
+import { addressOf, type Filter, findFilter, findSender, MAIN_FILTERS, queryOf, type Sender, STATUS_FILTERS } from './filters'
 import { bySeverity, TYPES } from './status'
 import { StatusBadge } from './StatusBadge'
 import { useMessages } from './useMessages'
@@ -11,32 +11,35 @@ import { useMessages } from './useMessages'
 export function MessageListPage() {
   const [search] = useSearchParams()
   const filter = findFilter(search.get('show'))
+  const sender = findSender(search)
+  const query = queryOf(filter, sender)
   return (
     <>
       <title>Messages · CareBridge</title>
       <h1>Messages</h1>
       <p className="lead">HL7 v2 messages from the hospital systems, newest first. Refreshed every few seconds.</p>
-      <FilterBar current={filter} />
-      <MessageList key={filter.name} filter={filter} />
+      <FilterBar current={filter} sender={sender} />
+      <MessageList key={query} query={query} />
     </>
   )
 }
 
-function FilterBar({ current }: { current: Filter }) {
+/** Choosing another filter keeps the sender, which only its own link takes away. */
+function FilterBar({ current, sender }: { current: Filter; sender: Sender }) {
   const navigate = useNavigate()
   const status = STATUS_FILTERS.includes(current) ? current.name : ''
   return (
     <div className="filters">
       <nav aria-label="Filter messages">
         {MAIN_FILTERS.map((filter) => (
-          <Link key={filter.name} to={addressOf(filter)} aria-current={filter === current ? 'true' : undefined}>
+          <Link key={filter.name} to={addressOf(filter, sender)} aria-current={filter === current ? 'true' : undefined}>
             {filter.label}
           </Link>
         ))}
       </nav>
       <label>
         Only status
-        <select value={status} onChange={(event) => void navigate(addressOf(findFilter(event.target.value)))}>
+        <select value={status} onChange={(event) => void navigate(addressOf(findFilter(event.target.value), sender))}>
           <option value="">Choose…</option>
           {STATUS_FILTERS.map((filter) => (
             <option key={filter.name} value={filter.name}>
@@ -45,12 +48,18 @@ function FilterBar({ current }: { current: Filter }) {
           ))}
         </select>
       </label>
+      {sender && (
+        <p className="sender">
+          {sender === 'unknown' ? 'Only from unknown systems' : `Only from ${sender.source}`}{' '}
+          <Link to={addressOf(current)}>Show all systems</Link>
+        </p>
+      )}
     </div>
   )
 }
 
-function MessageList({ filter }: { filter: Filter }) {
-  const list = useMessages(filter.query)
+function MessageList({ query }: { query: string }) {
+  const list = useMessages(query)
 
   if (!list.messages) {
     // Every new try clears the error, so the count is what keeps this from flickering.
@@ -61,7 +70,7 @@ function MessageList({ filter }: { filter: Filter }) {
       {list.isRefetchError && <OutOfDate since={list.dataUpdatedAt} />}
       {list.messages.length === 0 ? (
         <p className="empty">
-          {filter === ALL
+          {query === ''
             ? 'No messages have arrived yet. They appear here as soon as a hospital system sends one.'
             : 'No message matches this filter.'}
         </p>

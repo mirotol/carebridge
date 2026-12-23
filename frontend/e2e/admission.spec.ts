@@ -26,7 +26,7 @@ test('a supervisor follows an admission from the message to the visit', async ({
   expect(answer.status(), await answer.text()).toBe(201)
 
   // A supervisor, because the test looks at the original message and the patient.
-  await logIn(page, 'SUPERVISOR')
+  await logIn(page, 'SUPERVISOR', '/messages')
   await page.getByRole('link', { name: controlId }).click()
   await expect(page.getByRole('heading', { name: `Message ${controlId}` })).toBeVisible()
 

@@ -1,4 +1,5 @@
-// The types mirror the records in backend/src/main/java/io/github/mirotol/carebridge, packages messaging, fhir and audit.
+// The types mirror the records in backend/src/main/java/io/github/mirotol/carebridge, packages messaging,
+// monitoring, fhir and audit.
 
 export type MessageStatus =
   | 'RECEIVED'
@@ -331,6 +332,50 @@ async function requestOk(path: string, signal: AbortSignal): Promise<Response> {
     throw new Error(`${path} answered ${response.status}`)
   }
   return response
+}
+
+/** Messages by what has become of them until now. Each counts once. */
+export interface MessageCounts {
+  succeeded: number
+  rejected: number
+  failed: number
+  /** The same as an earlier message, which is the one that counts. */
+  repeated: number
+  unfinished: number
+}
+
+/** A hospital system that may send messages. */
+export interface SourceState {
+  name: string
+  /** Null if nothing has ever arrived from it. */
+  lastReceivedAt: string | null
+  /** How long it may normally send nothing. Null if nobody has said so, and then it is never silent. */
+  silenceLimitSeconds: number | null
+  silent: boolean
+  lastDay: MessageCounts
+}
+
+export interface QueueState {
+  reading: number
+  retrying: number
+  waiting: number
+  /** Nothing holds them up, but nobody has started them for five minutes. */
+  overdue: number
+  /** Null if every message is finished. */
+  oldestReceivedAt: string | null
+}
+
+export interface Overview {
+  /** By CareBridge's clock, which can differ from that of this computer. */
+  asOf: string
+  sources: SourceState[]
+  unknownSource: MessageCounts
+  queue: QueueState
+}
+
+export async function fetchOverview(signal: AbortSignal): Promise<Overview> {
+  const response = await requestOk('/api/overview', signal)
+  return response.json()
 }
 
 /** @param filter query parameters that choose the messages, such as "status=FAILED" */

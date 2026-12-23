@@ -38,7 +38,7 @@ curl -i http://127.0.0.1:8080/api/messages/hl7 \
 The answer is `202`: the message is stored, and the sender need not do anything. Sending it again does no harm and gives
 the same answer.
 
-In the UI, the message is **Retrying**. Open it. Under **Attempts** you see why the last attempt failed:
+In the UI, choose **Messages**. The message is **Retrying**. Open it. Under **Attempts** you see why the last attempt failed:
 
 > No usable answer from the FHIR server (ConnectException)
 
@@ -53,6 +53,8 @@ curl -i http://127.0.0.1:8080/api/messages/hl7 \
 
 This message is **Waiting**. It has to wait for the first one. Otherwise a retry of the first message could later bring
 back the old surname.
+
+The **Overview** counts both under **Not finished**, and says how long the oldest one has been there.
 
 ## 4. Start the FHIR server again
 

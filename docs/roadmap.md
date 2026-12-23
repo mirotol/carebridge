@@ -20,8 +20,8 @@ failures without creating duplicates, and can be inspected in a small UI.
 
 Ideas for the operator UI that the first version does not need. None of them has a milestone yet:
 
-- An overview with numbers, such as how many messages failed today.
-- A page for each connected system, with its settings and when it last sent something.
+- An overview with numbers, such as how many messages failed today. It came with M10.
+- A page for each connected system, with its settings. When it last sent something is on the overview since M10.
 - A validator: paste a message and see what CareBridge would make of it, without storing it.
 - The raw FHIR JSON of a patient or visit.
 - Conditions in the patient view. The synthetic dataset already has them.

@@ -42,6 +42,7 @@ function Frame({ user }: { user: CurrentUser }) {
       <header className="site-header">
         <span className="brand">CareBridge</span>
         <nav aria-label="Main">
+          <NavLink to="/overview">Overview</NavLink>
           <NavLink to="/messages">Messages</NavLink>
           {user.role === 'SUPERVISOR' && (
             <>

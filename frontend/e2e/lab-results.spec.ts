@@ -51,7 +51,7 @@ test('a supervisor sees a lab result, and later that it was corrected', async ({
   )
 
   // A supervisor, because the test looks at the original message and the patient.
-  await logIn(page, 'SUPERVISOR')
+  await logIn(page, 'SUPERVISOR', '/messages')
   const message = page.getByRole('row').filter({ hasText: `LAB${run}` })
   await expect(message).toContainText('Lab results')
   await message.getByRole('link').click()

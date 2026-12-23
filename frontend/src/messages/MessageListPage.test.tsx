@@ -161,6 +161,10 @@ describe('filters', () => {
     ['?show=with-warnings', '/api/messages?withWarnings=true'],
     ['?show=retry-pending', '/api/messages?status=RETRY_PENDING'],
     ['?show=nonsense', '/api/messages?'],
+    ['?source=hospital-a', '/api/messages?source=hospital-a'],
+    ['?show=failed&source=a%26b', '/api/messages?status=FAILED&source=a%26b'],
+    ['?show=rejected&from=unknown', '/api/messages?status=REJECTED&unknownSource=true'],
+    ['?source=', '/api/messages?'],
   ])('the address %s asks for %s', async (search, request) => {
     const { requests } = openApp(`/messages${search}`, nothing)
 
@@ -181,6 +185,34 @@ describe('filters', () => {
     await router.navigate(-1)
     await waitFor(() => expect(screen.getByRole('link', { name: 'Needs attention' })).toHaveAttribute('aria-current'))
     expect(screen.getByLabelText('Only status')).toHaveDisplayValue('Choose…')
+  })
+})
+
+describe('the messages of one system', () => {
+  test('stay chosen with another filter, until all systems are asked for', async () => {
+    const { user, router } = openApp('/messages?source=hospital-a&show=failed', nothing)
+    expect(await screen.findByText(/Only from hospital-a/)).toBeVisible()
+
+    await user.click(screen.getByRole('link', { name: 'With warnings' }))
+    expect(router.state.location.search).toBe('?show=with-warnings&source=hospital-a')
+    await user.selectOptions(screen.getByLabelText('Only status'), 'Waiting')
+    expect(router.state.location.search).toBe('?show=waiting&source=hospital-a')
+
+    await user.click(screen.getByRole('link', { name: 'Show all systems' }))
+    expect(router.state.location.search).toBe('?show=waiting')
+    expect(screen.queryByText(/Only from/)).not.toBeInTheDocument()
+  })
+
+  test('can be none, without looking as if nothing had ever arrived', async () => {
+    openApp('/messages?source=hospital-a', nothing)
+
+    expect(await screen.findByText('No message matches this filter.')).toBeVisible()
+  })
+
+  test('say so if they are from strangers', async () => {
+    openApp('/messages?from=unknown', nothing)
+
+    expect(await screen.findByText(/Only from unknown systems/)).toBeVisible()
   })
 })
 

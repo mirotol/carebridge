@@ -47,8 +47,12 @@ no patient data:
   for five minutes. Then CareBridge cannot keep up, or what looks for due messages has stopped. Messages that wait for
   an earlier one are not overdue, however long that takes.
 
+**It is the first page of the operator UI**, instead of the list of messages, because it says where to look first. Each
+number leads to the messages of that source with that outcome. The list goes back further than 24 hours, so it can hold
+more than the number says, newest first.
+
 **An index on the source and the time** (migration `V22`). In a trial with one million messages, finding the newest one of
-each source took about 0.3 s without it, and less than a millisecond with it. The state of the queue took about 0.01 s
+each source took about 0.3 s without it, and less than a millisecond with it. It also serves the list of one source. The state of the queue took about 0.01 s
 with 10,000 unfinished messages.
 
 ## Consequences
@@ -60,4 +64,4 @@ with 10,000 unfinished messages.
 - After CareBridge itself was stopped for longer than a limit, a source is silent until its next message. That is true,
   but not the sender's fault.
 - A source that is removed from the settings keeps its line, without a limit, until its last message is a day old.
-- Nobody is told yet. Somebody has to ask.
+- Nobody is told yet. Somebody has to look.

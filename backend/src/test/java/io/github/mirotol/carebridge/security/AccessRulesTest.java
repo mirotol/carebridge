@@ -126,6 +126,7 @@ class AccessRulesTest {
             new Endpoint(HttpMethod.GET, "/favicon.svg", Allowed.EVERYBODY),
             new Endpoint(HttpMethod.GET, "/assets/index-abc123.js", Allowed.EVERYBODY),
             new Endpoint(HttpMethod.GET, "/login", Allowed.EVERYBODY),
+            new Endpoint(HttpMethod.GET, "/overview", Allowed.EVERYBODY),
             new Endpoint(HttpMethod.GET, "/messages", Allowed.EVERYBODY),
             new Endpoint(HttpMethod.GET, "/messages/" + ID, Allowed.EVERYBODY),
             new Endpoint(HttpMethod.GET, "/patients", Allowed.EVERYBODY),

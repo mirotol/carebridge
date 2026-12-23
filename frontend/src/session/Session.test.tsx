@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 
 import type { InboundMessage } from '../api'
-import { aMessage, anAttempt, type Answer, aPatient, cached, OPERATOR, openApp, SUPERVISOR } from '../test/app'
+import { aMessage, anAttempt, anOverview, type Answer, aPatient, cached, OPERATOR, openApp, SUPERVISOR } from '../test/app'
 
 const MESSAGE = aMessage()
 const MESSAGE_ADDRESS = `/messages/${MESSAGE.id}`
@@ -13,6 +13,9 @@ function serve(message: InboundMessage = MESSAGE): Answer {
   return (path) => {
     if (path.startsWith('/api/messages?')) {
       return { messages: [message], nextCursor: null }
+    }
+    if (path === '/api/overview') {
+      return anOverview()
     }
     if (path.endsWith('/attempts')) {
       return [anAttempt()]
@@ -153,7 +156,7 @@ describe('the logout', () => {
 
     await logIn(app, 'sam', PASSWORD)
 
-    expect(await screen.findByRole('heading', { name: 'Messages' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
   })
 })
 

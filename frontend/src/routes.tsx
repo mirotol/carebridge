@@ -5,6 +5,7 @@ import { Layout } from './Layout'
 import { MessageDetailPage } from './messages/MessageDetailPage'
 import { MessageListPage } from './messages/MessageListPage'
 import { NotFound } from './NotFound'
+import { OverviewPage } from './overview/OverviewPage'
 import { PatientPage } from './patients/PatientPage'
 import { PatientSearchPage } from './patients/PatientSearchPage'
 import { SearchMemory } from './patients/SearchMemory'
@@ -25,7 +26,8 @@ export const routes: RouteObject[] = [
       {
         Component: Layout,
         children: [
-          { index: true, element: <Navigate to="/messages" replace /> },
+          { index: true, element: <Navigate to="/overview" replace /> },
+          { path: 'overview', Component: OverviewPage },
           { path: 'messages', Component: MessageListPage },
           { path: 'messages/:id', Component: MessageDetailPage },
           {

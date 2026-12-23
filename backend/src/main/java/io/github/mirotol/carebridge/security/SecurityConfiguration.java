@@ -130,8 +130,8 @@ public class SecurityConfiguration {
                         // The page of the operator UI and what it loads. They hold no data, and the login is one of
                         // their screens. Must match OperatorUiRoutes and the files that Vite builds.
                         .requestMatchers(GET, "/", "/index.html", "/favicon.svg", "/assets/**").permitAll()
-                        .requestMatchers(GET, "/login", "/messages", "/messages/*", "/patients", "/patients/*",
-                                "/audit").permitAll()
+                        .requestMatchers(GET, "/login", "/overview", "/messages", "/messages/*", "/patients",
+                                "/patients/*", "/audit").permitAll()
                         .anyRequest().denyAll())
                 .formLogin(login -> login
                         // The operator UI's own screen. Saying so also stops Spring Security from making one.

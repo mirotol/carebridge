@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,8 @@ import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageCursor;
+import io.github.mirotol.carebridge.messaging.MessageFilter;
+import io.github.mirotol.carebridge.messaging.MessageFilter.Sender;
 import io.github.mirotol.carebridge.messaging.MessagePage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
@@ -77,7 +80,7 @@ class MessageControllerTest {
 
     @Test
     void listsTheNewestMessagesWhenNothingElseIsAskedFor() throws Exception {
-        when(messages.findPage(List.of(), false, null, 50)).thenReturn(new MessagePage(List.of(MESSAGE), null));
+        when(messages.findPage(MessageFilter.NONE, null, 50)).thenReturn(new MessagePage(List.of(MESSAGE), null));
 
         http.perform(get("/api/messages"))
                 .andExpect(status().isOk())
@@ -92,16 +95,18 @@ class MessageControllerTest {
     @ValueSource(strings = {"status=FAILED,REJECTED", "status=FAILED&status=REJECTED"})
     void passesOnTheFiltersAndTheCursor(String statuses) throws Exception {
         var cursor = new MessageCursor(RECEIVED_AT, ID);
-        when(messages.findPage(List.of(MessageStatus.FAILED, MessageStatus.REJECTED), true, cursor, 100))
+        when(messages.findPage(new MessageFilter(
+                Set.of(MessageStatus.FAILED, MessageStatus.REJECTED), true, new Sender.Source("hospital-a")), cursor, 100))
                 .thenReturn(new MessagePage(List.of(), "next"));
 
-        http.perform(get("/api/messages?withWarnings=true&size=100&cursor=" + cursor + "&" + statuses))
+        http.perform(get("/api/messages?withWarnings=true&source=hospital-a&size=100&cursor=" + cursor + "&" + statuses))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nextCursor").value("next"));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {
+            "source=hospital-a&unknownSource=true",
             "status=LOST",
             "status=FAILED,LOST",
             "status=FAILED,",
