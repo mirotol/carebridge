@@ -73,8 +73,6 @@ this computer as `user.name`. It is a claim, as it was before: anybody who may r
 ## Left out
 
 - **Publishing the image** to a registry. It is built from the checkout, so it always matches the code.
-- **A health endpoint.** The healthcheck asks for the page of the operator UI, which needs no login. That shows that the
-  web server is up, not that the database or the FHIR server can be reached.
 - **Hardening of the container**, such as a read-only file system, dropped capabilities or limits for memory and CPU.
   The JVM sizes its heap from the memory that the container may use.
 - **TLS.** Still the reason for loopback on the host ([ADR 20](0020-log-in-with-a-session-and-two-roles.md)).
@@ -85,7 +83,9 @@ this computer as `user.name`. It is a claim, as it was before: anybody who may r
   the libraries; later builds reuse what has not changed.
 - The image is about 285 MB to download and about 800 MB on disk. The jar alone is
   about 190 MB, most of it the FHIR libraries and their definitions; the JRE and Ubuntu make most of the rest.
-- The container and `bootRun` use the same host ports, 8080 and 2575, and the same message database. Only one of them
+- Since [ADR 32](0032-show-health-and-metrics-on-their-own-port.md), the healthcheck also asks whether CareBridge can
+  store a message, and port 8082 is published on the host's `127.0.0.1` like the others.
+- The container and `bootRun` use the same host ports, 8080, 8082 and 2575, and the same message database. Only one of them
   can run at a time.
 - When the container runs, `APP_DB_URL` on this computer no longer decides where a command writes: the container's
   setting does.

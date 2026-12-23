@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import io.github.mirotol.carebridge.fhir.FhirServerCheck;
+import io.github.mirotol.carebridge.fhir.FhirServerState;
 import io.github.mirotol.carebridge.hl7.ConfiguredSource;
 import io.github.mirotol.carebridge.hl7.MessageParser;
 import io.github.mirotol.carebridge.messaging.CountsBySource;
@@ -28,10 +30,12 @@ class SystemMonitorTest {
 
     private static final Instant NOW = Instant.parse("2026-12-23T12:00:00Z");
     private static final QueueState QUEUE = new QueueState(1, 2, 3, 0, NOW.minusSeconds(60));
+    private static final FhirServerState FHIR = new FhirServerState(false, NOW.minusSeconds(30));
     private static final MessageCounts REJECTED_ONLY = new MessageCounts(0, 5, 0, 0, 0);
 
     private final MessageStatistics messages = mock();
     private final MessageParser parser = mock();
+    private final FhirServerCheck fhirServer = mock();
 
     @BeforeEach
     void answer() {
@@ -39,6 +43,7 @@ class SystemMonitorTest {
         when(messages.findLastReceivedAt(any())).thenReturn(Optional.empty());
         when(messages.countBySourceSince(NOW.minus(Duration.ofHours(24)))).thenReturn(new CountsBySource(Map.of(), MessageCounts.NONE));
         when(messages.findQueueState(any())).thenReturn(QUEUE);
+        when(fhirServer.state()).thenReturn(FHIR);
     }
 
     @ParameterizedTest
@@ -102,11 +107,12 @@ class SystemMonitorTest {
         assertThat(overview.sources().get(1)).isEqualTo(
                 new SourceState("removed", NOW.minusSeconds(60), null, false, REJECTED_ONLY));
         assertThat(overview.queue()).isEqualTo(QUEUE);
+        assertThat(overview.fhirServer()).isEqualTo(FHIR);
         assertThat(overview.asOf()).isEqualTo(NOW);
     }
 
     private SystemOverview look(ConfiguredSource... sources) {
         when(parser.sources()).thenReturn(List.copyOf(Arrays.asList(sources)));
-        return new SystemMonitor(messages, parser).look();
+        return new SystemMonitor(messages, parser, fhirServer).look();
     }
 }

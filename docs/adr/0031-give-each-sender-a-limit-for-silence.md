@@ -42,6 +42,8 @@ no patient data:
 | `unknownSource` | The messages of the last 24 hours that name no configured source |
 | `queue` | How many messages are being read, retried or waiting for an earlier one, how many are overdue, and when the oldest of them arrived |
 
+Since [ADR 32](0032-show-health-and-metrics-on-their-own-port.md), it also says whether the FHIR server answers.
+
 - **The last 24 hours, not "today".** Today depends on whose time zone, and is almost empty just after midnight.
 - **Overdue** means that a message could be tried again, that no earlier one holds it up, and that nobody has started it
   for five minutes. Then CareBridge cannot keep up, or what looks for due messages has stopped. Messages that wait for

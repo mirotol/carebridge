@@ -55,7 +55,7 @@ class LabReportDirectoryTest {
         server.start();
         IGenericClient client = new FhirClientConfiguration().tolerantFhirClient(new FhirProperties(
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/fhir"),
-                Duration.ofSeconds(5), Duration.ofSeconds(5)));
+                Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(30)));
         directory = new LabReportDirectory(client, new PatientDirectory(client));
     }
 

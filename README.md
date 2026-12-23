@@ -54,6 +54,7 @@ answers back.
 | Messages for one patient written in order; manual retry that cannot undo newer data |
 | Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) |
 | Operator UI: an overview that shows [which hospital systems have gone silent](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and whether messages are stuck |
+| [Health and metrics](docs/adr/0032-show-health-and-metrics-on-their-own-port.md) for monitoring tools, without patient data |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results |
 | Operator UI: a record that a merge has replaced is marked, and [leads to the one to use instead](docs/adr/0026-merge-patients-with-the-servers-operation.md#what-a-person-sees) |
@@ -71,7 +72,7 @@ See the [roadmap](docs/roadmap.md) for the order and scope.
 The first page after the login says whether everything works. Here the laboratory has sent nothing for longer than it
 normally does, two messages came from a system that nobody knows, and the FHIR server is down, so messages are piling up:
 
-![Overview in the operator UI. The system hospital-a is marked Sending. The system hospital-a-lab is marked Silent, with a limit of 12 hours and its newest message 17 hours ago. Below are two rejected messages from an unknown system, and one message that is tried again and two that wait for it.](docs/images/overview.png)
+![Overview in the operator UI. The system hospital-a is marked Sending. The system hospital-a-lab is marked Silent, with a limit of 12 hours and its newest message 17 hours ago. Below are two rejected messages from an unknown system, a FHIR server that does not answer, and one message that is tried again and two that wait for it.](docs/images/overview.png)
 
 Every message with its status, its type and its first problem. Here the FHIR server is down, so an admission is tried
 again, and lab results for the same patient wait for it:
@@ -142,6 +143,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Remember which field an address or a phone number came from](docs/adr/0029-remember-which-field-a-phone-number-came-from.md)
 - [Store race and ethnicity without showing them](docs/adr/0030-store-race-and-ethnicity-without-showing-them.md)
 - [Give each sender a limit for silence](docs/adr/0031-give-each-sender-a-limit-for-silence.md)
+- [Show health and metrics on their own port, without a login](docs/adr/0032-show-health-and-metrics-on-their-own-port.md)
 
 ## Run it
 
@@ -412,7 +414,7 @@ rm "$cookies"
 | `POST /api/login` | Anyone | Log in with the form fields `username` and `password` and the header `X-XSRF-TOKEN`. `204`: logged in, with a new session cookie and a new token. `401`: the user name or the password is wrong, or the user is disabled; the answer does not say which |
 | `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
 | `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
-| `GET /api/overview` | Operator, supervisor | Whether everything works: for each source its newest message, whether it is [silent for too long](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and the outcomes of the last 24 hours, and how many messages are not finished |
+| `GET /api/overview` | Operator, supervisor | Whether everything works: for each source its newest message, whether it is [silent for too long](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and the outcomes of the last 24 hours, how many messages are not finished, and whether the FHIR server answers |
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED`, `withWarnings=true`, and either `source=hospital-a` or `unknownSource=true`, for messages that name no configured source. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `DISCHARGE_CANCELLED`, `ADMISSION_CANCELLED`, `PATIENT_MERGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent. `birthDateApprovedBy` names the supervisor who approved that attempt, or is null |
@@ -455,6 +457,19 @@ Add `--app` to the last command if CareBridge ran in its container.
 `FHIR_PORT` and `APP_DB_PORT` change the host ports, `APP_PORT` and `APP_MLLP_PORT` those of CareBridge's container, and
 `ENGINE_API_PORT` and `ENGINE_MLLP_PORT` those of the engine. With `bootRun`, CareBridge reads `FHIR_BASE_URL`,
 `APP_DB_URL` and `MLLP_PORT`. Its container gets those settings from the Compose file instead.
+
+### Health and metrics
+
+For monitoring tools, on a port of their own and without a login. [ADR
+32](docs/adr/0032-show-health-and-metrics-on-their-own-port.md) lists the metrics, which have no patient data:
+
+```bash
+curl -s http://127.0.0.1:8082/actuator/health/readiness
+curl -s http://127.0.0.1:8082/actuator/prometheus | grep '^carebridge_'
+```
+
+`readiness` answers `200` as long as CareBridge can store messages, also while the FHIR server is down. Set
+`MANAGEMENT_PORT` for `bootRun`, or `APP_MANAGEMENT_PORT` for the container, if port 8082 is taken.
 
 ## Test it
 
@@ -519,7 +534,7 @@ People log in to the operator UI and the API, as [ADR 20](docs/adr/0020-log-in-w
 describes, but much is still open, so every service listens on the loopback interface only:
 
 - In its container, CareBridge listens on all of the container's interfaces, so that its ports can be published on the
-  host's `127.0.0.1`. Every container of the Compose project can reach it, as `app:8080` and `app:2575`
+  host's `127.0.0.1`. Every container of the Compose project can reach it, as `app:8080`, `app:8082` and `app:2575`
   ([ADR 24](docs/adr/0024-run-carebridge-in-a-container-as-an-option.md)).
 - Sending over HTTP needs a sender token ([ADR 21](docs/adr/0021-give-each-sender-a-token.md)), but sending over MLLP
   needs nothing. Whoever can reach port 2575 can send messages in the name of any hospital.
@@ -536,6 +551,8 @@ describes, but much is still open, so every service listens on the loopback inte
   says so.
 - Sessions are kept in memory: a restart logs everybody out.
 - The FHIR server has no login at all. Only CareBridge may reach it.
+- Health and metrics on port 8082 [need no login](docs/adr/0032-show-health-and-metrics-on-their-own-port.md). They have
+  no patient data, but whoever can reach the port sees the names of the hospital systems and how much they send.
 
 The default passwords of the databases and of the engine's administrator are for local use; set `FHIR_DB_PASSWORD`,
 `APP_DB_PASSWORD` and, before the engine's first start, `ENGINE_ADMIN_PASSWORD` to change them. Do not expose this

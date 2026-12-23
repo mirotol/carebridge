@@ -94,6 +94,31 @@ test('shows messages from an unknown system, which may be a silent one with a ne
   expect(linksIn(strangers)).toEqual([['4 rejected', '/messages?show=rejected&from=unknown']])
 })
 
+describe('the FHIR server', () => {
+  test('answers, most of the time', async () => {
+    openApp('/overview', () => anOverview())
+
+    const server = await screen.findByRole('region', { name: 'FHIR server' })
+    expect(server).toHaveTextContent('Answers')
+    expect(screen.queryByText('The FHIR server does not answer.')).not.toBeInTheDocument()
+  })
+
+  test('is down, which stops nobody from sending', async () => {
+    openApp('/overview', () => anOverview({ fhirServer: { reachable: false, since: '2026-12-23T11:15:00Z' } }))
+
+    expect(await screen.findByText('The FHIR server does not answer.')).toBeVisible()
+    const server = screen.getByRole('region', { name: 'FHIR server' })
+    expect(server).toHaveTextContent('still accepts messages')
+    expect(server).toHaveTextContent('First noticed 23 Dec 2026')
+  })
+
+  test('is not judged before the first check', async () => {
+    openApp('/overview', () => anOverview({ fhirServer: { reachable: null, since: null } }))
+
+    expect(await screen.findByText('Not checked yet')).toBeVisible()
+  })
+})
+
 describe('what is not finished', () => {
   test('is nothing, most of the time', async () => {
     openApp('/overview', () => anOverview())

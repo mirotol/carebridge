@@ -3,6 +3,7 @@ package io.github.mirotol.carebridge.monitoring;
 import java.time.Instant;
 import java.util.List;
 
+import io.github.mirotol.carebridge.fhir.FhirServerState;
 import io.github.mirotol.carebridge.messaging.MessageCounts;
 import io.github.mirotol.carebridge.messaging.QueueState;
 
@@ -15,5 +16,6 @@ import io.github.mirotol.carebridge.messaging.QueueState;
  *                      like silence of the right source
  */
 public record SystemOverview(
-        Instant asOf, List<SourceState> sources, MessageCounts unknownSource, QueueState queue) {
+        Instant asOf, List<SourceState> sources, MessageCounts unknownSource, QueueState queue,
+        FhirServerState fhirServer) {
 }

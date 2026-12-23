@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useId } from 'react'
 import { Link } from 'react-router'
 
-import { fetchOverview, type MessageCounts, type QueueState, type SourceState } from '../api'
+import { fetchOverview, type FhirServerState, type MessageCounts, type QueueState, type SourceState } from '../api'
 import { Badge } from '../Badge'
 import { addressOf, ALL, findFilter, type Sender, UNKNOWN_SENDER } from '../messages/filters'
 import { POLL_INTERVAL_MS } from '../queryClient'
@@ -26,6 +26,7 @@ export function OverviewPage() {
         <>
           <Sources sources={overview.data.sources} asOf={overview.data.asOf} />
           <Strangers counts={overview.data.unknownSource} />
+          <FhirServer state={overview.data.fhirServer} />
           <Queue queue={overview.data.queue} asOf={overview.data.asOf} />
         </>
       ) : overview.errorUpdateCount > 0 ? (
@@ -141,6 +142,29 @@ function Strangers({ counts }: { counts: MessageCounts }) {
         have changed its name (MSH-3 or MSH-4).
       </p>
       <Counts counts={counts} sender={UNKNOWN_SENDER} />
+    </section>
+  )
+}
+
+function FhirServer({ state }: { state: FhirServerState }) {
+  const heading = useId()
+  return (
+    <section aria-labelledby={heading}>
+      <h2 id={heading}>FHIR server</h2>
+      {state.reachable === false && (
+        <p className="notice notice-error" role="status">
+          <strong>The FHIR server does not answer.</strong> CareBridge still accepts messages, and writes them by itself
+          when the server is back. Patients cannot be looked up until then.
+        </p>
+      )}
+      {state.reachable === null && <Badge kind="neutral">Not checked yet</Badge>}
+      {state.reachable === true && <Badge kind="good">Answers</Badge>}
+      {state.reachable === false && <Badge kind="bad">Does not answer</Badge>}
+      {state.reachable === false && state.since && (
+        <span className="when">
+          First noticed <Time value={state.since} />
+        </span>
+      )}
     </section>
   )
 }

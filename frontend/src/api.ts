@@ -365,12 +365,20 @@ export interface QueueState {
   oldestReceivedAt: string | null
 }
 
+/** What the last check of the FHIR server has shown. CareBridge makes one every half a minute. */
+export interface FhirServerState {
+  /** Null until the first check has ended. */
+  reachable: boolean | null
+  since: string | null
+}
+
 export interface Overview {
   /** By CareBridge's clock, which can differ from that of this computer. */
   asOf: string
   sources: SourceState[]
   unknownSource: MessageCounts
   queue: QueueState
+  fhirServer: FhirServerState
 }
 
 export async function fetchOverview(signal: AbortSignal): Promise<Overview> {

@@ -3,6 +3,12 @@ spring:
     name: carebridge
   main:
     banner-mode: "off"
+  task:
+    scheduling:
+      pool:
+        # One for retries, which can take minutes, and one for the check of the FHIR server, which would otherwise wait
+        # for them, and they for it.
+        size: 2
   datasource:
     url: ${APP_DB_URL:jdbc:postgresql://127.0.0.1:5433/carebridge}
     username: carebridge
@@ -40,11 +46,33 @@ server:
         # Not sent with requests that another site starts, which also guards against cross-site request forgery.
         same-site: strict
 
+# Health and metrics for monitoring tools. No login, so on a port of their own, and only on loopback. See ADR 32.
+management:
+  server:
+    address: 127.0.0.1
+    port: ${MANAGEMENT_PORT:8082}
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus
+  endpoint:
+    health:
+      # Says which part is down, but nothing about it.
+      show-components: always
+      group:
+        readiness:
+          # Without its database, CareBridge cannot accept a message. Without the FHIR server it can, and writes it later.
+          # So that one is not a part of this, but a metric.
+          include: readinessState, db
+
 carebridge:
   fhir:
     base-url: ${FHIR_BASE_URL:http://127.0.0.1:8090/fhir}
     connect-timeout: 2s
     read-timeout: 10s
+    # How often to ask the server whether it works, for the overview and the metrics. Each check adds two lines to the
+    # log of the HAPI server.
+    check-interval: 30s
   # The second way in for HL7 messages, next to HTTP.
   mllp:
     # Loopback only, for the same reason as above. MLLP itself has neither a login nor encryption.

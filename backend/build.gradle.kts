@@ -75,6 +75,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    // Lets Prometheus read the metrics.
+    runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     implementation("ca.uhn.hapi:hapi-base:$hapiHl7v2Version")
     implementation("ca.uhn.hapi:hapi-structures-v251:$hapiHl7v2Version")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")

@@ -18,6 +18,7 @@ import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 
 import io.github.mirotol.carebridge.audit.TestAuditTrail;
+import io.github.mirotol.carebridge.fhir.FhirServerState;
 import io.github.mirotol.carebridge.messaging.MessageCounts;
 import io.github.mirotol.carebridge.messaging.QueueState;
 import io.github.mirotol.carebridge.monitoring.SourceState;
@@ -47,7 +48,8 @@ class OverviewControllerTest {
                 List.of(new SourceState("adt", NOW.minusSeconds(20_000), 14_400L, true,
                                 new MessageCounts(1, 2, 3, 4, 5)),
                         new SourceState("lab", null, null, false, MessageCounts.NONE)),
-                new MessageCounts(0, 6, 0, 0, 0), new QueueState(1, 2, 3, 4, NOW.minusSeconds(60))));
+                new MessageCounts(0, 6, 0, 0, 0), new QueueState(1, 2, 3, 4, NOW.minusSeconds(60)),
+                new FhirServerState(false, NOW.minusSeconds(120))));
 
         http.perform(get("/api/overview"))
                 .andExpect(status().isOk())
@@ -63,7 +65,8 @@ class OverviewControllerTest {
                           ],
                           "unknownSource": {"succeeded": 0, "rejected": 6, "failed": 0, "repeated": 0, "unfinished": 0},
                           "queue": {"reading": 1, "retrying": 2, "waiting": 3, "overdue": 4,
-                                    "oldestReceivedAt": "2026-12-23T11:59:00Z"}
+                                    "oldestReceivedAt": "2026-12-23T11:59:00Z"},
+                          "fhirServer": {"reachable": false, "since": "2026-12-23T11:58:00Z"}
                         }
                         """, JsonCompareMode.STRICT));
     }

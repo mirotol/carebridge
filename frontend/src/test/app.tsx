@@ -176,6 +176,7 @@ export function anOverview(changes: Partial<Overview> = {}): Overview {
     sources: [aSource()],
     unknownSource: counts(),
     queue: { reading: 0, retrying: 0, waiting: 0, overdue: 0, oldestReceivedAt: null },
+    fhirServer: { reachable: true, since: '2026-12-23T08:00:00Z' },
     ...changes,
   }
 }
