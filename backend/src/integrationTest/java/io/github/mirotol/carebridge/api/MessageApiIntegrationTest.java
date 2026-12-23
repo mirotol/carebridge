@@ -192,6 +192,31 @@ class MessageApiIntegrationTest {
     }
 
     @Test
+    void filtersBySource() {
+        UUID hospital = store("SUCCEEDED", NOON, "[]");
+        UUID failed = store("FAILED", NOON.minusSeconds(1), "[]");
+        UUID laboratory = store("FAILED", NOON.minusSeconds(2), "[]");
+        UUID stranger = store("REJECTED", NOON.minusSeconds(3), ERROR);
+        comesFrom("hospital-a", hospital, failed);
+        comesFrom("hospital-a-lab", laboratory);
+        // Not read yet, so it could still turn out to be from anybody.
+        messages.save(new byte[] {1}, Duration.ofMinutes(1));
+
+        assertThat(ids(list("?source=hospital-a"))).containsExactly(hospital, failed);
+        assertThat(ids(list("?source=hospital-a&status=FAILED"))).containsExactly(failed);
+        assertThat(ids(list("?source=nobody"))).isEmpty();
+        assertThat(ids(list("?unknownSource=true"))).containsExactly(stranger);
+        assertThat(list("?source=").messages()).hasSize(5);
+        MessagePage page = list("?source=hospital-a&size=1");
+        assertThat(ids(list("?source=hospital-a&cursor=" + page.nextCursor()))).containsExactly(failed);
+    }
+
+    private void comesFrom(String source, UUID... stored) {
+        jdbc.sql("update inbound_message set source = :source where id in (:ids)")
+                .param("source", source).param("ids", List.of(stored)).update();
+    }
+
+    @Test
     void showsTheOriginalInItsOwnCharacterSetAndNowhereElse(CapturedOutput output) {
         String original = admission("ORIGINAL-1", "original-1", "Z\u00fcrcher")
                 .replace("|2.5.1", "|2.5.1||||||8859/1");

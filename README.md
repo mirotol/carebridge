@@ -53,6 +53,7 @@ answers back.
 | Automatic retries after an outage, a crash or a lost response, without writing anything twice |
 | Messages for one patient written in order; manual retry that cannot undo newer data |
 | Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) |
+| Operator UI: an overview that shows [which hospital systems have gone silent](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and whether messages are stuck |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results |
 | Operator UI: a record that a merge has replaced is marked, and [leads to the one to use instead](docs/adr/0026-merge-patients-with-the-servers-operation.md#what-a-person-sees) |
@@ -66,6 +67,11 @@ answers back.
 See the [roadmap](docs/roadmap.md) for the order and scope.
 
 ## What it looks like
+
+The first page after the login says whether everything works. Here the laboratory has sent nothing for longer than it
+normally does, two messages came from a system that nobody knows, and the FHIR server is down, so messages are piling up:
+
+![Overview in the operator UI. The system hospital-a is marked Sending. The system hospital-a-lab is marked Silent, with a limit of 12 hours and its newest message 17 hours ago. Below are two rejected messages from an unknown system, and one message that is tried again and two that wait for it.](docs/images/overview.png)
 
 Every message with its status, its type and its first problem. Here the FHIR server is down, so an admission is tried
 again, and lab results for the same patient wait for it:
@@ -407,7 +413,7 @@ rm "$cookies"
 | `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
 | `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
 | `GET /api/overview` | Operator, supervisor | Whether everything works: for each source its newest message, whether it is [silent for too long](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and the outcomes of the last 24 hours, and how many messages are not finished |
-| `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
+| `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED`, `withWarnings=true`, and either `source=hospital-a` or `unknownSource=true`, for messages that name no configured source. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `DISCHARGE_CANCELLED`, `ADMISSION_CANCELLED`, `PATIENT_MERGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent. `birthDateApprovedBy` names the supervisor who approved that attempt, or is null |
 | `GET /api/messages/{id}/payload` | Supervisor | Show the original message as text, with everything that it says about the patient. `�` marks bytes that do not fit the message's character set |

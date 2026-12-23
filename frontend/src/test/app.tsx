@@ -4,7 +4,15 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 
-import type { CurrentUser, InboundMessage, PatientSummary, ProcessingAttempt } from '../api'
+import type {
+  CurrentUser,
+  InboundMessage,
+  MessageCounts,
+  Overview,
+  PatientSummary,
+  ProcessingAttempt,
+  SourceState,
+} from '../api'
 import { createQueryClient, POLL_INTERVAL_MS } from '../queryClient'
 import { routes } from '../routes'
 
@@ -142,6 +150,32 @@ export function aPatient(changes: Partial<PatientSummary> = {}): PatientSummary 
     retiredRecordNumbers: [],
     replaced: false,
     replacedBy: [],
+    ...changes,
+  }
+}
+
+export function counts(changes: Partial<MessageCounts> = {}): MessageCounts {
+  return { succeeded: 0, rejected: 0, failed: 0, repeated: 0, unfinished: 0, ...changes }
+}
+
+export function aSource(changes: Partial<SourceState> = {}): SourceState {
+  return {
+    name: 'hospital-a',
+    lastReceivedAt: '2026-12-23T11:00:00Z',
+    silenceLimitSeconds: 14_400,
+    silent: false,
+    lastDay: counts({ succeeded: 12 }),
+    ...changes,
+  }
+}
+
+/** Everything works. */
+export function anOverview(changes: Partial<Overview> = {}): Overview {
+  return {
+    asOf: '2026-12-23T12:00:00Z',
+    sources: [aSource()],
+    unknownSource: counts(),
+    queue: { reading: 0, retrying: 0, waiting: 0, overdue: 0, oldestReceivedAt: null },
     ...changes,
   }
 }

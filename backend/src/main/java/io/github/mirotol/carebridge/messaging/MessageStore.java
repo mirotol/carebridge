@@ -23,6 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionOperations;
 
+import io.github.mirotol.carebridge.messaging.MessageFilter.Sender;
 import io.github.mirotol.carebridge.messaging.ProcessingAttempt.Outcome;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -378,20 +379,27 @@ public class MessageStore {
     /**
      * The newest messages, or those that follow a cursor.
      *
-     * @param statuses     the statuses to include. If there are none, every status is included.
-     * @param withWarnings whether to leave out messages without a warning
-     * @param after        where an earlier page ended, or null to start with the newest message
+     * @param after where an earlier page ended, or null to start with the newest message
      */
-    public MessagePage findPage(
-            Collection<MessageStatus> statuses, boolean withWarnings, MessageCursor after, int size) {
+    public MessagePage findPage(MessageFilter filter, MessageCursor after, int size) {
         var conditions = new ArrayList<String>();
         var parameters = new HashMap<String, Object>();
-        if (!statuses.isEmpty()) {
+        if (!filter.statuses().isEmpty()) {
             conditions.add("status in (:statuses)");
-            parameters.put("statuses", statuses.stream().map(MessageStatus::name).toList());
+            parameters.put("statuses", filter.statuses().stream().map(MessageStatus::name).toList());
         }
-        if (withWarnings) {
+        if (filter.withWarnings()) {
             conditions.add("issues @> '[{\"severity\": \"WARNING\"}]'");
+        }
+        switch (filter.sender()) {
+            case Sender.Anybody() -> {
+            }
+            case Sender.Source(String name) -> {
+                conditions.add("source = :source");
+                parameters.put("source", name);
+            }
+            // One that nobody has read yet has no source either, but it could still get one.
+            case Sender.Unknown() -> conditions.add("source is null and due_at is null");
         }
         if (after != null) {
             conditions.add("(received_at, id) < (:receivedAt, :id)");

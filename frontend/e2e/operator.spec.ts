@@ -26,6 +26,10 @@ test('an operator works with a message but cannot reach patient data', async ({ 
   await expect(page.getByRole('banner')).toContainText(USERS.OPERATOR)
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Patients' })).toHaveCount(0)
 
+  // The first screen says whether everything works, and leads to the messages of each system.
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+  await page.getByRole('link', { name: 'hospital-a', exact: true }).click()
+  await expect(page.getByText('Only from hospital-a')).toBeVisible()
   await page.getByRole('link', { name: controlId }).click()
   await expect(page.getByRole('heading', { name: `Message ${controlId}` })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Status' })).toContainText('Succeeded')

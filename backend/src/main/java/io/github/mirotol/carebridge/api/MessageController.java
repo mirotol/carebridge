@@ -3,6 +3,7 @@ package io.github.mirotol.carebridge.api;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.CacheControl;
@@ -26,6 +27,8 @@ import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.hl7.MessageText;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
 import io.github.mirotol.carebridge.messaging.MessageCursor;
+import io.github.mirotol.carebridge.messaging.MessageFilter;
+import io.github.mirotol.carebridge.messaging.MessageFilter.Sender;
 import io.github.mirotol.carebridge.messaging.MessagePage;
 import io.github.mirotol.carebridge.messaging.MessageStatus;
 import io.github.mirotol.carebridge.messaging.MessageStore;
@@ -48,11 +51,18 @@ class MessageController {
         this.audit = audit;
     }
 
-    /** Filters add up: with a status and {@code withWarnings}, a message has to match both. */
+    /**
+     * Filters add up: with a status and {@code withWarnings}, a message has to match both.
+     *
+     * @param source        the name of a source in the settings
+     * @param unknownSource whether to list only messages that name no configured source
+     */
     @GetMapping("/api/messages")
     MessagePage findPage(
             @RequestParam(name = "status", defaultValue = "") List<MessageStatus> statuses,
             @RequestParam(defaultValue = "false") boolean withWarnings,
+            @RequestParam(required = false) String source,
+            @RequestParam(defaultValue = "false") boolean unknownSource,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = DEFAULT_PAGE_SIZE) int size) {
         // Spring turns an empty name in a list, as in "FAILED,", into null.
@@ -62,7 +72,20 @@ class MessageController {
         if (size < 1 || size > MAX_PAGE_SIZE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The size must be 1 to " + MAX_PAGE_SIZE);
         }
-        return messages.findPage(statuses, withWarnings, cursor == null ? null : parse(cursor), size);
+        var filter = new MessageFilter(Set.copyOf(statuses), withWarnings, sender(source, unknownSource));
+        return messages.findPage(filter, cursor == null ? null : parse(cursor), size);
+    }
+
+    private static Sender sender(String source, boolean unknown) {
+        boolean isNamed = source != null && !source.isBlank();
+        if (isNamed && unknown) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Choose either a source or the unknown ones, not both");
+        }
+        if (unknown) {
+            return new Sender.Unknown();
+        }
+        return isNamed ? new Sender.Source(source.strip()) : new Sender.Anybody();
     }
 
     @GetMapping("/api/messages/{id}")

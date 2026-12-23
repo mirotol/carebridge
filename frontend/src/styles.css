@@ -406,6 +406,38 @@ main {
   align-items: flex-start;
 }
 
+.filters .sender {
+  margin: 0;
+}
+
+/* Overview */
+
+.sources th[scope='row'] {
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+/* A second line below the badge or the time. */
+.ago {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.counts .severity-error a {
+  color: inherit;
+  font-weight: 600;
+}
+
 /* Patients */
 
 .search {
@@ -541,6 +573,12 @@ main > section > :last-child {
   gap: 0.35rem 1.5rem;
 }
 
+/* The section has a border already. */
+main > section .facts {
+  padding: 0;
+  border: 0;
+}
+
 .facts dt {
   color: var(--muted);
 }
@@ -624,9 +662,23 @@ main > section > :last-child {
     padding-inline: 1rem;
   }
 
+  /* Below each other, or the menu and the user would not fit next to the name. */
+  .site-header {
+    flex-wrap: wrap;
+    gap: 0 1rem;
+  }
+
+  .site-header nav {
+    order: 1;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+  }
+
   .records,
   .records tbody,
   .records tr,
+  .records tbody th,
   .records td {
     display: block;
     width: auto;
@@ -645,6 +697,7 @@ main > section > :last-child {
     border-bottom: 1px solid var(--line);
   }
 
+  .records tbody th,
   .records td,
   .messages .problem {
     width: auto;

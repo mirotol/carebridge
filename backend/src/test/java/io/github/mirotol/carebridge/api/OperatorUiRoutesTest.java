@@ -37,6 +37,7 @@ class OperatorUiRoutesTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "/login",
+            "/overview",
             "/messages",
             "/messages?show=needs-attention",
             "/messages/3f0c1a52-7c1e-4b7a-9f0e-2d6b8a1c4e5f",

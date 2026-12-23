@@ -15,7 +15,7 @@ type Problem = 'refused' | 'unreachable' | null
 /** Where the user was when the session ended. An address of the UI, never one of the API. */
 function returnAddress(state: unknown): string {
   const from = (state as { from?: unknown } | null)?.from
-  return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/messages'
+  return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/overview'
 }
 
 export function LoginPage() {

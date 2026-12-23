@@ -61,7 +61,8 @@ number. That can be a correction, or a message about somebody else ([ADR
 
 Open <http://127.0.0.1:8080> and log in as `demo-operator`.
 
-**Messages** lists the four messages of the story, newest first. The update with the other birth date is
+The **Overview** says whether everything works: which hospital systems send, and whether messages are stuck. Then
+choose **Messages**. It lists the four messages of the story, newest first. The update with the other birth date is
 **Rejected**, and its first problem is `PID-7` with *The patient with this medical record number has another birth
 date*. Open it. The page shows the time, type, source, the sender token that sent it and the problem, but no patient:
 
