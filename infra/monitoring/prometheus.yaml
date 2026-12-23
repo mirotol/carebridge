@@ -1,0 +1,17 @@
+# Prometheus for docs/silence-walkthrough.md. It reads CareBridge's metrics and raises the alerts in alerts.yaml.
+# Delivering them, for example by email, is the job of Alertmanager, which is not part of this project.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yaml
+
+scrape_configs:
+  - job_name: carebridge
+    metrics_path: /actuator/prometheus
+    # Longer than CareBridge waits for its database, so that it can still say that the database is down.
+    scrape_timeout: 10s
+    static_configs:
+      # CareBridge in its container. With bootRun, it listens on loopback only, where no container can reach it.
+      - targets: ["app:8082"]

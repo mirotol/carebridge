@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ClassPathResource;
@@ -35,7 +36,8 @@ public final class LabMessages {
     static Hl7Properties settings() {
         try {
             var file = new YamlPropertySourceLoader().load("application", new ClassPathResource("application.yaml"));
-            return new Binder(ConfigurationPropertySources.from(file))
+            // Without the environment: a variable such as HOSPITAL_A_SILENCE_LIMIT must not change a test.
+            return new Binder(ConfigurationPropertySources.from(file), new PropertySourcesPlaceholdersResolver(file))
                     .bind("carebridge.hl7", Hl7Properties.class).get();
         } catch (IOException e) {
             throw new UncheckedIOException(e);

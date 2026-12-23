@@ -14,7 +14,7 @@ failures without creating duplicates, and can be inspected in a small UI.
 | **M7 Secured demo** | Login, audit trail and a [guided demo](demo-walkthrough.md) | Done |
 | **M8 Cancel and merge** | A hospital can take back a discharge (A13) or an admission (A11) and merge two records of one person (A40), and a late message cannot undo any of them | Done |
 | **M9 US Core** | Every patient, visit, lab report and lab result that CareBridge writes from the example messages follows its [US Core 6.1.0 profile](adr/0027-claim-us-core-only-after-checking-it.md) and says so, a missing value is marked as missing, and a patient's address, phone, race and ethnicity are kept | Done |
-| **M10 Monitoring** | One page shows which hospital systems have gone silent and whether messages are stuck, an outside tool can read the same numbers without seeing patient data, and a walkthrough proves that a silent sender raises an alert | In progress |
+| **M10 Monitoring** | One page shows which hospital systems have gone silent and whether messages are stuck, an outside tool can read the same numbers without seeing patient data, and a [walkthrough](silence-walkthrough.md) proves that a silent sender raises an alert | Done |
 
 ## Left out of M4
 
@@ -150,6 +150,18 @@ Smaller gaps, with the reasons where the links lead:
   definition](adr/0029-remember-which-field-a-phone-number-came-from.md#consequences).
 - A less detailed race or ethnicity [replaces a more detailed
   one](adr/0030-store-race-and-ethnicity-without-showing-them.md#consequences), also from another system.
+
+## Left out of M10
+
+[ADR 31](adr/0031-give-each-sender-a-limit-for-silence.md) to
+[ADR 33](adr/0033-ship-alert-rules-with-tests.md) say what this means today. None of it has a milestone yet:
+
+- Delivering the alerts by email, phone or chat.
+- Limits that depend on the time of day, and planned maintenance.
+- Charts over time, for example in Grafana.
+- Marking a failed message as seen. One that a newer message has replaced cannot be retried, so it stays failed.
+- Following one message through several systems, and collecting logs in one place.
+- Finding a single lost message by the sequence number (MSH-13). Silence shows only when all of them stop.
 
 ## Out of scope for now
 
