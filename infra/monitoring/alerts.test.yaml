@@ -1,0 +1,153 @@
+# Run by scripts/test-alerts.sh. The time starts at 0, so a timestamp of 0 is the beginning of the test.
+rule_files: [alerts.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: nothing is raised while everything works
+    interval: 1m
+    input_series:
+      - series: up{job="carebridge", instance="app:8082"}
+        values: 1x300
+      - series: carebridge_database_reachable{job="carebridge", instance="app:8082"}
+        values: 1x300
+      - series: carebridge_fhir_server_reachable{job="carebridge", instance="app:8082"}
+        values: 1x300
+      # A message every minute.
+      - series: carebridge_source_last_received_timestamp_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 0+60x300
+      - series: carebridge_source_silence_limit_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 14400x300
+      # Has never sent anything.
+      - series: carebridge_source_last_received_timestamp_seconds{source="new", job="carebridge", instance="app:8082"}
+        values: NaN+0x300
+      - series: carebridge_source_silence_limit_seconds{source="new", job="carebridge", instance="app:8082"}
+        values: 60x300
+      # Has sent nothing since the beginning, but has no limit.
+      - series: carebridge_source_last_received_timestamp_seconds{source="unlimited", job="carebridge", instance="app:8082"}
+        values: 0x300
+      - series: carebridge_messages_oldest_unfinished_timestamp_seconds{job="carebridge", instance="app:8082"}
+        values: NaN+0x300
+      - series: carebridge_messages_overdue{job="carebridge", instance="app:8082"}
+        values: 0x300
+      - series: carebridge_messages_last_day{source="hospital-a", outcome="failed", job="carebridge", instance="app:8082"}
+        values: 0x300
+      # Rejected messages are for the sender to correct, and the overview shows them.
+      - series: carebridge_messages_last_day{source="hospital-a", outcome="rejected", job="carebridge", instance="app:8082"}
+        values: 9x300
+    promql_expr_test:
+      - expr: count(ALERTS) or vector(0)
+        eval_time: 5h
+        exp_samples: [{ labels: "{}", value: 0 }]
+
+  - name: a hospital system goes silent, and comes back
+    interval: 1m
+    input_series:
+      - series: carebridge_source_last_received_timestamp_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 0x10 600x10
+      - series: carebridge_source_silence_limit_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 300x21
+      # Its neighbour goes on sending.
+      - series: carebridge_source_last_received_timestamp_seconds{source="hospital-a-lab", job="carebridge", instance="app:8082"}
+        values: 0+60x21
+      - series: carebridge_source_silence_limit_seconds{source="hospital-a-lab", job="carebridge", instance="app:8082"}
+        values: 300x21
+    alert_rule_test:
+      # Exactly at the limit, as in CareBridge.
+      - eval_time: 5m
+        alertname: HospitalSystemSilent
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: HospitalSystemSilent
+        exp_alerts:
+          - exp_labels: { severity: critical, source: hospital-a, job: carebridge, instance: "app:8082" }
+            exp_annotations:
+              summary: hospital-a has gone silent
+              description: "Nothing has arrived from it for 6m 0s, which is longer than normal. Its connection may be broken. Look at the overview for messages from an unknown system, too: it may have changed its name."
+      - eval_time: 12m
+        alertname: HospitalSystemSilent
+        exp_alerts: []
+
+  - name: CareBridge stops, and the numbers of its last answer must not count any more
+    interval: 1m
+    input_series:
+      - series: up{job="carebridge", instance="app:8082"}
+        values: 1x5 0x20
+      - series: carebridge_source_last_received_timestamp_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 0x5 stale
+      - series: carebridge_source_silence_limit_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 600x5 stale
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 6m
+        exp_samples: [{ labels: '{alertname="CareBridgeDown", alertstate="pending"}', value: 1 }]
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 20m
+        exp_samples: [{ labels: '{alertname="CareBridgeDown", alertstate="firing"}', value: 1 }]
+
+  - name: the database is down, which hides the numbers but not itself
+    interval: 1m
+    input_series:
+      - series: up{job="carebridge", instance="app:8082"}
+        values: 1x20
+      - series: carebridge_database_reachable{job="carebridge", instance="app:8082"}
+        values: 0x20
+      - series: carebridge_source_last_received_timestamp_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: NaN+0x20
+      - series: carebridge_source_silence_limit_seconds{source="hospital-a", job="carebridge", instance="app:8082"}
+        values: 60x20
+      - series: carebridge_messages_overdue{job="carebridge", instance="app:8082"}
+        values: NaN+0x20
+      - series: carebridge_messages_last_day{source="hospital-a", outcome="failed", job="carebridge", instance="app:8082"}
+        values: NaN+0x20
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 15m
+        exp_samples: [{ labels: '{alertname="CareBridgeDatabaseDown", alertstate="firing"}', value: 1 }]
+
+  - name: the FHIR server is down, and messages pile up
+    interval: 1m
+    input_series:
+      - series: carebridge_fhir_server_reachable{job="carebridge", instance="app:8082"}
+        values: 1x1 0x60
+      - series: carebridge_messages_oldest_unfinished_timestamp_seconds{job="carebridge", instance="app:8082"}
+        values: 120x62
+      - series: carebridge_messages_overdue{job="carebridge", instance="app:8082"}
+        values: 3x62
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FhirServerDown
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: MessagesStuck
+        exp_alerts: []
+      - eval_time: 33m
+        alertname: MessagesStuck
+        exp_alerts:
+          - exp_labels: { severity: warning, job: carebridge, instance: "app:8082" }
+            exp_annotations:
+              summary: A message has not been finished for 31m 0s
+              description: Later messages for the same patient wait for it. The message says why, in the list "Retrying".
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 40m
+        exp_samples:
+          - { labels: '{alertname="FhirServerDown", alertstate="firing"}', value: 1 }
+          - { labels: '{alertname="MessagesStuck", alertstate="firing"}', value: 1 }
+          - { labels: '{alertname="CareBridgeBehind", alertstate="firing"}', value: 1 }
+
+  - name: a message has failed, until somebody retries it
+    interval: 1m
+    input_series:
+      - series: carebridge_messages_last_day{source="hospital-a-lab", outcome="failed", job="carebridge", instance="app:8082"}
+        values: 0x2 2x5 0x5
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MessagesFailed
+        exp_alerts:
+          - exp_labels: { severity: warning, source: hospital-a-lab, outcome: failed, job: carebridge, instance: "app:8082" }
+            exp_annotations:
+              summary: "Failed messages from hospital-a-lab: 2"
+              description: CareBridge has given up on them. Somebody has to look at them, in the list "Needs attention".
+      - eval_time: 10m
+        alertname: MessagesFailed
+        exp_alerts: []

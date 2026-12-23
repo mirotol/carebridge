@@ -118,6 +118,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: shellcheck scripts/*.sh
+      - name: Test the alert rules
+        run: ./scripts/test-alerts.sh
       - name: Start and seed, as the README describes
         run: ./scripts/start.sh
       - name: Check that the patients are there

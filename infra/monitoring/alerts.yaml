@@ -1,0 +1,84 @@
+# When Prometheus raises an alert about CareBridge. scripts/test-alerts.sh checks these rules, with alerts.test.yaml.
+# The metrics are explained in docs/adr/0032-show-health-and-metrics-on-their-own-port.md.
+#
+# A number that CareBridge does not know is NaN, and a comparison with that is never true. So the alerts about messages
+# go away while the database is down, and CareBridgeDatabaseDown takes their place.
+groups:
+  - name: carebridge
+    rules:
+      # Nobody else can report this one. It also covers the port of the metrics alone being closed.
+      - alert: CareBridgeDown
+        expr: up{job="carebridge"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: CareBridge does not answer
+          description: >-
+            Hospital systems get no answer, so they keep their messages, if they can. Start CareBridge again, and look at
+            its log.
+
+      - alert: CareBridgeDatabaseDown
+        expr: carebridge_database_reachable == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: CareBridge cannot reach its database
+          description: >-
+            It tells the hospital systems to send their messages again later. The other alerts about messages cannot
+            work until the database is back.
+
+      # Without "for", because the limit is the time to wait. It comes from CareBridge's own settings.
+      - alert: HospitalSystemSilent
+        expr: >-
+          time() - carebridge_source_last_received_timestamp_seconds > carebridge_source_silence_limit_seconds
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.source }} has gone silent"
+          description: >-
+            Nothing has arrived from it for {{ $value | humanizeDuration }}, which is longer than normal. Its connection
+            may be broken. Look at the overview for messages from an unknown system, too: it may have changed its name.
+
+      - alert: FhirServerDown
+        expr: carebridge_fhir_server_reachable == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The FHIR server does not answer
+          description: >-
+            CareBridge still accepts messages, and writes them by itself when the server is back. After about a day of
+            trying, it gives up on a message.
+
+      # Nothing else needs to be broken for this: a message can also be refused again and again.
+      - alert: MessagesStuck
+        expr: time() - carebridge_messages_oldest_unfinished_timestamp_seconds > 30 * 60
+        labels:
+          severity: warning
+        annotations:
+          summary: A message has not been finished for {{ $value | humanizeDuration }}
+          description: >-
+            Later messages for the same patient wait for it. The message says why, in the list "Retrying".
+
+      - alert: CareBridgeBehind
+        expr: carebridge_messages_overdue > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: CareBridge does not keep up
+          description: >-
+            Messages that could have been tried already: {{ $value }}. If the number does not go down, start CareBridge
+            again.
+
+      # Goes away once somebody has retried the message with success, or after a day.
+      - alert: MessagesFailed
+        expr: carebridge_messages_last_day{outcome="failed"} > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Failed messages from {{ $labels.source }}: {{ $value }}"
+          description: >-
+            CareBridge has given up on them. Somebody has to look at them, in the list "Needs attention".

@@ -113,7 +113,7 @@ carebridge:
         # How long this system may send nothing before the overview calls it silent. It has to fit its quietest hours,
         # such as a night or a weekend, so only the hospital can say it. This value is made up. Without one, the system
         # is never called silent.
-        silence-limit: 4h
+        silence-limit: ${HOSPITAL_A_SILENCE_LIMIT:4h}
         # Keys are the assigning authorities as written in the messages. The brackets keep them exact:
         # without them, Spring drops characters such as spaces and slashes.
         mrn-systems:

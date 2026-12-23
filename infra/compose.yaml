@@ -1,5 +1,6 @@
 # Local development stack: a FHIR R4 server with its database, and CareBridge's own database. CareBridge itself starts
-# only with --profile app, and the interface engine for one walkthrough only with --profile engine.
+# only with --profile app. For one walkthrough each, there are the interface engine with --profile engine and Prometheus
+# with --profile monitoring.
 # Synthetic data only. Nothing here is hardened for a shared or public host.
 name: carebridge
 
@@ -82,6 +83,8 @@ services:
       # Passed on only if set where Compose runs, for the outage walkthrough. Otherwise application.yaml decides.
       CAREBRIDGE_RETRY_MAXATTEMPTS:
       CAREBRIDGE_RETRY_FIRSTWAIT:
+      # The same for the walkthrough about a silent sender.
+      HOSPITAL_A_SILENCE_LIMIT:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
       - "127.0.0.1:${APP_MLLP_PORT:-2575}:2575"
@@ -94,6 +97,29 @@ services:
       interval: 5s
       timeout: 5s
       start_period: 60s
+      retries: 5
+
+  # Reads CareBridge's metrics and raises alerts, for docs/silence-walkthrough.md. Start it with --profile monitoring,
+  # next to --profile app.
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/carebridge/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./monitoring:/etc/prometheus/carebridge:ro
+    # Nothing here is worth keeping. Without this, each new container would leave a volume behind.
+    tmpfs:
+      - /prometheus:uid=65534,gid=65534
+    ports:
+      # Loopback only, because it has no login.
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
       retries: 5
 
   # An interface engine, Open Integration Engine, for docs/engine-walkthrough.md only. The profile keeps it out of

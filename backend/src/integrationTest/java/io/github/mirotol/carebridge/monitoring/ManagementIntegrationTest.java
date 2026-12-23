@@ -11,7 +11,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import eu.rekawek.toxiproxy.Proxy;
 import eu.rekawek.toxiproxy.ToxiproxyClient;
@@ -160,6 +164,18 @@ class ManagementIntegrationTest {
                 .contains("carebridge_source_last_received_timestamp_seconds{source=\"hospital-a\"} 1.")
                 .contains("carebridge_source_last_received_timestamp_seconds{source=\"hospital-a-lab\"} NaN")
                 .doesNotContain("/patients/" + patient, message, "Example", "12345^", "MSG00001", "V9001");
+    }
+
+    /** Prometheus does not complain about a rule whose metric does not exist. Such a rule is just never met. */
+    @Test
+    void hasEveryMetricThatAnAlertRuleNeeds() throws Exception {
+        String rules = Files.readString(ComposeFile.REPO_ROOT.resolve("infra/monitoring/alerts.yaml"));
+        Set<String> names = Pattern.compile("\\bcarebridge_\\w+").matcher(rules).results()
+                .map(MatchResult::group).collect(Collectors.toSet());
+        String metrics = get(managementPort, "/actuator/prometheus").body();
+
+        assertThat(names).hasSizeGreaterThan(5)
+                .allSatisfy(name -> assertThat(metrics).containsPattern("(?m)^" + name + "[ {]"));
     }
 
     /** Some show the settings or the memory. */

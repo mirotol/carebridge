@@ -24,12 +24,13 @@ The [guided demo](docs/demo-walkthrough.md) shows the secured CareBridge in abou
 story of a patient and creates two users, and you see as an operator and as a supervisor what each may do, approve an
 update, and find it all in the audit trail.
 
-Four more walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the
+Five more walkthroughs let you see the hard parts. In [an outage](docs/outage-walkthrough.md), CareBridge keeps the
 messages and tries again by itself. When [a laboratory corrects a result](docs/correction-walkthrough.md), the record
 shows that there was a wrong one. When [a person was registered twice](docs/merge-walkthrough.md), a merge brings the
 two records together, and a late result still reaches the right one. [A real interface
 engine](docs/engine-walkthrough.md) sends messages over MLLP, some of them in the wrong order, and passes CareBridge's
-answers back.
+answers back. When [a hospital system goes silent](docs/silence-walkthrough.md), an alert is raised, although nothing has
+failed.
 
 | Works today |
 |---|
@@ -55,6 +56,7 @@ answers back.
 | Admissions, updates and discharges that arrive late recognized by the time when they were recorded; [only what is not outdated is used](docs/adr/0018-judge-age-by-the-recorded-time.md) |
 | Operator UI: an overview that shows [which hospital systems have gone silent](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and whether messages are stuck |
 | [Health and metrics](docs/adr/0032-show-health-and-metrics-on-their-own-port.md) for monitoring tools, without patient data |
+| [Alert rules](docs/adr/0033-ship-alert-rules-with-tests.md) for Prometheus, for example about [a silent hospital system](docs/silence-walkthrough.md). Nothing delivers the alerts yet |
 | Operator UI: message list with filters, and for each message its problems, attempts and original text |
 | Operator UI: retry a failed message, find the patient of a message, search patients and see their visits and lab results |
 | Operator UI: a record that a merge has replaced is marked, and [leads to the one to use instead](docs/adr/0026-merge-patients-with-the-servers-operation.md#what-a-person-sees) |
@@ -144,6 +146,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Store race and ethnicity without showing them](docs/adr/0030-store-race-and-ethnicity-without-showing-them.md)
 - [Give each sender a limit for silence](docs/adr/0031-give-each-sender-a-limit-for-silence.md)
 - [Show health and metrics on their own port, without a login](docs/adr/0032-show-health-and-metrics-on-their-own-port.md)
+- [Ship alert rules, with tests](docs/adr/0033-ship-alert-rules-with-tests.md)
 
 ## Run it
 
@@ -439,7 +442,8 @@ docker compose -f infra/compose.yaml --profile app down
 ```
 
 This leaves the interface engine of the [engine walkthrough](docs/engine-walkthrough.md) running, if you started it.
-Add `--profile engine` before `down` to stop it too.
+Add `--profile engine` before `down` to stop it too, and `--profile monitoring` for the Prometheus of the [walkthrough
+about a silent system](docs/silence-walkthrough.md).
 
 Messages that were stored by a version without [ADR 18](docs/adr/0018-judge-age-by-the-recorded-time.md) are not compared
 with newer ones. To start again with an empty message database, stop CareBridge and delete only that database. The FHIR
@@ -471,6 +475,9 @@ curl -s http://127.0.0.1:8082/actuator/prometheus | grep '^carebridge_'
 `readiness` answers `200` as long as CareBridge can store messages, also while the FHIR server is down. Set
 `MANAGEMENT_PORT` for `bootRun`, or `APP_MANAGEMENT_PORT` for the container, if port 8082 is taken.
 
+[`infra/monitoring`](infra/monitoring) has alert rules for Prometheus. The [walkthrough](docs/silence-walkthrough.md)
+starts one that uses them.
+
 ## Test it
 
 The application, from `backend/`:
@@ -484,6 +491,8 @@ The application, from `backend/`:
 The integration tests start their own containers, so the local stack does not need to be running. None of these
 commands needs Node.
 
+The alert rules, from the repository root, with Docker: `./scripts/test-alerts.sh`.
+
 The operator UI, from `frontend/`, after `npm ci`:
 
 | Command | Does |
@@ -493,11 +502,11 @@ The operator UI, from `frontend/`, after `npm ci`:
 | `npm run typecheck` | Checks the types |
 | `npm run dev` | Serves the UI at <http://127.0.0.1:5173> and shows changes at once. CareBridge has to be running |
 
-Seven more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
+Nine more tests use the packaged application in a real browser: a supervisor goes from an admission to the patient's
 address and visit and from a lab result to its correction, an operator cannot reach patient data or the audit trail, a supervisor
 finds in the audit trail that they opened an original message, a supervisor approves an update with another birth date
-that an operator cannot approve, a supervisor finds an old record after a merge and gets to the one that stays, and a
-wrong password is refused.
+that an operator cannot approve, a supervisor finds an old record after a merge and gets to the one that stays, an
+operator sees that a system has gone silent, the header fits on a narrow screen, and a wrong password is refused.
 They need the FHIR server and databases from `./scripts/start.sh`. Before they start CareBridge themselves, on port
 8081, they create the users `e2e-supervisor` and `e2e-operator` in the message database, each with a new random
 password that is never written down, and a sender token named `e2e-sender-` and the time. Afterwards they disable both
@@ -521,10 +530,10 @@ Safari or Firefox, or with a screen reader.
 ```text
 backend/    Java application
 frontend/   operator UI (React, TypeScript)
-infra/      Docker Compose stack, and the interface engine for a walkthrough
+infra/      Docker Compose stack, alert rules, and the interface engine for a walkthrough
 Dockerfile  CareBridge's image, for ./scripts/start.sh --app
 fixtures/   synthetic data
-scripts/    start, seed, regenerate fixtures, manage users and sender tokens, prepare the demo
+scripts/    start, seed, regenerate fixtures, manage users and sender tokens, prepare the demo, test the alert rules
 docs/       roadmap, decision records, mapping documents, walkthroughs, screenshots
 ```
 
