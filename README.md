@@ -135,6 +135,7 @@ Decisions and their tradeoffs are recorded as they are made:
 - [Say that a value is missing](docs/adr/0028-say-that-a-value-is-missing.md)
 - [Remember which field an address or a phone number came from](docs/adr/0029-remember-which-field-a-phone-number-came-from.md)
 - [Store race and ethnicity without showing them](docs/adr/0030-store-race-and-ethnicity-without-showing-them.md)
+- [Give each sender a limit for silence](docs/adr/0031-give-each-sender-a-limit-for-silence.md)
 
 ## Run it
 
@@ -405,6 +406,7 @@ rm "$cookies"
 | `POST /api/login` | Anyone | Log in with the form fields `username` and `password` and the header `X-XSRF-TOKEN`. `204`: logged in, with a new session cookie and a new token. `401`: the user name or the password is wrong, or the user is disabled; the answer does not say which |
 | `POST /api/logout` | Logged in | End the session. Needs `X-XSRF-TOKEN`. `204` |
 | `POST /api/messages/hl7` | A sender token, `Authorization: Bearer <token>`. A login does not count | Send an HL7 v2 message. `401`: no token, or one that is unknown or revoked. `403`: MSH-3 and MSH-4 name a source that the token is not for; not stored. `201`: written to the FHIR server, perhaps with warnings. `422`: rejected. `409`: control ID already used for other content. `202`: stored, and CareBridge writes it as soon as it can. `500`: stored, but somebody has to look at it. An exact repeat is answered like the first message |
+| `GET /api/overview` | Operator, supervisor | Whether everything works: for each source its newest message, whether it is [silent for too long](docs/adr/0031-give-each-sender-a-limit-for-silence.md) and the outcomes of the last 24 hours, and how many messages are not finished |
 | `GET /api/messages` | Operator, supervisor | List messages, newest first. Filter with `status=FAILED,REJECTED` or `withWarnings=true`. `size` is 1 to 100, 50 if left out. For the next page, pass `nextCursor` from the answer as `cursor`; it is null on the last page |
 | `GET /api/messages/{id}` | Operator, supervisor | Show a message's status, type and any problems. `type` is `ADMISSION`, `PATIENT_UPDATE`, `DISCHARGE`, `DISCHARGE_CANCELLED`, `ADMISSION_CANCELLED`, `PATIENT_MERGE`, `LAB_RESULTS`, or null if it is not known or not supported. `sentBy` is the name of the sender token, or null for MLLP |
 | `GET /api/messages/{id}/attempts` | Operator, supervisor | Show every attempt to process a message, and whether a failure is temporary or permanent. `birthDateApprovedBy` names the supervisor who approved that attempt, or is null |

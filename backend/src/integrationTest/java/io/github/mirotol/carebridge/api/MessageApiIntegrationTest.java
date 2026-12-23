@@ -43,9 +43,13 @@ import io.github.mirotol.carebridge.ComposeFile;
 import io.github.mirotol.carebridge.fhir.FhirStack;
 import io.github.mirotol.carebridge.fhir.PatientSummary;
 import io.github.mirotol.carebridge.messaging.InboundMessage;
+import io.github.mirotol.carebridge.messaging.MessageCounts;
 import io.github.mirotol.carebridge.messaging.MessageIssue;
 import io.github.mirotol.carebridge.messaging.MessagePage;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.messaging.QueueState;
+import io.github.mirotol.carebridge.monitoring.SourceState;
+import io.github.mirotol.carebridge.monitoring.SystemOverview;
 import io.github.mirotol.carebridge.security.Role;
 import io.github.mirotol.carebridge.security.TestLogins;
 import io.github.mirotol.carebridge.security.TestSenders;
@@ -250,6 +254,32 @@ class MessageApiIntegrationTest {
         String created = createPatient("late-1");
 
         assertThat(patients(id)).extracting(PatientSummary::resourceId).containsExactly(created);
+    }
+
+    /** The whole way: a sender's message, the settings, the database and the answer for an operator. */
+    @Test
+    void showsAnOperatorWhetherEverythingWorks() {
+        send(admission("OVERVIEW-1", "overview-1", "Koskinen"), StandardCharsets.US_ASCII, HttpStatus.CREATED);
+        RestTestClient operator = TestLogins.as(Role.OPERATOR, server, jdbc);
+
+        SystemOverview overview = overview(operator);
+        assertThat(overview.sources()).extracting(SourceState::name).containsExactly("hospital-a", "hospital-a-lab");
+        SourceState hospital = overview.sources().getFirst();
+        assertThat(hospital.silent()).isFalse();
+        assertThat(hospital.lastDay()).isEqualTo(new MessageCounts(1, 0, 0, 0, 0));
+        assertThat(overview.sources().getLast().lastReceivedAt()).isNull();
+        assertThat(overview.queue()).isEqualTo(new QueueState(0, 0, 0, 0, null));
+
+        jdbc.sql("update inbound_message set received_at = received_at - interval '5 hours'").update();
+
+        assertThat(overview(operator).sources()).extracting(SourceState::silent).containsExactly(true, false);
+        assertThat(get("/api/overview")).doesNotContain("overview-1", "OVERVIEW-1", "Koskinen", MRN_SYSTEM);
+    }
+
+    private static SystemOverview overview(RestTestClient operator) {
+        return operator.get().uri("/api/overview").exchange()
+                .expectStatus().isOk()
+                .expectBody(SystemOverview.class).returnResult().getResponseBody();
     }
 
     /** Puts a finished message straight into the database, where its time and status can be chosen. */

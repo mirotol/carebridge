@@ -61,6 +61,13 @@ public class MessageParser {
         return context;
     }
 
+    /** Every system that may send messages. */
+    public List<ConfiguredSource> sources() {
+        return properties.sources().entrySet().stream()
+                .map(source -> new ConfiguredSource(source.getKey(), source.getValue().silenceLimit()))
+                .toList();
+    }
+
     /**
      * The configured source that the message names in MSH-3 and MSH-4, found as {@link #parse} finds it, so that
      * whoever checks a sender agrees with the source that event order and control IDs are kept by. Nothing if the

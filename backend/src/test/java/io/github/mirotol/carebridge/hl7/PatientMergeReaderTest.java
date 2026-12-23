@@ -26,7 +26,7 @@ class PatientMergeReaderTest {
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 
     private final MessageParser parser = new MessageParser(new Hl7Properties("P", Map.of(
-            "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK,
+            "hospital-a", new Hl7Properties.Source("ADT1", "HOSP_A", NEW_YORK, null,
                     Map.of("HOSP_A", "https://a.example/mrn", "CLINIC", "https://clinic.example/mrn"),
                     Map.of("HOSP_A", "https://a.example/visit"), null, null, null))));
 

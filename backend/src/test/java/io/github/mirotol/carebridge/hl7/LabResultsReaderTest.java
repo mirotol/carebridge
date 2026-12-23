@@ -288,7 +288,7 @@ class LabResultsReaderTest {
     @Test
     void rejectsResultsFromASourceWithoutSettingsForThem() {
         var issues = new ArrayList<MessageIssue>();
-        var admissionsOnly = new Hl7Properties.Source("LAB1", "HOSP_A", LabMessages.LABORATORY.timeZone(),
+        var admissionsOnly = new Hl7Properties.Source("LAB1", "HOSP_A", LabMessages.LABORATORY.timeZone(), null,
                 Map.of("HOSP_A", "https://hospital-a.example/mrn"), null, null, null, null);
 
         LabMessages.read(MESSAGE, admissionsOnly, issues);

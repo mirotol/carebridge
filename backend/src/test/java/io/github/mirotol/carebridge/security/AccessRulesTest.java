@@ -46,6 +46,7 @@ import io.github.mirotol.carebridge.fhir.PatientDirectory;
 import io.github.mirotol.carebridge.fhir.PatientMatches;
 import io.github.mirotol.carebridge.ingestion.IngestionStandIns;
 import io.github.mirotol.carebridge.messaging.MessageStore;
+import io.github.mirotol.carebridge.monitoring.SystemMonitor;
 
 /**
  * Every endpoint, for somebody who is not logged in, an operator and a supervisor, and HL7 over HTTP for senders with
@@ -103,6 +104,8 @@ class AccessRulesTest {
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID, Allowed.OPERATOR),
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID + "/attempts", Allowed.OPERATOR),
             new Endpoint(HttpMethod.POST, "/api/messages/" + ID + "/retry", Allowed.OPERATOR),
+            new Endpoint(HttpMethod.GET, "/api/overview", Allowed.OPERATOR),
+            new Endpoint(HttpMethod.POST, "/api/overview", Allowed.NOBODY),
             new Endpoint(HttpMethod.POST, "/api/messages/" + ID + "/birth-date-approval", Allowed.SUPERVISOR),
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID + "/payload", Allowed.SUPERVISOR),
             new Endpoint(HttpMethod.GET, "/api/messages/" + ID + "/patients", Allowed.SUPERVISOR),
@@ -156,6 +159,9 @@ class AccessRulesTest {
 
     @MockitoBean
     private LabReportDirectory labReports;
+
+    @MockitoBean
+    private SystemMonitor monitor;
 
     @BeforeEach
     void answerSearches() {
